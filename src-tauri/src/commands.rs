@@ -1,0 +1,390 @@
+use crate::core::logger::{LogEntry, Logger};
+use crate::core::net::{discover_head_units, discover_gateway_udp, gateway_reboot_hu, DiscoveredUnit};
+use crate::core::ssh::{SshAuth, SshSession};
+use crate::core::usb::{eject_drive, list_removable_drives, validate_removable_mount, UsbDrive};
+use crate::releases::catalog::{PackageCatalogItem, UnitFamily, CATALOG};
+use crate::releases::{ensure_release_cached, list_releases, ReleaseInfo};
+use crate::units::cic::{prepare_cic_usb, read_cic_usb_logs, CicStickReport};
+use crate::units::entrynav2::{install_entrynav2, uninstall_entrynav2};
+use crate::units::nbt::{install_nbt, prepare_nbt_valinet_usb, uninstall_nbt};
+use crate::units::nbtevo::{install_nbtevo, uninstall_nbtevo};
+use crate::units::ssh_unlock::{
+    launch_bavarian_ssh_client, launch_xayanix_evo_ssh_unlocker, write_user_nbt_ssh_bin_to_usb,
+};
+use crate::units::{probe_ssh_unit, OperationResult, SshConnectionParams, UnitProbeResult};
+use serde::{Deserialize, Serialize};
+use std::net::IpAddr;
+use std::path::PathBuf;
+use std::time::Duration;
+use tauri::State;
+
+pub struct AppState {
+    pub logger: Logger,
+    pub cache_dir: PathBuf,
+    pub tools_dir: PathBuf,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ReleaseListResponse {
+    pub releases: Vec<ReleaseInfo>,
+    pub offline: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct AppInfo {
+    pub version: String,
+    pub repo: String,
+    pub os: String,
+    pub arch: String,
+    pub log_file: String,
+    pub cache_dir: String,
+}
+
+#[tauri::command]
+pub fn get_app_info(state: State<'_, AppState>) -> AppInfo {
+    AppInfo {
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        repo: "koraykarcan/idrive-installer".to_string(),
+        os: std::env::consts::OS.to_string(),
+        arch: std::env::consts::ARCH.to_string(),
+        log_file: state.logger.log_file_path().to_string_lossy().into_owned(),
+        cache_dir: state.cache_dir.to_string_lossy().into_owned(),
+    }
+}
+
+#[tauri::command]
+pub fn get_catalog() -> Vec<PackageCatalogItem> {
+    CATALOG.to_vec()
+}
+
+#[tauri::command]
+pub fn get_logs(state: State<'_, AppState>) -> Vec<LogEntry> {
+    state.logger.snapshot()
+}
+
+#[tauri::command]
+pub fn clear_logs(state: State<'_, AppState>) {
+    state.logger.clear();
+}
+
+#[tauri::command]
+pub fn save_logs_to_file(path: String, state: State<'_, AppState>) -> Result<String, String> {
+    let p = std::path::Path::new(&path);
+    if let Ok(meta) = std::fs::symlink_metadata(p) {
+        if meta.file_type().is_symlink() {
+            return Err(format!("Refused saving logs through symlink: {path}"));
+        }
+    }
+    let text = state.logger.export_text();
+    std::fs::write(p, text).map_err(|e| format!("Failed to save logs to {path}: {e}"))?;
+    state.logger.info("logs", format!("Saved session logs to {path}"));
+    Ok(path)
+}
+
+#[tauri::command]
+pub async fn discover_units_cmd(state: State<'_, AppState>) -> Result<Vec<DiscoveredUnit>, String> {
+    state.logger.info("net", "Scanning ENET / HSFZ / ARP for BMW head units...");
+    let units = tokio::task::spawn_blocking(discover_head_units)
+        .await
+        .map_err(|e| format!("Discovery task failed: {e}"))?;
+    state.logger.info("net", format!("Discovery finished: {} candidate(s) found.", units.len()));
+    Ok(units)
+}
+
+#[tauri::command]
+pub async fn list_usb_drives_cmd() -> Result<Vec<UsbDrive>, String> {
+    tokio::task::spawn_blocking(list_removable_drives)
+        .await
+        .map_err(|e| format!("USB scan task failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn eject_usb_drive_cmd(
+    mount_or_id: String,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    state.logger.info("usb", format!("Ejecting removable drive {mount_or_id}..."));
+    let res = tokio::task::spawn_blocking(move || eject_drive(&mount_or_id))
+        .await
+        .map_err(|e| format!("USB eject task failed: {e}"))??;
+    state.logger.success("usb", &res);
+    Ok(res)
+}
+
+#[tauri::command]
+pub async fn fetch_releases_cmd(
+    package_id: String,
+    include_stable: bool,
+    include_beta: bool,
+    include_prerelease: bool,
+    state: State<'_, AppState>,
+) -> Result<ReleaseListResponse, String> {
+    state.logger.info("releases", format!("Loading releases for {package_id}..."));
+    let (releases, offline) = list_releases(
+        &state.cache_dir,
+        &package_id,
+        include_stable,
+        include_beta,
+        include_prerelease,
+    )
+    .await?;
+    if offline {
+        state.logger.warn(
+            "releases",
+            format!("Offline mode: showing {} cached release(s) for {package_id}.", releases.len()),
+        );
+    } else {
+        state.logger.info(
+            "releases",
+            format!("Loaded {} release(s) for {package_id}.", releases.len()),
+        );
+    }
+    Ok(ReleaseListResponse { releases, offline })
+}
+
+#[tauri::command]
+pub async fn download_release_cmd(
+    release: ReleaseInfo,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    state.logger.info(
+        "releases",
+        format!("Downloading {} ({})...", release.asset.name, release.tag_name),
+    );
+    let (path, sha, from_cache, digest_verified) =
+        ensure_release_cached(&state.cache_dir, &release).await?;
+    match (from_cache, digest_verified) {
+        (true, true) => state.logger.success("releases", format!("Verified cached package (SHA-256: {sha}).")),
+        (false, true) => state.logger.success("releases", format!("Downloaded & verified package (SHA-256: {sha}).")),
+        (true, false) => state.logger.warn("releases", format!("Using cached package (no upstream SHA-256 published; local SHA-256: {sha}).")),
+        (false, false) => state.logger.warn("releases", format!("Downloaded package (no upstream SHA-256 published; local SHA-256: {sha}).")),
+    }
+    Ok(path.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+pub async fn probe_unit_cmd(
+    params: SshConnectionParams,
+    expected_unit: UnitFamily,
+    state: State<'_, AppState>,
+) -> Result<UnitProbeResult, String> {
+    state.logger.info(
+        "probe",
+        format!("Probing head unit at {}:{} (expecting {:?})...", params.host, params.port, expected_unit),
+    );
+    let auth = SshAuth {
+        host: params.host,
+        port: params.port,
+        user: params.user,
+        password: params.password,
+        expected_host_key: params.expected_host_key,
+    };
+    let session = SshSession::connect(&auth).await?;
+    let report = probe_ssh_unit(&session, expected_unit).await?;
+    if report.matches_expected {
+        state.logger.success(
+            "probe",
+            format!(
+                "Unit verified: {:?} ({}) — host key {}",
+                report.detected_unit, report.os_info, report.host_key_fingerprint
+            ),
+        );
+    } else {
+        state.logger.error(
+            "probe",
+            format!(
+                "Unit mismatch! Expected {:?}, detected {:?}.",
+                expected_unit, report.detected_unit
+            ),
+        );
+    }
+    Ok(report)
+}
+
+#[tauri::command]
+pub async fn install_ssh_package_cmd(
+    params: SshConnectionParams,
+    unit: UnitFamily,
+    package_id: String,
+    release: ReleaseInfo,
+    state: State<'_, AppState>,
+) -> Result<OperationResult, String> {
+    let (archive_path, sha, _, digest_verified) =
+        ensure_release_cached(&state.cache_dir, &release).await?;
+    let status = if digest_verified { "SHA-256 verified" } else { "no upstream SHA-256" };
+    state.logger.info(
+        "install",
+        format!("Starting install of {package_id} {} ({status}: {sha})...", release.tag_name),
+    );
+
+    match unit {
+        UnitFamily::Entrynav2 => {
+            install_entrynav2(&params, &package_id, &archive_path, &state.logger).await
+        }
+        UnitFamily::Nbt => {
+            install_nbt(&params, &package_id, &archive_path, &state.logger).await
+        }
+        UnitFamily::Nbtevo => {
+            install_nbtevo(&params, &package_id, &archive_path, &state.logger).await
+        }
+        UnitFamily::Cic => Err("CIC HIGH uses USB stick installation, not SSH.".into()),
+    }
+}
+
+#[tauri::command]
+pub async fn uninstall_ssh_package_cmd(
+    params: SshConnectionParams,
+    unit: UnitFamily,
+    package_id: String,
+    state: State<'_, AppState>,
+) -> Result<OperationResult, String> {
+    state.logger.info("uninstall", format!("Starting uninstall of {package_id}..."));
+    match unit {
+        UnitFamily::Entrynav2 => uninstall_entrynav2(&params, &package_id, &state.logger).await,
+        UnitFamily::Nbt => uninstall_nbt(&params, &state.logger).await,
+        UnitFamily::Nbtevo => uninstall_nbtevo(&params, &package_id, &state.logger).await,
+        UnitFamily::Cic => Err("CIC HIGH uses USB stick uninstallation, not SSH.".into()),
+    }
+}
+
+#[tauri::command]
+pub async fn reboot_unit_cmd(
+    params: Option<SshConnectionParams>,
+    gateway_ip: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<OperationResult, String> {
+    if let Some(p) = params {
+        state.logger.info("reboot", format!("Requesting reboot via SSH at {}:{}...", p.host, p.port));
+        let auth = SshAuth {
+            host: p.host,
+            port: p.port,
+            user: p.user,
+            password: p.password,
+            expected_host_key: p.expected_host_key,
+        };
+        if let Ok(session) = SshSession::connect(&auth).await {
+            let _ = session.exec("sync; (nbt_reset || reboot || shutdown -r now) >/dev/null 2>&1 &", Duration::from_secs(10)).await;
+            state.logger.success("reboot", "Reboot command sent to head unit over SSH.");
+            return Ok(OperationResult {
+                success: true,
+                message: "Reboot command sent over SSH.".into(),
+                verified: true,
+                requires_reboot: false,
+                host_key_fingerprint: Some(session.host_key_fingerprint),
+                details: vec![],
+            });
+        }
+    }
+
+    state.logger.info("reboot", "Falling back to HSFZ UDS ECU hard reset (11 01)...");
+    let gw: IpAddr = match gateway_ip.and_then(|s| s.parse().ok()) {
+        Some(ip) => ip,
+        None => tokio::task::spawn_blocking(discover_gateway_udp)
+            .await
+            .map_err(|e| e.to_string())?
+            .map(IpAddr::V4)
+            .ok_or_else(|| "No HSFZ gateway found. Hold the head unit power button for ~30 seconds to restart manually.".to_string())?,
+    };
+    tokio::task::spawn_blocking(move || gateway_reboot_hu(gw))
+        .await
+        .map_err(|e| e.to_string())??;
+    state.logger.success("reboot", format!("Head unit accepted HSFZ reset via {gw}."));
+    Ok(OperationResult {
+        success: true,
+        message: format!("Head unit accepted HSFZ hard reset via {gw}."),
+        verified: true,
+        requires_reboot: false,
+        host_key_fingerprint: None,
+        details: vec![],
+    })
+}
+
+#[tauri::command]
+pub async fn prepare_nbt_usb_cmd(
+    release: ReleaseInfo,
+    usb_mount: String,
+    state: State<'_, AppState>,
+) -> Result<OperationResult, String> {
+    let (archive_path, _, _, _) = ensure_release_cached(&state.cache_dir, &release).await?;
+    let logger = state.logger.clone();
+    tokio::task::spawn_blocking(move || {
+        let mount = std::path::Path::new(&usb_mount);
+        validate_removable_mount(mount)?;
+        prepare_nbt_valinet_usb(&archive_path, mount, &logger)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn prepare_cic_usb_cmd(
+    package_id: String,
+    release: ReleaseInfo,
+    usb_mount: String,
+    cert_path: Option<String>,
+    key_path: Option<String>,
+    uninstall_mode: bool,
+    state: State<'_, AppState>,
+) -> Result<OperationResult, String> {
+    let (archive_path, _, _, _) = ensure_release_cached(&state.cache_dir, &release).await?;
+    let logger = state.logger.clone();
+    tokio::task::spawn_blocking(move || {
+        let mount = std::path::Path::new(&usb_mount);
+        validate_removable_mount(mount)?;
+        prepare_cic_usb(
+            &package_id,
+            &archive_path,
+            mount,
+            cert_path.as_deref().map(std::path::Path::new),
+            key_path.as_deref().map(std::path::Path::new),
+            uninstall_mode,
+            &logger,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn read_cic_usb_logs_cmd(
+    usb_mount: String,
+    state: State<'_, AppState>,
+) -> Result<CicStickReport, String> {
+    let logger = state.logger.clone();
+    tokio::task::spawn_blocking(move || {
+        let mount = std::path::Path::new(&usb_mount);
+        validate_removable_mount(mount)?;
+        read_cic_usb_logs(mount, &logger)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn write_nbt_ssh_usb_cmd(
+    bin_path: String,
+    usb_mount: String,
+    state: State<'_, AppState>,
+) -> Result<OperationResult, String> {
+    let logger = state.logger.clone();
+    tokio::task::spawn_blocking(move || {
+        let mount = std::path::Path::new(&usb_mount);
+        validate_removable_mount(mount)?;
+        write_user_nbt_ssh_bin_to_usb(std::path::Path::new(&bin_path), mount, &logger)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn launch_bavarian_ssh_cmd(state: State<'_, AppState>) -> Result<OperationResult, String> {
+    launch_bavarian_ssh_client(&state.tools_dir, &state.logger).await
+}
+
+#[tauri::command]
+pub async fn launch_xayanix_evo_ssh_cmd(
+    gateway_override: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<OperationResult, String> {
+    launch_xayanix_evo_ssh_unlocker(&state.tools_dir, gateway_override.as_deref(), &state.logger).await
+}

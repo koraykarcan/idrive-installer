@@ -1,0 +1,159 @@
+import { clearEl, el } from "../api";
+import { getLang, setLang, t } from "../i18n";
+
+export type NavTab =
+  | "entrynav2"
+  | "nbt"
+  | "nbtevo"
+  | "cic"
+  | "ssh_open"
+  | "logs"
+  | "about";
+
+export type ThemeMode = "light" | "dark";
+
+export interface SidebarProps {
+  activeTab: NavTab;
+  theme: ThemeMode;
+  logCount: number;
+  onSelectTab: (tab: NavTab) => void;
+  onToggleTheme: () => void;
+}
+
+interface NavItemDef {
+  id: NavTab;
+  labelKey:
+    | "navEntrynav2"
+    | "navNbt"
+    | "navNbtevo"
+    | "navCic"
+    | "navSshOpen"
+    | "navLogs"
+    | "navAbout";
+  badgeText?: () => string;
+  badgeClass?: string;
+}
+
+export function renderSidebar(container: HTMLElement, props: SidebarProps): void {
+  clearEl(container);
+
+  const brand = el("div", { className: "sidebar-brand" }, [
+    el("h2", { className: "sidebar-brand-title", text: t("appTitle") }),
+    el("p", { className: "sidebar-brand-sub", text: t("appSubtitle") }),
+  ]);
+
+  const unitItems: NavItemDef[] = [
+    {
+      id: "entrynav2",
+      labelKey: "navEntrynav2",
+      badgeText: () => t("badgeBeta"),
+      badgeClass: "badge badge-beta",
+    },
+    {
+      id: "nbt",
+      labelKey: "navNbt",
+      badgeText: () => t("badgeUntested"),
+      badgeClass: "badge badge-warn",
+    },
+    {
+      id: "nbtevo",
+      labelKey: "navNbtevo",
+      badgeText: () => t("badgeUntested"),
+      badgeClass: "badge badge-warn",
+    },
+    {
+      id: "cic",
+      labelKey: "navCic",
+      badgeText: () => t("badgeUntested"),
+      badgeClass: "badge badge-warn",
+    },
+  ];
+
+  const toolItems: NavItemDef[] = [
+    { id: "ssh_open", labelKey: "navSshOpen" },
+    {
+      id: "logs",
+      labelKey: "navLogs",
+      badgeText: props.logCount > 0 ? () => String(props.logCount) : undefined,
+      badgeClass: "badge badge-neutral",
+    },
+    { id: "about", labelKey: "navAbout" },
+  ];
+
+  const buildNav = (items: NavItemDef[]): HTMLElement => {
+    const nav = el("nav", { className: "sidebar-nav" });
+    for (const item of items) {
+      const btn = el("button", {
+        className: `nav-item${props.activeTab === item.id ? " active" : ""}`,
+        attrs: {
+          type: "button",
+          "aria-current": props.activeTab === item.id ? "page" : "false",
+        },
+      });
+
+      btn.appendChild(
+        el("span", { className: "nav-item-label", text: t(item.labelKey) })
+      );
+
+      if (item.badgeText) {
+        btn.appendChild(
+          el("span", {
+            className: item.badgeClass ?? "badge badge-neutral",
+            text: item.badgeText(),
+          })
+        );
+      }
+
+      btn.addEventListener("click", () => props.onSelectTab(item.id));
+      nav.appendChild(btn);
+    }
+    return nav;
+  };
+
+  // Language segmented control
+  const lang = getLang();
+  const trBtn = el("button", {
+    className: lang === "tr" ? "active" : "",
+    text: "TR",
+    attrs: { type: "button", "aria-pressed": String(lang === "tr") },
+  });
+  trBtn.addEventListener("click", () => setLang("tr"));
+
+  const enBtn = el("button", {
+    className: lang === "en" ? "active" : "",
+    text: "EN",
+    attrs: { type: "button", "aria-pressed": String(lang === "en") },
+  });
+  enBtn.addEventListener("click", () => setLang("en"));
+
+  const langSeg = el("div", { className: "segmented", attrs: { role: "group", "aria-label": t("langLabel") } }, [
+    trBtn,
+    enBtn,
+  ]);
+
+  const themeBtn = el("button", {
+    className: "btn btn-sm",
+    text: props.theme === "dark" ? t("themeLight") : t("themeDark"),
+    attrs: { type: "button", "aria-label": t("themeToggleAria") },
+  });
+  themeBtn.addEventListener("click", props.onToggleTheme);
+
+  const footer = el("div", { className: "sidebar-footer" }, [
+    el("div", { className: "sidebar-controls-row" }, [
+      el("span", { className: "field-hint", text: t("langLabel") }),
+      langSeg,
+    ]),
+    themeBtn,
+  ]);
+
+  container.appendChild(brand);
+  container.appendChild(
+    el("div", { className: "sidebar-section-label", text: t("navUnits") })
+  );
+  container.appendChild(buildNav(unitItems));
+  container.appendChild(
+    el("div", { className: "sidebar-section-label", text: t("navTools") })
+  );
+  container.appendChild(buildNav(toolItems));
+  container.appendChild(footer);
+}

@@ -1,0 +1,1617 @@
+//! NBT EVO (iDrive 5 / 6, QNX nodes `hu-omap` and `hu-jacinto`) installer module.
+//!
+//! Supports:
+//! - `nbtevo_carplay_adv`: CarPlay Advanced Settings by st1ng (`st1ng/nbtevo-carplay-advanced`)
+//! - `nbtevo_aa`: Android Auto / NBT-AAD by nanaisu (`Sq00ky/Supra-iDrive6-Android-Auto`)
+//!
+//! Preserves upstream NBT EVO safety checks, mutual exclusion (only one of CarPlay Advanced
+//! Settings and Android Auto at a time), pre-install backups, POSIX `cksum` verified uploads,
+//! and post-install verification.
+
+use crate::core::archive::{extract_archive_by_name, extract_zip_bytes, ArchiveEntry};
+use crate::core::logger::Logger;
+use crate::core::ssh::{posix_cksum, SshAuth, SshSession};
+use crate::releases::catalog::UnitFamily;
+use crate::units::{probe_ssh_unit, OperationResult, SshConnectionParams};
+use sha2::{Digest, Sha256};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+const LOG_SRC: &str = "nbtevo";
+
+// --- CarPlay Advanced Settings (st1ng/nbtevo-carplay-advanced) constants ---
+const CPA_DIR: &str = "nbtevo-carplay-advanced";
+const CPA_SCRIPT: &str = "carplay-advanced.sh";
+const CPA_STAGE: &str = "/fs/sda1/opt/carplay-advanced-upload";
+const CPA_PLUGIN: &str = "/var/opt/hmi/data/rw/Plugins/CarPlayMenu";
+const CPA_DATA_DIR: &str = "/var/opt/hmi/data/rw/carplaymenu";
+const CPA_BACKUP_ORIGINALS: &str = "/var/opt/carplay-advanced-backups/originals";
+const CPA_REQUIRED_PLUGIN_FILES: [&str; 3] = [
+    "CarPlayMenu.manifest",
+    "libcpreboot.so",
+    "boot.sh",
+];
+
+// --- Head unit paths ---
+const HMI_VERSION: &str = "/opt/hmi/ID5/data/ro/version.txt";
+const HMI_BIN: &str = "/opt/hmi/bin/zipped/HmiMain3D";
+const HMI_BIN_PLAIN: &str = "/opt/hmi/bin/HmiMain3D";
+const CONN_LIB: &str = "/opt/conn/lib/carplay/devctrl/libconn_carplay.so";
+const START_SCREEN: &str = "/bin/start_screen.sh";
+
+/// Files and directories an NBT EVO CarPlay Advanced install may replace or shadow.
+const CPA_BACKUP_FILES: [&str; 8] = [
+    START_SCREEN,
+    "/opt/conn/bin/carplay/mm-ipod",
+    "/opt/conn/bin/Connectivity",
+    "/opt/conn/data/carplay/carplay.ini",
+    "/opt/hmi/data/ro/mini/id5/widget/generated/Spec_State_Merged.pbw",
+    "/opt/hmi/ID5/data/ro/mini/id5/widget/generated/Spec_State_Merged.pbw",
+    "/opt/hmi/data/ro/common/widget/generated/Spec_State_Merged.pbw",
+    "/opt/hmi/ID5/data/ro/common/widget/generated/Spec_State_Merged.pbw",
+];
+const CPA_BACKUP_DIRS: [&str; 3] = [CPA_PLUGIN, CPA_DATA_DIR, CPA_BACKUP_ORIGINALS];
+
+// --- Android Auto (Sq00ky/Supra-iDrive6-Android-Auto / NBT-AAD) constants ---
+const AA_APP: &str = "/opt/aa";
+const AA_PLUGIN: &str = "/opt/hmi/ID5/data/ro/Plugins/NbtAad";
+const AA_UPLOAD: &str = "/fs/sda1/opt/nbt-aad-upload";
+const AA_BINS: [&str; 2] = ["nbt-aad", "kombi-player"];
+const AA_PLUGIN_FILES: [&str; 5] = [
+    "NbtAad.manifest",
+    "NbtAad.xml",
+    "NbtAad_ALL_Images.zip",
+    "NbtAad_ALL_Texts.zip",
+    "libNbtAad.so",
+];
+const CARPLAY_CFG: &str = "/var/opt/conn/carplay";
+
+/// iDrive 6 signature in `HmiMain3D` (knob tilts handled by iDrive 6 itself).
+const ID6_HEAD: [u8; 24] = [
+    0x71, 0x1c, 0x09, 0xe3, 0x08, 0x00, 0x90, 0x15,
+    0x00, 0x30, 0x90, 0xe5, 0x0c, 0x30, 0x93, 0xe5,
+    0x33, 0xff, 0x2f, 0xe1, 0x00, 0x00, 0x50, 0xe3,
+];
+const ID6_TAILS: [[u8; 4]; 4] = [
+    [0x01, 0x50, 0xa0, 0x13],
+    [0x01, 0x60, 0xa0, 0x13],
+    [0x01, 0xe0, 0xa0, 0x13],
+    [0x01, 0xc0, 0xa0, 0x13],
+];
+
+/// Represents how to reach `hu-omap` from the current SSH node (`hu-omap` directly or via `hu-jacinto`).
+#[derive(Debug, Clone)]
+struct OmapTarget {
+    /// Empty when directly on `hu-omap`, or `"on -f hu-omap "` when SSH is on `hu-jacinto`.
+    on_prefix: String,
+    /// Empty when directly on `hu-omap`, or `"/net/hu-omap"` when SSH is on `hu-jacinto`.
+    fs_prefix: String,
+}
+
+impl OmapTarget {
+    fn remote_fs_path(&self, omap_path: &str) -> String {
+        if self.fs_prefix.is_empty() {
+            omap_path.to_string()
+        } else {
+            format!("{}{}", self.fs_prefix, omap_path)
+        }
+    }
+
+    fn ksh_cmd(&self, script: &str) -> String {
+        format!("{}/bin/ksh -c '{}'", self.on_prefix, script)
+    }
+}
+
+#[derive(Debug, Clone)]
+struct CarPlayAdvRelease {
+    script: Vec<u8>,
+    plugin: Vec<(String, Vec<u8>)>,
+}
+
+#[derive(Debug, Clone)]
+struct AaRelease {
+    bins: Vec<(String, Vec<u8>)>,
+    plugin: Vec<(String, Vec<u8>)>,
+}
+
+#[derive(Default, Debug, PartialEq, Eq)]
+struct AaUnitState {
+    aa: bool,
+    same: bool,
+    files_match: bool,
+    cpa: bool,
+    carplay_sw: bool,
+    carplay_wifi: bool,
+}
+
+fn sha256_hex(data: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(data);
+    hex::encode(hasher.finalize())
+}
+
+fn safe_name(s: &str) -> bool {
+    !s.is_empty()
+        && s != "."
+        && s != ".."
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn is_id6(hmi: &[u8]) -> bool {
+    hmi.windows(ID6_HEAD.len() + 4).any(|w| {
+        w[0] == ID6_HEAD[0]
+            && w[..ID6_HEAD.len()] == ID6_HEAD[..]
+            && ID6_TAILS.iter().any(|t| w[ID6_HEAD.len()..] == t[..])
+    })
+}
+
+/// Parses `supported_table()` from `carplay-advanced.sh`: `(software, file, sha256)` rows.
+fn supported_table(script: &str) -> Vec<(String, String, String)> {
+    let body = script
+        .split_once("supported_table() {")
+        .and_then(|(_, r)| r.split_once("<<'EOF'"))
+        .and_then(|(_, r)| r.split_once("\nEOF"))
+        .map_or("", |(t, _)| t);
+    body.lines()
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .filter_map(|l| match l.split_whitespace().collect::<Vec<_>>()[..] {
+            [] => None,
+            [n, f, s] => Some((n.to_string(), f.to_string(), s.to_string())),
+            [n, ..] => Some((n.to_string(), "malformed".into(), String::new())),
+        })
+        .collect()
+}
+
+/// Finds the software name whose `HmiMain3D` and `libconn_carplay.so` hashes match the table.
+fn supported_as(table: &[(String, String, String)], hmi: &str, conn: &str) -> Option<String> {
+    let mut names: Vec<&str> = Vec::new();
+    for (n, _, _) in table {
+        if !names.contains(&n.as_str()) {
+            names.push(n);
+        }
+    }
+    names
+        .into_iter()
+        .find(|name| {
+            table
+                .iter()
+                .filter(|(n, _, _)| n == name)
+                .all(|(_, f, s)| match f.as_str() {
+                    "HmiMain3D" => s == hmi,
+                    "libconn_carplay.so" => s == conn,
+                    "scan" | "fullscreen" => true,
+                    _ => false,
+                })
+        })
+        .filter(|n| safe_name(n))
+        .map(String::from)
+}
+
+fn on_unit_cpa_cmd(on_prefix: &str, args: &str) -> String {
+    format!(
+        "{on_prefix}/bin/ksh -c '/bin/sh {CPA_STAGE}/{CPA_SCRIPT} {args} > {CPA_STAGE}/run.log 2>&1 < /dev/null; R=$?; cat {CPA_STAGE}/run.log; exit $R'"
+    )
+}
+
+fn extract_entries_from_path(archive_path: &Path) -> Result<Vec<ArchiveEntry>, String> {
+    let bytes = std::fs::read(archive_path)
+        .map_err(|e| format!("Cannot read archive {}: {e}", archive_path.display()))?;
+    let filename = archive_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("archive.zip");
+    extract_entries_from_bytes(filename, &bytes)
+}
+
+fn extract_entries_from_bytes(filename: &str, bytes: &[u8]) -> Result<Vec<ArchiveEntry>, String> {
+    let lower = filename.to_ascii_lowercase();
+    if lower.ends_with(".nbtpkg") {
+        extract_zip_bytes(bytes)
+    } else {
+        extract_archive_by_name(filename, bytes)
+    }
+}
+
+/// Validates and parses a `nbtevo_carplay_adv` (`st1ng/nbtevo-carplay-advanced`) archive.
+fn parse_carplay_adv_entries(entries: Vec<ArchiveEntry>) -> Result<CarPlayAdvRelease, String> {
+    if entries.is_empty() {
+        return Err("Payload damaged: archive is empty.".into());
+    }
+
+    // Determine optional top-level folder prefix.
+    // Upstream releases unpack under `nbtevo-carplay-advanced/`; also accept root layout or a
+    // single consistent wrapper directory containing `carplay-advanced.sh`.
+    let has_cpa_dir_script = entries
+        .iter()
+        .any(|e| e.path == format!("{CPA_DIR}/{CPA_SCRIPT}"));
+    let has_root_script = entries.iter().any(|e| e.path == CPA_SCRIPT);
+
+    let prefix: Option<String> = if has_cpa_dir_script {
+        Some(format!("{CPA_DIR}/"))
+    } else if has_root_script {
+        None
+    } else {
+        // Check if every entry shares a single top-level directory containing carplay-advanced.sh
+        let first_root = entries[0].path.split('/').next().unwrap_or("").to_string();
+        let all_under_first = !first_root.is_empty()
+            && entries
+                .iter()
+                .all(|e| e.path.starts_with(&format!("{first_root}/")));
+        if all_under_first
+            && entries
+                .iter()
+                .any(|e| e.path == format!("{first_root}/{CPA_SCRIPT}"))
+        {
+            Some(format!("{first_root}/"))
+        } else {
+            return Err(format!(
+                "Payload damaged: missing {CPA_SCRIPT} in CarPlay Advanced Settings archive."
+            ));
+        }
+    };
+
+    let mut script: Option<Vec<u8>> = None;
+    let mut plugin: Vec<(String, Vec<u8>)> = Vec::new();
+
+    for entry in entries {
+        let rel = match &prefix {
+            Some(p) => entry.path.strip_prefix(p).ok_or_else(|| {
+                format!(
+                    "Refused, nothing sent: {} is outside {}",
+                    entry.path,
+                    p.trim_end_matches('/')
+                )
+            })?,
+            None => entry.path.as_str(),
+        };
+
+        let keep = rel == CPA_SCRIPT
+            || rel
+                .strip_prefix("plugin/")
+                .is_some_and(|name| !name.contains('/'));
+        if !keep {
+            continue;
+        }
+
+        if !rel.split('/').all(safe_name) {
+            return Err(format!(
+                "Refused, nothing sent: unsafe file name in package: {}",
+                entry.path
+            ));
+        }
+
+        match rel.strip_prefix("plugin/") {
+            Some(name) => plugin.push((name.to_string(), entry.data)),
+            None => script = Some(entry.data),
+        }
+    }
+
+    let script = script.ok_or_else(|| format!("Payload damaged: no {CPA_SCRIPT} found."))?;
+    if script.is_empty() {
+        return Err(format!("Payload damaged: {CPA_SCRIPT} is empty."));
+    }
+
+    for need in CPA_REQUIRED_PLUGIN_FILES {
+        match plugin.iter().find(|(n, _)| n == need) {
+            None => {
+                return Err(format!(
+                    "Payload damaged: plugin/{need} missing from CarPlay Advanced Settings archive."
+                ));
+            }
+            Some((_, data)) if data.is_empty() => {
+                return Err(format!(
+                    "Payload damaged: plugin/{need} is empty in CarPlay Advanced Settings archive."
+                ));
+            }
+            Some(_) => {}
+        }
+    }
+
+    Ok(CarPlayAdvRelease { script, plugin })
+}
+
+/// Validates and parses an `nbtevo_aa` (`Sq00ky/Supra-iDrive6-Android-Auto` / NBT-AAD) archive.
+fn parse_aa_entries(entries: Vec<ArchiveEntry>) -> Result<AaRelease, String> {
+    let bad = |what: String| {
+        format!("Payload damaged: the Android Auto package {what}. Nothing was sent to the car.")
+    };
+    if entries.is_empty() {
+        return Err(bad("is empty".into()));
+    }
+
+    // Support standard `.nbtpkg` root layout (`manifest.json`, `payload/...`) or a single wrapper dir.
+    let prefix: Option<String> = if entries.iter().any(|e| e.path == "manifest.json") {
+        None
+    } else {
+        let first_root = entries[0].path.split('/').next().unwrap_or("").to_string();
+        let all_under_first = !first_root.is_empty()
+            && entries
+                .iter()
+                .all(|e| e.path.starts_with(&format!("{first_root}/")));
+        if all_under_first
+            && entries
+                .iter()
+                .any(|e| e.path == format!("{first_root}/manifest.json"))
+        {
+            Some(format!("{first_root}/"))
+        } else {
+            return Err(bad("has no manifest.json".into()));
+        }
+    };
+
+    let find = |rel: &str| -> Option<&[u8]> {
+        let target = match &prefix {
+            Some(p) => format!("{p}{rel}"),
+            None => rel.to_string(),
+        };
+        entries
+            .iter()
+            .find(|e| e.path == target)
+            .map(|e| e.data.as_slice())
+    };
+
+    let manifest_bytes = find("manifest.json").ok_or_else(|| bad("has no manifest.json".into()))?;
+    let manifest: serde_json::Value = serde_json::from_slice(manifest_bytes)
+        .map_err(|_| bad("has an unreadable manifest.json".into()))?;
+
+    let want_sha = |path: &str| -> Option<String> {
+        manifest["contents"]
+            .as_array()
+            .and_then(|c| c.iter().find(|e| e["path"] == path))
+            .and_then(|e| e["sha256"].as_str())
+            .map(|s| s.to_ascii_lowercase())
+    };
+
+    let mut bins = Vec::with_capacity(AA_BINS.len());
+    for name in AA_BINS {
+        let rel = format!("payload/{name}");
+        let data = find(&rel).ok_or_else(|| bad(format!("has no {rel}")))?;
+        if data.is_empty() || want_sha(&rel).as_deref() != Some(sha256_hex(data).as_str()) {
+            return Err(bad(format!("does not match its manifest checksum ({rel})")));
+        }
+        bins.push((name.to_string(), data.to_vec()));
+    }
+
+    let mut plugin = Vec::with_capacity(AA_PLUGIN_FILES.len());
+    for name in AA_PLUGIN_FILES {
+        let rel = format!("payload/plugin/{name}");
+        let data = find(&rel).ok_or_else(|| bad(format!("has no {rel}")))?;
+        if data.is_empty() || want_sha(&rel).as_deref() != Some(sha256_hex(data).as_str()) {
+            return Err(bad(format!("does not match its manifest checksum ({rel})")));
+        }
+        plugin.push((name.to_string(), data.to_vec()));
+    }
+
+    Ok(AaRelease { bins, plugin })
+}
+
+fn validate_nbtevo_archive(package_id: &str, archive_path: &Path) -> Result<ValidatedArchive, String> {
+    let entries = extract_entries_from_path(archive_path)?;
+    match package_id {
+        "nbtevo_carplay_adv" => Ok(ValidatedArchive::CarPlayAdv(parse_carplay_adv_entries(entries)?)),
+        "nbtevo_aa" => Ok(ValidatedArchive::Aa(parse_aa_entries(entries)?)),
+        _ => Err(format!("Unsupported NBT EVO package: {package_id}")),
+    }
+}
+
+enum ValidatedArchive {
+    CarPlayAdv(CarPlayAdvRelease),
+    Aa(AaRelease),
+}
+
+fn ssh_auth_from_params(params: &SshConnectionParams) -> SshAuth {
+    SshAuth {
+        host: params.host.clone(),
+        port: params.port,
+        user: params.user.clone(),
+        password: params.password.clone(),
+        expected_host_key: params.expected_host_key.clone(),
+    }
+}
+
+async fn connect_and_probe_nbtevo(
+    params: &SshConnectionParams,
+    logger: &Logger,
+) -> Result<(SshSession, OmapTarget), String> {
+    logger.info(
+        LOG_SRC,
+        format!("Connecting to NBT EVO at {}:{}...", params.host, params.port),
+    );
+    let session = SshSession::connect(&ssh_auth_from_params(params)).await?;
+    logger.info(
+        LOG_SRC,
+        format!(
+            "SSH connected (host key: {}). Probing head unit...",
+            session.host_key_fingerprint
+        ),
+    );
+
+    let probe = probe_ssh_unit(&session, UnitFamily::Nbtevo).await?;
+    if !probe.matches_expected {
+        let reason = probe.warnings.into_iter().next().unwrap_or_else(|| {
+            format!(
+                "Unit mismatch: expected NBT EVO, detected {:?} ({}).",
+                probe.detected_unit, probe.os_info
+            )
+        });
+        logger.error(LOG_SRC, &reason);
+        return Err(reason);
+    }
+
+    let target = detect_omap_target(&session).await?;
+    logger.info(
+        LOG_SRC,
+        format!(
+            "NBT EVO confirmed ({}; target: {}).",
+            probe.os_info,
+            if target.on_prefix.is_empty() {
+                "hu-omap direct"
+            } else {
+                "hu-jacinto -> hu-omap"
+            }
+        ),
+    );
+
+    Ok((session, target))
+}
+
+/// Detects whether SSH is on `hu-omap` directly or on `hu-jacinto` bridging to `hu-omap`.
+async fn detect_omap_target(session: &SshSession) -> Result<OmapTarget, String> {
+    let out = session
+        .exec(
+            "echo S=$(uname -s); echo N=$(uname -n); \
+             test -d /opt/hmi/ID5 && echo EVO_ID5; \
+             test -d /net/hu-omap/fs/sda0/opt/hmi/ID5 && echo EVO_ID5; \
+             test -d /net/hu-omap && echo EVO_OMAP; \
+             ls -d /net/hu-intel* >/dev/null 2>&1 && echo NBT_INTEL",
+            Duration::from_secs(20),
+        )
+        .await?
+        .stdout;
+
+    let val = |k: &str| {
+        out.lines()
+            .find_map(|l| l.trim().strip_prefix(k))
+            .unwrap_or("")
+            .trim()
+            .to_string()
+    };
+    let has = |k: &str| out.lines().any(|l| l.trim() == k);
+
+    let sys = val("S=");
+    let full_node = val("N=");
+    let node = full_node.split('.').next().unwrap_or("");
+    let id5 = has("EVO_ID5");
+    let omap = has("EVO_OMAP");
+    let intel = has("NBT_INTEL");
+
+    if sys != "QNX" {
+        return Err(format!(
+            "Expected QNX on NBT EVO, but detected '{sys}' ({full_node}). Nothing was written."
+        ));
+    }
+
+    match (node, id5) {
+        ("hu-omap", true) => Ok(OmapTarget {
+            on_prefix: String::new(),
+            fs_prefix: String::new(),
+        }),
+        ("hu-jacinto", true) => Ok(OmapTarget {
+            on_prefix: "on -f hu-omap ".into(),
+            fs_prefix: "/net/hu-omap".into(),
+        }),
+        ("hu-jacinto", false) if omap => Err(
+            "This is an NBT EVO without iDrive 5 or 6 software (likely iDrive 4, software 001.xxx). \
+             NBT EVO packages require iDrive 5 or 6. Nothing was written."
+                .into(),
+        ),
+        ("hu-jacinto", false) if !intel => Err(format!(
+            "Could not tell yet whether this is an NBT or an NBT EVO (node {full_node}: no hu-intel and no hu-omap board seen). \
+             Wait until iDrive has fully started (about 2 minutes after ignition) and try again. Nothing was written."
+        )),
+        (_, true) => Err(format!(
+            "Unexpected NBT EVO board '{full_node}' (HMI folder found). Nothing was written."
+        )),
+        _ => Err(format!(
+            "Could not locate iDrive 5/6 HMI folder on QNX node '{full_node}'. Nothing was written."
+        )),
+    }
+}
+
+async fn is_aa_installed(session: &SshSession, omap: &OmapTarget) -> Result<bool, String> {
+    let out = session
+        .exec(
+            &omap.ksh_cmd(&format!(
+                "[ -d {AA_PLUGIN} ] || [ -f {AA_APP}/nbt-aad ] && echo AA_ON; true"
+            )),
+            Duration::from_secs(15),
+        )
+        .await?;
+    Ok(out.stdout.lines().any(|l| l.trim() == "AA_ON"))
+}
+
+async fn is_cpa_installed(session: &SshSession, omap: &OmapTarget) -> Result<bool, String> {
+    let out = session
+        .exec(
+            &omap.ksh_cmd(&format!("[ -d {CPA_PLUGIN} ] && echo CPA_ON; true")),
+            Duration::from_secs(15),
+        )
+        .await?;
+    Ok(out.stdout.lines().any(|l| l.trim() == "CPA_ON"))
+}
+
+async fn backup_cpa_files_locally(
+    session: &SshSession,
+    omap: &OmapTarget,
+    logger: &Logger,
+) -> Result<(PathBuf, usize), String> {
+    let list_cmd = omap.ksh_cmd(&format!(
+        "walk() {{ for f in \"$1\"/*; do if [ -d \"$f\" ] && [ ! -L \"$f\" ]; then walk \"$f\"; \
+         elif [ -f \"$f\" ] && [ ! -L \"$f\" ]; then echo \"$f\"; fi; done; }}; \
+         for p in {}; do [ -f $p ] && [ ! -L $p ] && echo $p; done; \
+         for d in {}; do [ -d $d ] && [ ! -L $d ] && walk $d; done; true",
+        CPA_BACKUP_FILES.join(" "),
+        CPA_BACKUP_DIRS.join(" ")
+    ));
+    let out = session.exec(&list_cmd, Duration::from_secs(30)).await?;
+    let paths: Vec<String> = out
+        .stdout
+        .lines()
+        .map(str::trim)
+        .filter(|p| p.starts_with('/') && p[1..].split('/').all(safe_name))
+        .map(String::from)
+        .collect();
+
+    if !paths.iter().any(|p| p == START_SCREEN) {
+        return Err(
+            "Could not read the head unit's start script (/bin/start_screen.sh). Nothing was written."
+                .into(),
+        );
+    }
+
+    let backup_dir = dirs::data_local_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("idrive-installer")
+        .join("backups");
+    std::fs::create_dir_all(&backup_dir)
+        .map_err(|e| format!("Cannot create backup directory {}: {e}", backup_dir.display()))?;
+    let backup_path = backup_dir.join(format!("nbtevo-backup-{}.zip", now_secs()));
+
+    let file = std::fs::File::create(&backup_path).map_err(|e| {
+        format!(
+            "Cannot create backup file {}: {e}. Nothing was written.",
+            backup_path.display()
+        )
+    })?;
+    let mut zip = zip::ZipWriter::new(file);
+    let opt = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+
+    for p in &paths {
+        let data = session
+            .download_bytes(&omap.remote_fs_path(p), Duration::from_secs(300))
+            .await
+            .map_err(|e| {
+                format!("Could not back up {p} from the head unit ({e}). Nothing was written.")
+            })?;
+        zip.start_file(&p[1..], opt).map_err(|e| e.to_string())?;
+        zip.write_all(&data).map_err(|e| e.to_string())?;
+    }
+    zip.finish().map_err(|e| {
+        format!(
+            "Cannot finalize backup {}: {e}. Nothing was written.",
+            backup_path.display()
+        )
+    })?;
+
+    logger.info(
+        LOG_SRC,
+        format!(
+            "Saved local pre-install backup of {} head unit files to {}",
+            paths.len(),
+            backup_path.display()
+        ),
+    );
+    Ok((backup_path, paths.len()))
+}
+
+async fn unstage_dir(session: &SshSession, omap: &OmapTarget, dir: &str) {
+    let _ = session
+        .exec(&omap.ksh_cmd(&format!("rm -rf {dir}")), Duration::from_secs(20))
+        .await;
+}
+
+async fn install_carplay_adv(
+    session: &SshSession,
+    omap: &OmapTarget,
+    rel: &CarPlayAdvRelease,
+    logger: &Logger,
+) -> Result<OperationResult, String> {
+    let mut details = Vec::new();
+
+    if is_aa_installed(session, omap).await? {
+        return Err(
+            "Android Auto (NBT-AAD) is installed on this head unit. CarPlay Advanced Settings \
+             and Android Auto both hook the cluster and HUD and must not be installed together. \
+             Uninstall Android Auto first. Nothing was installed."
+                .into(),
+        );
+    }
+
+    let carplay_sw = session
+        .exec(
+            &omap.ksh_cmd(&format!("[ -f {CONN_LIB} ] && echo CARPLAY_SW; true")),
+            Duration::from_secs(15),
+        )
+        .await?
+        .stdout
+        .contains("CARPLAY_SW");
+    if !carplay_sw {
+        return Err(
+            "This head unit's software does not include CarPlay (libconn_carplay.so missing). \
+             CarPlay Advanced Settings enhances existing CarPlay and cannot work here. Nothing was installed."
+                .into(),
+        );
+    }
+
+    let version_out = session
+        .exec(
+            &omap.ksh_cmd(&format!("/bin/cat {HMI_VERSION} 2>/dev/null; true")),
+            Duration::from_secs(15),
+        )
+        .await?
+        .stdout;
+    let version: String = version_out
+        .lines()
+        .next()
+        .unwrap_or("")
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect();
+    let version_label = if version.is_empty() {
+        "unknown".to_string()
+    } else {
+        version
+    };
+    logger.info(LOG_SRC, format!("NBT EVO HMI version: {version_label}"));
+    details.push(format!("HMI version: {version_label}"));
+
+    // 1. Identify software by HmiMain3D hash and iDrive 6 signature
+    logger.info(
+        LOG_SRC,
+        "Reading HmiMain3D from head unit to identify iDrive 5/6 build (up to a few minutes)...",
+    );
+    let zipped = session
+        .exec(
+            &omap.ksh_cmd(&format!("[ -f {HMI_BIN} ] && echo EVO_ZIPPED; true")),
+            Duration::from_secs(15),
+        )
+        .await?
+        .stdout
+        .contains("EVO_ZIPPED");
+    let hmi_path = if zipped { HMI_BIN } else { HMI_BIN_PLAIN };
+    let hmi_bytes = session
+        .download_bytes(&omap.remote_fs_path(hmi_path), Duration::from_secs(900))
+        .await
+        .map_err(|e| {
+            format!(
+                "Could not read the head unit's HMI program ({hmi_path}: {e}). Nothing was written."
+            )
+        })?;
+    let id6 = is_id6(&hmi_bytes);
+    let hmi_sum = sha256_hex(&hmi_bytes);
+    drop(hmi_bytes);
+
+    let conn_sum = match session
+        .download_bytes(&omap.remote_fs_path(CONN_LIB), Duration::from_secs(180))
+        .await
+    {
+        Ok(d) if !d.is_empty() => sha256_hex(&d),
+        _ => "missing".into(),
+    };
+
+    let script_str = String::from_utf8_lossy(&rel.script);
+    let software = if id6 {
+        None
+    } else {
+        supported_as(&supported_table(&script_str), &hmi_sum, &conn_sum)
+    };
+    let (kind, mode) = match (id6, &software) {
+        (true, _) => ("id6", "hud"),
+        (false, Some(_)) => ("id5", "full"),
+        (false, None) => ("id5", "hud"),
+    };
+
+    match (id6, &software) {
+        (true, _) => {
+            logger.info(
+                LOG_SRC,
+                "Detected iDrive 6: installing HUD/cluster turn-by-turn mode.",
+            );
+            details.push("Build: iDrive 6 (mode: hud)".into());
+        }
+        (false, Some(s)) => {
+            logger.info(
+                LOG_SRC,
+                format!("Detected supported iDrive 5 build {s}: full install mode."),
+            );
+            details.push(format!("Build: iDrive 5 {s} (mode: full)"));
+        }
+        (false, None) => {
+            logger.warn(
+                LOG_SRC,
+                format!(
+                    "Unlisted iDrive 5 build (HmiMain3D sha256 {hmi_sum}): installing HUD-only mode (no HMI binary patch)."
+                ),
+            );
+            details.push(format!("Build: iDrive 5 unlisted {hmi_sum} (mode: hud)"));
+        }
+    }
+
+    // 2. Local pre-install backup of all files that may be modified
+    let (backup_path, backup_count) = backup_cpa_files_locally(session, omap, logger).await?;
+    details.push(format!(
+        "Local backup: {} ({backup_count} files)",
+        backup_path.display()
+    ));
+
+    // 3. Stage installer script and plugin files using verified uploads
+    let prep = session
+        .exec(
+            &omap.ksh_cmd(&format!("rm -rf {CPA_STAGE}; mkdir -p {CPA_STAGE}/CarPlayMenu")),
+            Duration::from_secs(20),
+        )
+        .await?;
+    if prep.exit_code != 0 {
+        return Err(
+            "Could not create upload folder on head unit (storage full or read-only?). Nothing was installed."
+                .into(),
+        );
+    }
+
+    logger.info(
+        LOG_SRC,
+        format!(
+            "Uploading installer script and {} plugin files with checksum verification...",
+            rel.plugin.len()
+        ),
+    );
+    let stage_result: Result<(), String> = async {
+        session
+            .upload_verified(
+                &omap.remote_fs_path(&format!("{CPA_STAGE}/{CPA_SCRIPT}")),
+                &rel.script,
+                true,
+            )
+            .await?;
+        for (name, data) in &rel.plugin {
+            let executable = name.ends_with(".sh") || name.ends_with(".so");
+            session
+                .upload_verified(
+                    &omap.remote_fs_path(&format!("{CPA_STAGE}/CarPlayMenu/{name}")),
+                    data,
+                    executable,
+                )
+                .await?;
+        }
+        Ok(())
+    }
+    .await;
+
+    if let Err(e) = stage_result {
+        unstage_dir(session, omap, CPA_STAGE).await;
+        return Err(format!("Upload failed: {e}. Nothing was installed."));
+    }
+
+    // 4. Execute upstream installer script on hu-omap
+    logger.info(LOG_SRC, "Running CarPlay Advanced Settings installer on head unit...");
+    let hmi_arg = software.map(|s| format!(" --hmi {s}")).unwrap_or_default();
+    let args = format!(
+        "install --payload {CPA_STAGE}/CarPlayMenu --kind {kind} --mode {mode}{hmi_arg} --yes"
+    );
+    let run_res = session
+        .exec(&on_unit_cpa_cmd(&omap.on_prefix, &args), Duration::from_secs(1800))
+        .await;
+
+    let exec_out = match run_res {
+        Ok(out) => out,
+        Err(e) => {
+            // Do not delete staging folder if link dropped mid-install; the unit script may still be running.
+            return Err(format!(
+                "The link dropped while the installer ran on the head unit ({e}). \
+                 It finishes or rolls back by itself: wait 2 minutes, then check the unit."
+            ));
+        }
+    };
+
+    unstage_dir(session, omap, CPA_STAGE).await;
+
+    for line in exec_out.stdout.lines().filter(|l| !l.trim().is_empty()) {
+        logger.info(LOG_SRC, format!("  {line}"));
+    }
+
+    if exec_out.exit_code != 0 || !exec_out.stdout.contains("SUCCESS: install completed") {
+        let last_err = exec_out
+            .stdout
+            .lines()
+            .rev()
+            .find(|l| l.contains("ERROR"))
+            .or_else(|| exec_out.stdout.lines().rev().find(|l| !l.trim().is_empty()))
+            .unwrap_or("unknown error")
+            .trim();
+        return Err(format!(
+            "CarPlay Advanced Settings installer failed (exit {}): {last_err}. \
+             Changes were rolled back; backups remain on the head unit (/var/opt/carplay-advanced-backups).",
+            exec_out.exit_code
+        ));
+    }
+
+    let verified = is_cpa_installed(session, omap).await.unwrap_or(false);
+    let msg = if mode == "full" {
+        "CarPlay Advanced Settings installed (full mode). Reboot the head unit, then open Media/Radio > CarPlay Advanced Settings."
+    } else {
+        "CarPlay Advanced Settings installed (HUD/cluster mode). Reboot the head unit to activate."
+    };
+    logger.success(LOG_SRC, msg);
+
+    Ok(OperationResult {
+        success: true,
+        message: msg.into(),
+        verified,
+        requires_reboot: true,
+        host_key_fingerprint: Some(session.host_key_fingerprint.clone()),
+        details,
+    })
+}
+
+/// Shared QNX `ksh` header for NBT-AAD install/uninstall scripts (fixed text, matches upstream `evoaa.rs`).
+const AA_SCRIPT_ROOT: &str = r#"trap '' HUP
+say() { echo "$*"; }
+fail() { say "ERROR: $*"; exit 1; }
+same_file() { a=$(cksum < $1 2>/dev/null); [ -n "$a" ] || return 0; [ "$a" = "$(cksum < $2 2>/dev/null)" ]; }
+read_only() { mount -ur $R/fs/sda0 2>/dev/null || { sleep 3; mount -ur $R/fs/sda0; } || say "WARN_RW"; }
+case "$0" in */fs/sda1/opt/nbt-aad-upload/run.sh) R=${0%/fs/sda1/opt/nbt-aad-upload/run.sh};; *) fail "started the wrong way ($0). Nothing was changed.";; esac"#;
+
+fn aa_install_script() -> String {
+    format!(
+        r#"{AA_SCRIPT_ROOT}
+U=$R{AA_UPLOAD}; A=$R{AA_APP}; P=$R{AA_PLUGIN}; B=$A/backup; N=$A/new
+put_back() {{
+  rm -rf $P; [ -d $B/NbtAad ] && mv $B/NbtAad $P
+  for f in nbt-aad kombi-player; do rm -f $A/$f; [ -f $B/$f ] && mv $B/$f $A/$f; done
+}}
+aside_failed() {{
+  for f in nbt-aad kombi-player; do [ -f $B/$f ] && mv $B/$f $A/$f; done
+  [ -d $B/NbtAad ] && [ ! -e $P ] && mv $B/NbtAad $P
+  rm -rf $N; fail "the old files could not be moved aside (in use?): they are back as they were. Restart the head unit and try again."
+}}
+slay -f nbt-aad >/dev/null 2>&1; slay -f kombi-player >/dev/null 2>&1
+mount -uw $R/fs/sda0 || fail "the system partition could not be made writable. Nothing was changed."
+trap read_only 0
+rm -rf $R/opt/aa.removed
+mkdir -p $A ${{P%/*}} || fail "no room for the Android Auto folder. Nothing was changed."
+rm -rf $N; mkdir -p $N/NbtAad || fail "no room for the new files. Nothing was changed."
+for f in nbt-aad kombi-player; do cp $U/$f $N/$f && same_file $U/$f $N/$f || {{ rm -rf $N; fail "$f did not copy (storage full?). Nothing was changed."; }}; done
+for f in $U/plugin/*; do cp $f $N/NbtAad/ && same_file $f $N/NbtAad/${{f##*/}} || {{ rm -rf $N; fail "${{f##*/}} did not copy (storage full?). Nothing was changed."; }}; done
+chmod 755 $N/nbt-aad $N/kombi-player; chmod 644 $N/NbtAad/*; chmod 755 $N/NbtAad/libNbtAad.so
+rm -rf $B; mkdir $B || fail "no room for the backup. Nothing was changed."
+for f in nbt-aad kombi-player; do [ ! -f $A/$f ] || mv $A/$f $B/$f || aside_failed; done
+[ ! -d $P ] || mv $P $B/NbtAad || aside_failed
+[ ! -e $P ] || aside_failed
+mv $N/NbtAad $P && mv $N/nbt-aad $A/nbt-aad && mv $N/kombi-player $A/kombi-player || {{ put_back; rm -rf $N; fail "the files could not be put in place: the old ones are back."; }}
+rm -rf $N
+say "Files in place (the previous ones, if any: $B)."
+[ -f $A/pf.bak ] || $A/nbt-aad --pf-install
+$A/nbt-aad --pf-check; C=$?
+case $C in 0) say "FIREWALL_OK";; 9) say "FIREWALL_RESTART";; *) say "FIREWALL_FAILED $C";; esac
+say "INSTALL_DONE"
+"#
+    )
+}
+
+fn aa_uninstall_script() -> String {
+    format!(
+        r#"{AA_SCRIPT_ROOT}
+A=$R{AA_APP}; P=$R{AA_PLUGIN}; G=$R/opt/aa.removed
+[ -d $P ] || [ -d $A ] || {{ say "NOT_INSTALLED"; exit 0; }}
+slay -f nbt-aad >/dev/null 2>&1; slay -f kombi-player >/dev/null 2>&1
+mount -uw $R/fs/sda0 || fail "the system partition could not be made writable. Nothing was changed."
+trap read_only 0
+if [ -f $A/pf.bak ] && [ -f $A/nbt-aad ]; then $A/nbt-aad --pf-uninstall && say "FIREWALL_RESTORED" || fail "the firewall could not be put back as it was. Nothing else was changed."; fi
+rm -rf $G; mkdir $G || fail "no room to move the files aside. Nothing else was changed."
+[ -d $P ] && {{ mv $P $G/NbtAad || fail "the iDrive plugin could not be removed."; }}
+[ -d $A ] && {{ mv $A $G/aa || fail "the Android Auto folder could not be removed."; }}
+say "UNINSTALL_DONE"
+"#
+    )
+}
+
+/// Self-contained safe uninstall script for CarPlay Advanced Settings (restores backups if present).
+fn cpa_uninstall_script() -> String {
+    format!(
+        r#"trap '' HUP
+say() {{ echo "$*"; }}
+fail() {{ say "ERROR: $*"; exit 1; }}
+read_only() {{ mount -ur /fs/sda0 2>/dev/null || {{ sleep 3; mount -ur /fs/sda0; }} || say "WARN_RW"; }}
+P="{CPA_PLUGIN}"
+D="{CPA_DATA_DIR}"
+O="{CPA_BACKUP_ORIGINALS}"
+if [ ! -d "$P" ] && [ ! -d "$D" ] && [ ! -d "$O" ]; then
+  say "NOT_INSTALLED"
+  exit 0
+fi
+mount -uw /fs/sda0 || fail "the system partition could not be made writable. Nothing was changed."
+trap read_only 0
+RESTORED=0
+if [ -d "$O" ]; then
+  restore_tree() {{
+    for item in "$1"/*; do
+      [ -e "$item" ] || continue
+      if [ -d "$item" ] && [ ! -L "$item" ]; then
+        restore_tree "$item"
+      elif [ -f "$item" ] && [ ! -L "$item" ]; then
+        dest="${{item#$O}}"
+        [ -n "$dest" ] || continue
+        mkdir -p "${{dest%/*}}" || fail "cannot create parent directory for $dest"
+        cp "$item" "$dest.cpa_restore_tmp" || fail "failed copying backup for $dest"
+        a=$(cksum < "$item" 2>/dev/null)
+        b=$(cksum < "$dest.cpa_restore_tmp" 2>/dev/null)
+        if [ -n "$a" ] && [ "$a" != "$b" ]; then
+          rm -f "$dest.cpa_restore_tmp"
+          fail "checksum mismatch restoring $dest"
+        fi
+        if [ -x "$item" ]; then chmod 755 "$dest.cpa_restore_tmp"; fi
+        mv -f "$dest.cpa_restore_tmp" "$dest" || fail "failed restoring $dest"
+        say "Restored backup: $dest"
+        RESTORED=$((RESTORED + 1))
+      fi
+    done
+  }}
+  restore_tree "$O"
+fi
+if [ "$RESTORED" -eq 0 ] && [ -f "{START_SCREEN}" ]; then
+  if grep -E "carplaymenu|carplay-advanced" "{START_SCREEN}" >/dev/null 2>&1; then
+    grep -v -E "carplaymenu|carplay-advanced" "{START_SCREEN}" > "{START_SCREEN}.cpa_tmp" && chmod 755 "{START_SCREEN}.cpa_tmp" && mv -f "{START_SCREEN}.cpa_tmp" "{START_SCREEN}" || fail "could not clean boot hook from {START_SCREEN}"
+    say "Removed boot hook from {START_SCREEN}"
+  fi
+fi
+[ -d "$P" ] && {{ rm -rf "$P" || fail "could not remove $P"; say "Removed $P"; }}
+[ -d "$D" ] && {{ rm -rf "$D" || fail "could not remove $D"; say "Removed $D"; }}
+say "UNINSTALL_DONE"
+"#
+    )
+}
+
+async fn read_aa_state(
+    session: &SshSession,
+    omap: &OmapTarget,
+    expected_files: Option<&[(String, Vec<u8>)]>,
+) -> Result<AaUnitState, String> {
+    let cmd = omap.ksh_cmd(&format!(
+        "[ -f {AA_APP}/nbt-aad ] && echo AA_BIN; \
+         [ -f {AA_APP}/pf.bak ] && echo AA_PF; \
+         [ -d {AA_PLUGIN} ] && echo AA_PLUGIN; \
+         [ -d {CPA_PLUGIN} ] && echo CPA; \
+         [ -f {CONN_LIB} ] && echo CARPLAY_SW; \
+         ls {CARPLAY_CFG}/*.cfg >/dev/null 2>&1 && echo CARPLAY_WIFI; \
+         cksum {AA_APP}/nbt-aad {AA_APP}/kombi-player {AA_PLUGIN}/* 2>/dev/null; true"
+    ));
+    let out = session.exec(&cmd, Duration::from_secs(20)).await?.stdout;
+    let has = |k: &str| out.lines().any(|l| l.trim() == k);
+    let sums: Vec<(u32, usize, String)> = out
+        .lines()
+        .filter_map(|l| {
+            let mut w = l.split_whitespace();
+            Some((
+                w.next()?.parse().ok()?,
+                w.next()?.parse().ok()?,
+                w.next()?.rsplit('/').next()?.to_string(),
+            ))
+        })
+        .collect();
+
+    let files_match = expected_files.is_some_and(|files| {
+        files.iter().all(|(name, data)| {
+            sums.iter()
+                .any(|(crc, len, m)| m == name && *len == data.len() && *crc == posix_cksum(data))
+        })
+    });
+    let same = has("AA_PF") && files_match;
+
+    Ok(AaUnitState {
+        aa: has("AA_BIN") || has("AA_PLUGIN"),
+        same,
+        files_match,
+        cpa: has("CPA"),
+        carplay_sw: has("CARPLAY_SW"),
+        carplay_wifi: has("CARPLAY_WIFI"),
+    })
+}
+
+fn last_script_error(out: &str) -> String {
+    out.lines()
+        .rev()
+        .find_map(|l| l.trim().strip_prefix("ERROR: "))
+        .unwrap_or("no reason given")
+        .to_string()
+}
+
+async fn install_aa(
+    session: &SshSession,
+    omap: &OmapTarget,
+    rel: &AaRelease,
+    logger: &Logger,
+) -> Result<OperationResult, String> {
+    let mut details = Vec::new();
+    let all_files: Vec<(String, Vec<u8>)> = rel
+        .bins
+        .iter()
+        .chain(rel.plugin.iter())
+        .cloned()
+        .collect();
+
+    let state = read_aa_state(session, omap, Some(&all_files)).await?;
+    if state.cpa {
+        return Err(
+            "CarPlay Advanced Settings is installed on this head unit. CarPlay Advanced Settings \
+             and Android Auto both hook the cluster and HUD and must not be installed together. \
+             Uninstall CarPlay Advanced Settings first. Nothing was installed."
+                .into(),
+        );
+    }
+    if !state.carplay_sw {
+        return Err(
+            "This head unit's software has no CarPlay part, and Android Auto (NBT-AAD) runs on \
+             CarPlay's Wi-Fi: it cannot work here. Nothing was installed."
+                .into(),
+        );
+    }
+    if !state.carplay_wifi {
+        logger.warn(
+            LOG_SRC,
+            "CarPlay Wi-Fi settings were not found: CarPlay must work on this car for Android Auto to connect.",
+        );
+        details.push("Warning: CarPlay Wi-Fi settings not found".into());
+    }
+    if state.same {
+        let msg = "Android Auto (NBT-AAD) is already installed with this exact release. Nothing to change.";
+        logger.success(LOG_SRC, msg);
+        return Ok(OperationResult {
+            success: true,
+            message: msg.into(),
+            verified: true,
+            requires_reboot: false,
+            host_key_fingerprint: Some(session.host_key_fingerprint.clone()),
+            details,
+        });
+    }
+
+    if state.aa {
+        logger.info(
+            LOG_SRC,
+            "Existing Android Auto release detected: previous files will be backed up to /opt/aa/backup.",
+        );
+        details.push("Upgrade: previous files backed up to /opt/aa/backup".into());
+    }
+
+    // Stage script and payload files using verified uploads
+    let prep = session
+        .exec(
+            &omap.ksh_cmd(&format!("rm -rf {AA_UPLOAD}; mkdir -p {AA_UPLOAD}/plugin")),
+            Duration::from_secs(20),
+        )
+        .await?;
+    if prep.exit_code != 0 {
+        return Err(
+            "Could not create upload folder on head unit (storage full or read-only?). Nothing was installed."
+                .into(),
+        );
+    }
+
+    logger.info(
+        LOG_SRC,
+        format!(
+            "Uploading NBT-AAD install script and {} payload files with checksum verification...",
+            all_files.len()
+        ),
+    );
+    let script_content = aa_install_script();
+    let stage_res: Result<(), String> = async {
+        session
+            .upload_verified(
+                &omap.remote_fs_path(&format!("{AA_UPLOAD}/run.sh")),
+                script_content.as_bytes(),
+                true,
+            )
+            .await?;
+        for (name, data) in &rel.bins {
+            session
+                .upload_verified(
+                    &omap.remote_fs_path(&format!("{AA_UPLOAD}/{name}")),
+                    data,
+                    true,
+                )
+                .await?;
+        }
+        for (name, data) in &rel.plugin {
+            let executable = name == "libNbtAad.so";
+            session
+                .upload_verified(
+                    &omap.remote_fs_path(&format!("{AA_UPLOAD}/plugin/{name}")),
+                    data,
+                    executable,
+                )
+                .await?;
+        }
+        Ok(())
+    }
+    .await;
+
+    if let Err(e) = stage_res {
+        unstage_dir(session, omap, AA_UPLOAD).await;
+        return Err(format!("Upload failed: {e}. Nothing was installed."));
+    }
+
+    logger.info(LOG_SRC, "Running NBT-AAD installer on head unit...");
+    let run_cmd = omap.ksh_cmd(&format!(
+        "/bin/ksh {AA_UPLOAD}/run.sh > {AA_UPLOAD}/run.log 2>&1 < /dev/null; R=$?; cat {AA_UPLOAD}/run.log; exit $R"
+    ));
+    let exec_out = match session.exec(&run_cmd, Duration::from_secs(600)).await {
+        Ok(out) => out,
+        Err(e) => {
+            return Err(format!(
+                "The link dropped while the head unit was installing ({e}). \
+                 It finishes by itself: wait 2 minutes, then check the unit."
+            ));
+        }
+    };
+
+    unstage_dir(session, omap, AA_UPLOAD).await;
+
+    for line in exec_out.stdout.lines().filter(|l| {
+        let t = l.trim();
+        !t.is_empty() && !t.contains("_DONE") && !t.starts_with("FIREWALL_") && t != "WARN_RW"
+    }) {
+        logger.info(LOG_SRC, format!("  {line}"));
+    }
+    if exec_out.stdout.lines().any(|l| l.trim() == "WARN_RW") {
+        logger.warn(
+            LOG_SRC,
+            "System partition remained writable for now; rebooting will return it to read-only.",
+        );
+    }
+
+    if exec_out.exit_code != 0 || !exec_out.stdout.contains("INSTALL_DONE") {
+        return Err(format!(
+            "Android Auto install stopped: {}",
+            last_script_error(&exec_out.stdout)
+        ));
+    }
+
+    if exec_out.stdout.contains("FIREWALL_RESTART") {
+        details.push("Firewall rules updated (full head unit reboot required)".into());
+    } else if exec_out.stdout.contains("FIREWALL_OK") {
+        details.push("Firewall rules verified".into());
+    } else if exec_out.stdout.contains("FIREWALL_FAILED") {
+        logger.warn(
+            LOG_SRC,
+            "Android Auto firewall rules were not confirmed; NBT-AAD will manage firewall dynamically at runtime.",
+        );
+        details.push("Warning: firewall rules not confirmed".into());
+    }
+
+    let post_state = read_aa_state(session, omap, Some(&all_files)).await?;
+    let verified = post_state.aa && post_state.files_match;
+
+    let msg = "Android Auto (NBT-AAD) installed. Reboot the head unit, then open Media/Radio > Android Auto > Start.";
+    logger.success(LOG_SRC, msg);
+
+    Ok(OperationResult {
+        success: true,
+        message: msg.into(),
+        verified,
+        requires_reboot: true,
+        host_key_fingerprint: Some(session.host_key_fingerprint.clone()),
+        details,
+    })
+}
+
+/// Installs an NBT EVO package (`nbtevo_carplay_adv` or `nbtevo_aa`).
+pub async fn install_nbtevo(
+    params: &SshConnectionParams,
+    package_id: &str,
+    archive_path: &Path,
+    logger: &Logger,
+) -> Result<OperationResult, String> {
+    logger.info(
+        LOG_SRC,
+        format!(
+            "Validating NBT EVO package '{package_id}' from {}...",
+            archive_path.display()
+        ),
+    );
+    let validated = validate_nbtevo_archive(package_id, archive_path)?;
+    logger.info(LOG_SRC, "Archive structure and integrity validated.");
+
+    let (session, omap) = connect_and_probe_nbtevo(params, logger).await?;
+
+    match validated {
+        ValidatedArchive::CarPlayAdv(rel) => install_carplay_adv(&session, &omap, &rel, logger).await,
+        ValidatedArchive::Aa(rel) => install_aa(&session, &omap, &rel, logger).await,
+    }
+}
+
+/// Uninstalls an NBT EVO package (`nbtevo_carplay_adv` or `nbtevo_aa`) and restores backups if present.
+pub async fn uninstall_nbtevo(
+    params: &SshConnectionParams,
+    package_id: &str,
+    logger: &Logger,
+) -> Result<OperationResult, String> {
+    if package_id != "nbtevo_carplay_adv" && package_id != "nbtevo_aa" {
+        return Err(format!("Unsupported NBT EVO package: {package_id}"));
+    }
+
+    let (session, omap) = connect_and_probe_nbtevo(params, logger).await?;
+
+    match package_id {
+        "nbtevo_aa" => uninstall_aa(&session, &omap, logger).await,
+        "nbtevo_carplay_adv" => uninstall_carplay_adv(&session, &omap, logger).await,
+        _ => unreachable!(),
+    }
+}
+
+async fn uninstall_aa(
+    session: &SshSession,
+    omap: &OmapTarget,
+    logger: &Logger,
+) -> Result<OperationResult, String> {
+    let mut details = Vec::new();
+    let prep = session
+        .exec(
+            &omap.ksh_cmd(&format!("rm -rf {AA_UPLOAD}; mkdir -p {AA_UPLOAD}")),
+            Duration::from_secs(20),
+        )
+        .await?;
+    if prep.exit_code != 0 {
+        return Err("Could not create temporary staging folder on head unit.".into());
+    }
+
+    let script = aa_uninstall_script();
+    if let Err(e) = session
+        .upload_verified(
+            &omap.remote_fs_path(&format!("{AA_UPLOAD}/run.sh")),
+            script.as_bytes(),
+            true,
+        )
+        .await
+    {
+        unstage_dir(session, omap, AA_UPLOAD).await;
+        return Err(format!("Failed to upload uninstall script: {e}"));
+    }
+
+    logger.info(LOG_SRC, "Running NBT-AAD uninstaller on head unit...");
+    let run_cmd = omap.ksh_cmd(&format!(
+        "/bin/ksh {AA_UPLOAD}/run.sh > {AA_UPLOAD}/run.log 2>&1 < /dev/null; R=$?; cat {AA_UPLOAD}/run.log; exit $R"
+    ));
+    let exec_out = session.exec(&run_cmd, Duration::from_secs(300)).await;
+    unstage_dir(session, omap, AA_UPLOAD).await;
+    let exec_out = exec_out?;
+
+    if exec_out.exit_code == 0 && exec_out.stdout.contains("NOT_INSTALLED") {
+        let msg = "Android Auto (NBT-AAD) is not installed: nothing to remove.";
+        logger.info(LOG_SRC, msg);
+        return Ok(OperationResult {
+            success: true,
+            message: msg.into(),
+            verified: true,
+            requires_reboot: false,
+            host_key_fingerprint: Some(session.host_key_fingerprint.clone()),
+            details,
+        });
+    }
+
+    if exec_out.exit_code != 0 || !exec_out.stdout.contains("UNINSTALL_DONE") {
+        return Err(format!(
+            "Could not remove Android Auto: {}",
+            last_script_error(&exec_out.stdout)
+        ));
+    }
+
+    let fw_restored = exec_out.stdout.contains("FIREWALL_RESTORED");
+    if fw_restored {
+        details.push("Firewall configuration restored from pf.bak".into());
+    }
+
+    let still_present = is_aa_installed(session, omap).await.unwrap_or(true);
+    let msg = if fw_restored {
+        "Android Auto (NBT-AAD) removed and firewall restored. Reboot the head unit."
+    } else {
+        "Android Auto (NBT-AAD) removed. Reboot the head unit."
+    };
+    logger.success(LOG_SRC, msg);
+
+    Ok(OperationResult {
+        success: true,
+        message: msg.into(),
+        verified: !still_present,
+        requires_reboot: true,
+        host_key_fingerprint: Some(session.host_key_fingerprint.clone()),
+        details,
+    })
+}
+
+async fn uninstall_carplay_adv(
+    session: &SshSession,
+    omap: &OmapTarget,
+    logger: &Logger,
+) -> Result<OperationResult, String> {
+    let mut details = Vec::new();
+    let prep = session
+        .exec(
+            &omap.ksh_cmd(&format!("rm -rf {CPA_STAGE}; mkdir -p {CPA_STAGE}")),
+            Duration::from_secs(20),
+        )
+        .await?;
+    if prep.exit_code != 0 {
+        return Err("Could not create temporary staging folder on head unit.".into());
+    }
+
+    let script = cpa_uninstall_script();
+    if let Err(e) = session
+        .upload_verified(
+            &omap.remote_fs_path(&format!("{CPA_STAGE}/uninstall.sh")),
+            script.as_bytes(),
+            true,
+        )
+        .await
+    {
+        unstage_dir(session, omap, CPA_STAGE).await;
+        return Err(format!("Failed to upload uninstall script: {e}"));
+    }
+
+    logger.info(
+        LOG_SRC,
+        "Removing CarPlay Advanced Settings and restoring backups if present...",
+    );
+    let run_cmd = omap.ksh_cmd(&format!(
+        "/bin/ksh {CPA_STAGE}/uninstall.sh > {CPA_STAGE}/run.log 2>&1 < /dev/null; R=$?; cat {CPA_STAGE}/run.log; exit $R"
+    ));
+    let exec_out = session.exec(&run_cmd, Duration::from_secs(300)).await;
+    unstage_dir(session, omap, CPA_STAGE).await;
+    let exec_out = exec_out?;
+
+    for line in exec_out.stdout.lines().filter(|l| {
+        let t = l.trim();
+        !t.is_empty() && t != "UNINSTALL_DONE" && t != "NOT_INSTALLED" && t != "WARN_RW"
+    }) {
+        logger.info(LOG_SRC, format!("  {line}"));
+        details.push(line.trim().to_string());
+    }
+
+    if exec_out.exit_code == 0 && exec_out.stdout.contains("NOT_INSTALLED") {
+        let msg = "CarPlay Advanced Settings is not installed: nothing to remove.";
+        logger.info(LOG_SRC, msg);
+        return Ok(OperationResult {
+            success: true,
+            message: msg.into(),
+            verified: true,
+            requires_reboot: false,
+            host_key_fingerprint: Some(session.host_key_fingerprint.clone()),
+            details,
+        });
+    }
+
+    if exec_out.exit_code != 0 || !exec_out.stdout.contains("UNINSTALL_DONE") {
+        return Err(format!(
+            "Could not remove CarPlay Advanced Settings: {}",
+            last_script_error(&exec_out.stdout)
+        ));
+    }
+
+    let still_present = is_cpa_installed(session, omap).await.unwrap_or(true);
+    let msg = "CarPlay Advanced Settings removed and backups restored. Reboot the head unit.";
+    logger.success(LOG_SRC, msg);
+
+    Ok(OperationResult {
+        success: true,
+        message: msg.into(),
+        verified: !still_present,
+        requires_reboot: true,
+        host_key_fingerprint: Some(session.host_key_fingerprint.clone()),
+        details,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn build_zip(files: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let opts = zip::write::SimpleFileOptions::default();
+        for (name, data) in files {
+            z.start_file(*name, opts).unwrap();
+            z.write_all(data).unwrap();
+        }
+        z.finish().unwrap().into_inner()
+    }
+
+    fn build_aa_nbtpkg(files: &[(&str, &[u8])], corrupt_hash_for: Option<&str>) -> Vec<u8> {
+        let contents: Vec<serde_json::Value> = files
+            .iter()
+            .map(|(path, data)| {
+                let sum = if Some(*path) == corrupt_hash_for {
+                    "0000".to_string()
+                } else {
+                    sha256_hex(data)
+                };
+                serde_json::json!({ "path": path, "sha256": sum })
+            })
+            .collect();
+        let manifest = serde_json::json!({ "contents": contents }).to_string();
+
+        let mut all: Vec<(&str, &[u8])> = vec![("manifest.json", manifest.as_bytes())];
+        all.extend_from_slice(files);
+        build_zip(&all)
+    }
+
+    #[test]
+    fn validates_carplay_adv_archive() {
+        let base = vec![
+            (format!("{CPA_DIR}/{CPA_SCRIPT}"), b"#!/bin/sh\necho ok\n".as_slice()),
+            (format!("{CPA_DIR}/plugin/CarPlayMenu.manifest"), b"manifest".as_slice()),
+            (format!("{CPA_DIR}/plugin/libcpreboot.so"), b"elf".as_slice()),
+            (format!("{CPA_DIR}/plugin/boot.sh"), b"#!/bin/sh".as_slice()),
+            (format!("{CPA_DIR}/src/main.cpp"), b"// ignored source".as_slice()),
+        ];
+        let zip_bytes = build_zip(
+            &base
+                .iter()
+                .map(|(n, d)| (n.as_str(), *d))
+                .collect::<Vec<_>>(),
+        );
+        let entries = extract_entries_from_bytes("nbtevo-carplay-advanced.zip", &zip_bytes).unwrap();
+        let rel = parse_carplay_adv_entries(entries).unwrap();
+        assert_eq!(rel.script, b"#!/bin/sh\necho ok\n");
+        assert_eq!(rel.plugin.len(), 3);
+
+        // Missing carplay-advanced.sh
+        let missing_script = build_zip(&[
+            (&format!("{CPA_DIR}/plugin/CarPlayMenu.manifest"), b"m"),
+            (&format!("{CPA_DIR}/plugin/libcpreboot.so"), b"r"),
+            (&format!("{CPA_DIR}/plugin/boot.sh"), b"b"),
+        ]);
+        let entries = extract_entries_from_bytes("nbtevo-carplay-advanced.zip", &missing_script).unwrap();
+        assert!(parse_carplay_adv_entries(entries)
+            .unwrap_err()
+            .contains("carplay-advanced.sh"));
+
+        // Missing required plugin file
+        let missing_plugin = build_zip(&[
+            (&format!("{CPA_DIR}/{CPA_SCRIPT}"), b"s"),
+            (&format!("{CPA_DIR}/plugin/CarPlayMenu.manifest"), b"m"),
+            (&format!("{CPA_DIR}/plugin/boot.sh"), b"b"),
+        ]);
+        let entries = extract_entries_from_bytes("nbtevo-carplay-advanced.zip", &missing_plugin).unwrap();
+        assert!(parse_carplay_adv_entries(entries)
+            .unwrap_err()
+            .contains("libcpreboot.so"));
+
+        // File outside expected root folder
+        let mut outside = base.clone();
+        outside.push(("other/evil.sh".to_string(), b"bad".as_slice()));
+        let outside_zip = build_zip(
+            &outside
+                .iter()
+                .map(|(n, d)| (n.as_str(), *d))
+                .collect::<Vec<_>>(),
+        );
+        let entries = extract_entries_from_bytes("nbtevo-carplay-advanced.zip", &outside_zip).unwrap();
+        assert!(parse_carplay_adv_entries(entries)
+            .unwrap_err()
+            .contains("outside"));
+
+        // Unsafe filename with space
+        let mut odd = base;
+        odd.push((format!("{CPA_DIR}/plugin/bad name.sh"), b"x".as_slice()));
+        let odd_zip = build_zip(
+            &odd.iter()
+                .map(|(n, d)| (n.as_str(), *d))
+                .collect::<Vec<_>>(),
+        );
+        let entries = extract_entries_from_bytes("nbtevo-carplay-advanced.zip", &odd_zip).unwrap();
+        assert!(parse_carplay_adv_entries(entries)
+            .unwrap_err()
+            .contains("unsafe file name"));
+
+        // Corrupt zip
+        assert!(extract_entries_from_bytes("nbtevo-carplay-advanced.zip", b"not a zip").is_err());
+    }
+
+    #[test]
+    fn validates_nbtevo_aa_archive() {
+        let names = [
+            "payload/nbt-aad",
+            "payload/kombi-player",
+            "payload/plugin/NbtAad.manifest",
+            "payload/plugin/NbtAad.xml",
+            "payload/plugin/NbtAad_ALL_Images.zip",
+            "payload/plugin/NbtAad_ALL_Texts.zip",
+            "payload/plugin/libNbtAad.so",
+        ];
+        let files: Vec<(&str, &[u8])> = names.iter().map(|n| (*n, n.as_bytes())).collect();
+
+        // Valid .nbtpkg
+        let valid_pkg = build_aa_nbtpkg(&files, None);
+        let entries =
+            extract_entries_from_bytes("com.github.sq00ky.android-auto-1.9.133.nbtpkg", &valid_pkg)
+                .unwrap();
+        let rel = parse_aa_entries(entries).unwrap();
+        assert_eq!(rel.bins.len(), 2);
+        assert_eq!(rel.plugin.len(), 5);
+        assert_eq!(rel.bins[0].0, "nbt-aad");
+        assert_eq!(rel.plugin[4].0, "libNbtAad.so");
+
+        // Manifest checksum mismatch
+        let bad_hash_pkg = build_aa_nbtpkg(&files, Some("payload/plugin/libNbtAad.so"));
+        let entries = extract_entries_from_bytes("aa.nbtpkg", &bad_hash_pkg).unwrap();
+        assert!(parse_aa_entries(entries)
+            .unwrap_err()
+            .contains("does not match its manifest checksum"));
+
+        // Missing required binary
+        let missing_bin_pkg = build_aa_nbtpkg(&files[1..], None);
+        let entries = extract_entries_from_bytes("aa.nbtpkg", &missing_bin_pkg).unwrap();
+        assert!(parse_aa_entries(entries)
+            .unwrap_err()
+            .contains("has no payload/nbt-aad"));
+
+        // Missing manifest.json
+        let no_manifest_pkg = build_zip(&files);
+        let entries = extract_entries_from_bytes("aa.zip", &no_manifest_pkg).unwrap();
+        assert!(parse_aa_entries(entries)
+            .unwrap_err()
+            .contains("has no manifest.json"));
+
+        // Corrupt archive
+        assert!(extract_entries_from_bytes("aa.nbtpkg", b"junk").is_err());
+    }
+
+    #[test]
+    fn supported_table_and_id6_detection() {
+        const TABLE: &str = "x\nsupported_table() {\n    cat <<'EOF'\n# software file sha256\n\
+            A_1  HmiMain3D  aa\nA_1  libconn_carplay.so  cc\nA_1  scan  none\n\
+            B_2  HmiMain3D  bb\nB_2  fullscreen  pbw1607\nEOF\n}\n";
+        let t = supported_table(TABLE);
+        assert_eq!(supported_as(&t, "aa", "cc").as_deref(), Some("A_1"));
+        assert_eq!(supported_as(&t, "aa", "wrong"), None);
+        assert_eq!(supported_as(&t, "bb", "missing").as_deref(), Some("B_2"));
+
+        let mut hmi = vec![0u8; 256];
+        assert!(!is_id6(&hmi));
+        hmi[100..124].copy_from_slice(&ID6_HEAD);
+        hmi[124..128].copy_from_slice(&ID6_TAILS[2]);
+        assert!(is_id6(&hmi));
+    }
+
+    #[test]
+    fn cpa_command_runs_wholly_on_omap() {
+        let cmd = on_unit_cpa_cmd("on -f hu-omap ", "install --yes");
+        let inside = cmd
+            .strip_prefix("on -f hu-omap /bin/ksh -c '")
+            .and_then(|r| r.strip_suffix('\''))
+            .expect("single-quoted ksh command on hu-omap");
+        assert!(inside.contains("> /fs/sda1/opt/carplay-advanced-upload/run.log"));
+        assert!(inside.ends_with("exit $R"));
+        assert!(!inside.contains('\''));
+    }
+}

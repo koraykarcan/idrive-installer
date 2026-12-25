@@ -1,0 +1,328 @@
+use serde::{Deserialize, Serialize};
+use std::io::{Read, Write};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream, UdpSocket};
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DiscoveredUnit {
+    pub ip: String,
+    pub source: String,
+    pub gateway_ip: Option<String>,
+    pub ssh_ports_open: Vec<u16>,
+    pub vin: Option<String>,
+    pub svk_swfl: Vec<String>,
+}
+
+/// Lists all IPv4 link-local (169.254.x.x) addresses on this host.
+pub fn local_link_local_addrs() -> Vec<Ipv4Addr> {
+    let Ok(addrs) = if_addrs::get_if_addrs() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for iface in addrs {
+        if let IpAddr::V4(v4) = iface.ip() {
+            if v4.octets()[0] == 169 && v4.octets()[1] == 254 {
+                if !out.contains(&v4) {
+                    out.push(v4);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Connects to `addr`, binding to the link-local ENET interface when connecting to 169.254.x.x
+/// so multi-adapter laptops (Wi-Fi + ENET) route out the right interface.
+pub fn tcp_connect_car(addr: &SocketAddr, timeout: Duration) -> std::io::Result<TcpStream> {
+    if let SocketAddr::V4(v4) = addr {
+        if v4.ip().octets()[..2] == [169, 254] {
+            let locals = local_link_local_addrs();
+            if locals.len() == 1 {
+                let s = socket2::Socket::new(
+                    socket2::Domain::IPV4,
+                    socket2::Type::STREAM,
+                    Some(socket2::Protocol::TCP),
+                )?;
+                s.bind(&SocketAddr::new(IpAddr::V4(locals[0]), 0).into())?;
+                s.connect_timeout(&(*addr).into(), timeout)?;
+                return Ok(s.into());
+            }
+        }
+    }
+    TcpStream::connect_timeout(addr, timeout)
+}
+
+pub fn hsfz_frame(ctrl: u16, payload: &[u8]) -> Vec<u8> {
+    let mut f = Vec::with_capacity(6 + payload.len());
+    f.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+    f.extend_from_slice(&ctrl.to_be_bytes());
+    f.extend_from_slice(payload);
+    f
+}
+
+/// Broadcasts HSFZ vehicle identification (UDP 6811) on all link-local interfaces to find the BMW gateway.
+pub fn discover_gateway_udp() -> Option<Ipv4Addr> {
+    let mut binds = local_link_local_addrs();
+    if binds.is_empty() {
+        binds.push(Ipv4Addr::UNSPECIFIED);
+    }
+    let probe = hsfz_frame(0x0011, &[]);
+    for local in binds {
+        let Ok(sock) = UdpSocket::bind(SocketAddr::new(IpAddr::V4(local), 0)) else {
+            continue;
+        };
+        let _ = sock.set_broadcast(true);
+        let _ = sock.set_read_timeout(Some(Duration::from_millis(800)));
+        let _ = sock.send_to(&probe, SocketAddr::new(IpAddr::V4(Ipv4Addr::BROADCAST), 6811));
+        let mut buf = [0u8; 256];
+        if let Ok((_, SocketAddr::V4(src))) = sock.recv_from(&mut buf) {
+            return Some(*src.ip());
+        }
+    }
+    None
+}
+
+/// Parses 169.254.x.x neighbor IPs from `arp -an` / `arp -a` output.
+pub fn parse_arp_link_local(text: &str) -> Vec<Ipv4Addr> {
+    let mut ips = Vec::new();
+    for token in text.split(|c: char| !c.is_ascii_digit() && c != '.') {
+        if token.starts_with("169.254.") {
+            if let Ok(ip) = token.parse::<Ipv4Addr>() {
+                let oct = ip.octets();
+                if oct[3] != 0 && oct[3] != 255 && !ips.contains(&ip) {
+                    ips.push(ip);
+                }
+            }
+        }
+    }
+    ips
+}
+
+pub fn arp_candidates() -> Vec<Ipv4Addr> {
+    let args = if cfg!(windows) { ["-a"] } else { ["-an"] };
+    let Ok(out) = Command::new("arp").args(args).output() else {
+        return Vec::new();
+    };
+    let text = String::from_utf8_lossy(&out.stdout);
+    let locals = local_link_local_addrs();
+    parse_arp_link_local(&text)
+        .into_iter()
+        .filter(|ip| !locals.contains(ip))
+        .collect()
+}
+
+/// Sends a read-only UDS request through the HSFZ gateway (TCP 6801, tester 0xF4).
+pub fn gateway_read(gw: IpAddr, ecu: u8, uds: &[u8]) -> Result<Vec<u8>, String> {
+    let addr = SocketAddr::new(gw, 6801);
+    let mut sock = tcp_connect_car(&addr, Duration::from_secs(5))
+        .map_err(|e| format!("Cannot reach HSFZ gateway {gw}:6801 ({e})"))?;
+    let mut payload = Vec::with_capacity(2 + uds.len());
+    payload.push(0xF4);
+    payload.push(ecu);
+    payload.extend_from_slice(uds);
+    sock.write_all(&hsfz_frame(0x0001, &payload))
+        .map_err(|e| format!("HSFZ write error: {e}"))?;
+
+    let mut deadline = Instant::now() + Duration::from_secs(6);
+    loop {
+        let hdr = read_exact_deadline(&mut sock, 6, deadline)?;
+        let len = u32::from_be_bytes([hdr[0], hdr[1], hdr[2], hdr[3]]) as usize;
+        let ctrl = u16::from_be_bytes([hdr[4], hdr[5]]);
+        if len > 65536 {
+            return Err(format!("Invalid HSFZ frame length ({len})"));
+        }
+        let body = read_exact_deadline(&mut sock, len, deadline)?;
+        match ctrl {
+            0x0012 => {
+                let _ = sock.write_all(&hsfz_frame(0x0013, &[0xF4]));
+            }
+            0x0001 if body.len() >= 3 && body[0] == ecu => {
+                let r = body[2..].to_vec();
+                if r.len() >= 3 && r[0] == 0x7F && r[2] == 0x78 {
+                    deadline = Instant::now() + Duration::from_secs(6);
+                    continue;
+                }
+                return Ok(r);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Sends UDS ECU Hard Reset (0x11 0x01) to head unit (ECU 0x63) via HSFZ gateway.
+pub fn gateway_reboot_hu(gw: IpAddr) -> Result<(), String> {
+    let addr = SocketAddr::new(gw, 6801);
+    let mut sock = tcp_connect_car(&addr, Duration::from_secs(5))
+        .map_err(|e| format!("Cannot reach HSFZ gateway {gw}:6801 ({e})"))?;
+    let req = hsfz_frame(0x0001, &[0xF4, 0x63, 0x11, 0x01]);
+    sock.write_all(&req).map_err(|e| format!("HSFZ write error: {e}"))?;
+
+    let mut deadline = Instant::now() + Duration::from_secs(6);
+    let mut retries = 0u8;
+    loop {
+        let hdr = read_exact_deadline(&mut sock, 6, deadline)?;
+        let len = u32::from_be_bytes([hdr[0], hdr[1], hdr[2], hdr[3]]) as usize;
+        let ctrl = u16::from_be_bytes([hdr[4], hdr[5]]);
+        if len > 4096 {
+            return Err(format!("Invalid HSFZ frame length ({len})"));
+        }
+        let body = read_exact_deadline(&mut sock, len, deadline)?;
+        match ctrl {
+            0x0002 => continue,
+            0x0012 => {
+                let _ = sock.write_all(&hsfz_frame(0x0013, &[0xF4]));
+                continue;
+            }
+            0x0001 if body.len() >= 4 => {
+                let uds = &body[2..];
+                if uds.len() >= 2 && uds[0] == 0x51 && uds[1] == 0x01 {
+                    return Ok(());
+                }
+                if uds.len() >= 3 && uds[0] == 0x7F && uds[1] == 0x11 {
+                    match uds[2] {
+                        0x78 => deadline = Instant::now() + Duration::from_secs(6),
+                        0x21 if retries < 3 => {
+                            retries += 1;
+                            std::thread::sleep(Duration::from_millis(250));
+                            sock.write_all(&req).map_err(|e| e.to_string())?;
+                            deadline = Instant::now() + Duration::from_secs(6);
+                        }
+                        code => return Err(format!("Head unit refused reset (UDS NRC 0x{code:02X})")),
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn read_exact_deadline(sock: &mut TcpStream, n: usize, deadline: Instant) -> Result<Vec<u8>, String> {
+    let mut buf = vec![0u8; n];
+    let left = deadline.saturating_duration_since(Instant::now());
+    if left.is_zero() {
+        return Err("Timed out waiting for HSFZ gateway response".into());
+    }
+    sock.set_read_timeout(Some(left)).map_err(|e| e.to_string())?;
+    sock.read_exact(&mut buf)
+        .map_err(|e| format!("HSFZ read failed: {e}"))?;
+    Ok(buf)
+}
+
+/// Parses SWFL entries (class 0x08) from an SVK response payload (bytes after 0x62 0xF1 0x01).
+pub fn parse_svk_swfl(svk: &[u8]) -> Result<Vec<(u8, u8, u8)>, String> {
+    if svk.len() < 4 {
+        return Err("SVK response too short".into());
+    }
+    let n = u16::from_be_bytes([svk[2], svk[3]]) as usize;
+    let first = svk
+        .len()
+        .checked_sub(n * 8)
+        .filter(|&f| f >= 4)
+        .ok_or_else(|| "SVK entry table length mismatch".to_string())?;
+    Ok(svk[first..]
+        .chunks(8)
+        .filter(|e| e[0] == 0x08)
+        .map(|e| (e[5], e[6], e[7]))
+        .collect())
+}
+
+/// Safety gate for Xayanix/nbt-evo-ssh-unlocker: strictly requires all SWFL parts to be 007.xxx.
+pub fn verify_evo_007_family(swfl: &[(u8, u8, u8)]) -> Result<(), String> {
+    if swfl.is_empty() {
+        return Err("Head unit reported no SWFL software versions".into());
+    }
+    if let Some(bad) = swfl.iter().find(|e| e.0 != 7) {
+        return Err(format!(
+            "Software {:03}.{:03}.{:03} is NOT in the 007.xxx family required by NBT-Evo SSH Unlocker. Refused to prevent bricking.",
+            bad.0, bad.1, bad.2
+        ));
+    }
+    Ok(())
+}
+
+/// Discovers candidate BMW head unit IPs on ENET (HSFZ UDP + ARP + standard defaults 169.254.199.99 / 119).
+pub fn discover_head_units() -> Vec<DiscoveredUnit> {
+    let gw = discover_gateway_udp();
+    let mut candidates: Vec<(Ipv4Addr, &'static str)> = Vec::new();
+    if let Some(g) = gw {
+        candidates.push((g, "HSFZ Gateway"));
+    }
+    for ip in arp_candidates() {
+        if !candidates.iter().any(|(c, _)| *c == ip) {
+            candidates.push((ip, "ARP Neighbor"));
+        }
+    }
+    for default_ip in [
+        Ipv4Addr::new(169, 254, 199, 99),
+        Ipv4Addr::new(169, 254, 199, 119),
+    ] {
+        if !candidates.iter().any(|(c, _)| *c == default_ip) {
+            candidates.push((default_ip, "Default ENET"));
+        }
+    }
+
+    let (vin, svk_swfl) = if let Some(g) = gw {
+        let v = gateway_read(IpAddr::V4(g), 0x63, &[0x22, 0xF1, 0x90])
+            .ok()
+            .filter(|r| r.len() >= 20 && r[..3] == [0x62, 0xF1, 0x90])
+            .map(|r| String::from_utf8_lossy(&r[3..20]).trim().to_string());
+        let s = gateway_read(IpAddr::V4(g), 0x63, &[0x22, 0xF1, 0x01])
+            .ok()
+            .filter(|r| r.len() > 6 && r[..3] == [0x62, 0xF1, 0x01])
+            .and_then(|r| parse_svk_swfl(&r[3..]).ok())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(a, b, c)| format!("{a:03}.{b:03}.{c:03}"))
+            .collect();
+        (v, s)
+    } else {
+        (None, Vec::new())
+    };
+
+    let mut units = Vec::new();
+    for (ip, source) in candidates {
+        let mut ports = Vec::new();
+        for port in [22u16, 31u16] {
+            let sa = SocketAddr::new(IpAddr::V4(ip), port);
+            if tcp_connect_car(&sa, Duration::from_millis(350)).is_ok() {
+                ports.push(port);
+            }
+        }
+        if !ports.is_empty() || source == "HSFZ Gateway" {
+            units.push(DiscoveredUnit {
+                ip: ip.to_string(),
+                source: source.to_string(),
+                gateway_ip: gw.map(|g| g.to_string()),
+                ssh_ports_open: ports,
+                vin: vin.clone(),
+                svk_swfl: svk_swfl.clone(),
+            });
+        }
+    }
+    units
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hsfz_reset_frame_format() {
+        let f = hsfz_frame(0x0001, &[0xF4, 0x63, 0x11, 0x01]);
+        assert_eq!(f, vec![0, 0, 0, 4, 0, 1, 0xF4, 0x63, 0x11, 0x01]);
+    }
+
+    #[test]
+    fn arp_parser_finds_link_local() {
+        let sample = "? (169.254.199.99) at 00:11:22:33:44:55 on en4\n? (192.168.1.1) at aa:bb:cc:dd:ee:ff\n? (169.254.255.255) at ff:ff:ff:ff:ff:ff";
+        assert_eq!(parse_arp_link_local(sample), vec![Ipv4Addr::new(169, 254, 199, 99)]);
+    }
+
+    #[test]
+    fn evo_007_gate_rejects_001() {
+        assert!(verify_evo_007_family(&[(7, 1, 51), (7, 1, 39)]).is_ok());
+        assert!(verify_evo_007_family(&[(1, 51, 0)]).is_err());
+        assert!(verify_evo_007_family(&[]).is_err());
+    }
+}

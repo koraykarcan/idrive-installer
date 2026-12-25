@@ -1,0 +1,216 @@
+import "./styles.css";
+import {
+  el,
+  getAppInfo,
+  getCatalog,
+  getLogs,
+  subscribeLogEntries,
+  type AppInfo,
+  type LogEntry,
+  type PackageCatalogItem,
+} from "./api";
+import { getLang, onLangChange } from "./i18n";
+import {
+  createAboutViewState,
+  renderAboutView,
+  type AboutViewState,
+} from "./views/aboutView";
+import {
+  createCicViewState,
+  renderCicView,
+  type CicViewState,
+} from "./views/cicView";
+import {
+  createLogsViewState,
+  renderLogsView,
+  type LogsViewState,
+} from "./views/logsView";
+import {
+  renderSidebar,
+  type NavTab,
+  type ThemeMode,
+} from "./views/sidebar";
+import {
+  createSshOpenViewState,
+  renderSshOpenView,
+  type SshOpenViewState,
+} from "./views/sshOpenView";
+import {
+  createUnitViewState,
+  renderUnitView,
+  type SshUnitFamily,
+  type UnitViewState,
+} from "./views/unitView";
+
+const THEME_STORAGE_KEY = "idrive-installer-theme";
+const MAX_CLIENT_LOGS = 5000;
+
+function loadInitialTheme(): ThemeMode {
+  try {
+    const saved = localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved === "light" || saved === "dark") return saved;
+  } catch {
+    // ignore storage errors
+  }
+  if (
+    typeof window !== "undefined" &&
+    window.matchMedia &&
+    window.matchMedia("(prefers-color-scheme: dark)").matches
+  ) {
+    return "dark";
+  }
+  return "light";
+}
+
+function applyTheme(theme: ThemeMode): void {
+  document.documentElement.setAttribute("data-theme", theme);
+  try {
+    localStorage.setItem(THEME_STORAGE_KEY, theme);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+interface AppControllerState {
+  activeTab: NavTab;
+  theme: ThemeMode;
+  appInfo: AppInfo | null;
+  catalog: PackageCatalogItem[];
+  logs: LogEntry[];
+  unitStates: Record<SshUnitFamily, UnitViewState>;
+  cicState: CicViewState;
+  sshOpenState: SshOpenViewState;
+  logsState: LogsViewState;
+  aboutState: AboutViewState;
+}
+
+async function bootstrap(): Promise<void> {
+  const mount = document.getElementById("app");
+  if (!mount) return;
+
+  document.documentElement.lang = getLang();
+
+  const initialTheme = loadInitialTheme();
+  applyTheme(initialTheme);
+
+  const state: AppControllerState = {
+    activeTab: "entrynav2",
+    theme: initialTheme,
+    appInfo: null,
+    catalog: [],
+    logs: [],
+    unitStates: {
+      entrynav2: createUnitViewState("entrynav2", "entrynav2_carplay"),
+      nbt: createUnitViewState("nbt", "nbt_jayjay"),
+      nbtevo: createUnitViewState("nbtevo", "nbtevo_carplay_adv"),
+    },
+    cicState: createCicViewState(),
+    sshOpenState: createSshOpenViewState(),
+    logsState: createLogsViewState(),
+    aboutState: createAboutViewState(),
+  };
+
+  const sidebarEl = el("aside", {
+    className: "sidebar",
+    attrs: { "aria-label": "Navigation" },
+  });
+  const mainEl = el("main", { className: "main-content" });
+  const shell = el("div", { className: "app-shell" }, [sidebarEl, mainEl]);
+  mount.appendChild(shell);
+
+  const renderSidebarOnly = (): void => {
+    renderSidebar(sidebarEl, {
+      activeTab: state.activeTab,
+      theme: state.theme,
+      logCount: state.logs.length,
+      onSelectTab: (tab) => {
+        if (state.activeTab === tab) return;
+        state.activeTab = tab;
+        renderAll();
+      },
+      onToggleTheme: () => {
+        state.theme = state.theme === "dark" ? "light" : "dark";
+        applyTheme(state.theme);
+        renderSidebarOnly();
+      },
+    });
+  };
+
+  const renderMainOnly = (): void => {
+    switch (state.activeTab) {
+      case "entrynav2":
+      case "nbt":
+      case "nbtevo":
+        renderUnitView(
+          mainEl,
+          state.unitStates[state.activeTab],
+          state.catalog,
+          renderMainOnly
+        );
+        break;
+      case "cic":
+        renderCicView(mainEl, state.cicState, state.catalog, renderMainOnly);
+        break;
+      case "ssh_open":
+        renderSshOpenView(mainEl, state.sshOpenState, renderMainOnly);
+        break;
+      case "logs":
+        renderLogsView(
+          mainEl,
+          state.logs,
+          state.logsState,
+          () => {
+            state.logs = [];
+            renderAll();
+          },
+          renderMainOnly
+        );
+        break;
+      case "about":
+        renderAboutView(mainEl, state.appInfo, state.aboutState, renderMainOnly);
+        break;
+    }
+  };
+
+  const renderAll = (): void => {
+    renderSidebarOnly();
+    renderMainOnly();
+  };
+
+  onLangChange(() => {
+    renderAll();
+  });
+
+  // Initial render before async Tauri IPC finishes
+  renderAll();
+
+  // Load initial backend data in parallel
+  const [infoRes, catRes, logsRes] = await Promise.allSettled([
+    getAppInfo(),
+    getCatalog(),
+    getLogs(),
+  ]);
+
+  if (infoRes.status === "fulfilled") state.appInfo = infoRes.value;
+  if (catRes.status === "fulfilled") state.catalog = catRes.value;
+  if (logsRes.status === "fulfilled") state.logs = logsRes.value;
+  renderAll();
+
+  // Subscribe to live log events from Rust backend
+  try {
+    await subscribeLogEntries((entry) => {
+      state.logs.push(entry);
+      if (state.logs.length > MAX_CLIENT_LOGS) {
+        state.logs.splice(0, state.logs.length - MAX_CLIENT_LOGS);
+      }
+      renderSidebarOnly();
+      if (state.activeTab === "logs") {
+        renderMainOnly();
+      }
+    });
+  } catch {
+    // Non-Tauri browser preview fallback: ignore event listener failure
+  }
+}
+
+void bootstrap();

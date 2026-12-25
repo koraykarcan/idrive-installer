@@ -1,0 +1,45 @@
+# Third-Party Notices & Credits
+
+`idrive-installer` is licensed under the **GNU General Public License v3.0 (GPL-3.0)**.
+It is a cross-platform desktop installer derived from and inspired by
+[`kdrcoding/bmw-headunit-carplay`](https://github.com/kdrcoding/bmw-headunit-carplay) (GPL-3.0)
+and [`oguzkarcan/EntryNav2-CarPlay`](https://github.com/oguzkarcan/EntryNav2-CarPlay) (GPL-3.0).
+
+This application does **not** bundle the third-party head unit packages below; it downloads
+official releases directly from their upstream GitHub repositories on demand and verifies
+their SHA-256 digests before installation. Each package remains under its own license.
+
+## Supported Head Unit Projects
+
+- **NBT CarPlay & Android Auto**: JayJay3071, Valentin Radu (`valinet`), and nanaisu —
+  <https://github.com/JayJay3071/nbt-android-auto> and <https://github.com/valinet/nbt-aacp>
+  - Licensed under PolyForm Noncommercial License 1.0.0 / GPL-3.0 (see upstream `LICENSE.md`).
+  - Required Notice: `Copyright (c) 2026 Valentin Radu <valentin.radu@valinet.ro>`
+  - Source for Valentin Radu's GPL-3.0-only contributions is available at
+    <https://github.com/JayJay3071/nbt-android-auto> and <https://github.com/valinet/nbt-aacp>.
+- **EntryNav2 Apple CarPlay**: Oğuz Karcan (`oguzkarcan`) —
+  <https://github.com/oguzkarcan/EntryNav2-CarPlay>
+- **EntryNav2 Android Auto**: Jiraiya43 —
+  <https://github.com/Jiraiya43/EntryNav2-Android-Auto>
+  - Licensed under PolyForm Noncommercial License 1.0.0, © 2026 Jiraiya43.
+- **NBT EVO CarPlay Advanced Settings**: st1ng —
+  <https://github.com/st1ng/nbtevo-carplay-advanced>
+- **NBT EVO Android Auto (NBT-AAD)**: nanaisu / Sq00ky —
+  <https://github.com/Sq00ky/Supra-iDrive6-Android-Auto>
+  - Required Notice: `Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)`
+  - Licensed under PolyForm Noncommercial License 1.0.0.
+- **CIC HIGH Android Auto (AAPlugin)**: josemalm32 —
+  <https://github.com/josemalm32/bmw-cic-androidauto>
+- **CIC HIGH Apple CarPlay (CPPlugin)**: bmw-cic-mmi contributors —
+  <https://github.com/wdijahah/bmw-cic-mmi>
+
+## External SSH Unlock Tools (Downloaded on Demand, Not Bundled)
+
+- **Bavarian SSH Client**: <https://ssh.bavarian-aa.uk/> (Freeware, non-commercial; opens temporary SSH on NBT EVO until reboot).
+- **NBT-Evo SSH Unlocker**: Xayanix — <https://github.com/Xayanix/nbt-evo-ssh-unlocker> (NBT EVO `007.xxx` software family only).
+- **HU Tool NBT-SSH (`NBT_SSH.BIN`)**: Not bundled. Users who have obtained `NBT_SSH.BIN` from HU Tool may select their local file to write it to a FAT32 USB stick.
+
+## Trademarks
+
+BMW, MINI, iDrive, Apple, CarPlay, and Android Auto are trademarks of their respective owners.
+This project is independent and not affiliated with or endorsed by BMW AG, Apple Inc., or Google LLC.

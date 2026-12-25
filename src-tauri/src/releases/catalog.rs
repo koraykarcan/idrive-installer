@@ -1,0 +1,145 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum UnitFamily {
+    Entrynav2,
+    Nbt,
+    Nbtevo,
+    Cic,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TestingStatus {
+    /// EntryNav2: ready for user's in-car testing (beta)
+    Beta,
+    /// NBT, NBT EVO, CIC: not tested in a real car yet; requires extra user confirmation
+    UntestedInCar,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PackageCatalogItem {
+    pub id: &'static str,
+    pub unit: UnitFamily,
+    pub name: &'static str,
+    pub repo: &'static str,
+    pub author: &'static str,
+    pub license: &'static str,
+    pub transport: &'static str,
+    pub testing_status: TestingStatus,
+    pub asset_extensions: &'static [&'static str],
+    pub asset_include_hints: &'static [&'static str],
+    pub asset_exclude_hints: &'static [&'static str],
+}
+
+pub const CATALOG: &[PackageCatalogItem] = &[
+    PackageCatalogItem {
+        id: "entrynav2_carplay",
+        unit: UnitFamily::Entrynav2,
+        name: "EntryNav2 Apple CarPlay",
+        repo: "oguzkarcan/EntryNav2-CarPlay",
+        author: "Oğuz Karcan (oguzkarcan)",
+        license: "GPL-3.0 / Upstream",
+        transport: "ssh",
+        testing_status: TestingStatus::Beta,
+        asset_extensions: &[".tar.gz", ".tgz", ".tar", ".zip"],
+        asset_include_hints: &["entrynav2", "carplay", "armhf"],
+        asset_exclude_hints: &["installer", "macos", "windows", "linux", "appimage", ".exe", ".dmg", "sha256", "update.json"],
+    },
+    PackageCatalogItem {
+        id: "entrynav2_aa",
+        unit: UnitFamily::Entrynav2,
+        name: "EntryNav2 Android Auto",
+        repo: "Jiraiya43/EntryNav2-Android-Auto",
+        author: "Jiraiya43",
+        license: "PolyForm Noncommercial 1.0.0",
+        transport: "ssh",
+        testing_status: TestingStatus::Beta,
+        asset_extensions: &[".tar", ".tar.gz", ".tgz", ".zip"],
+        asset_include_hints: &["entrynav2", "android-auto", "armhf"],
+        asset_exclude_hints: &["sha256", ".sig", "source"],
+    },
+    PackageCatalogItem {
+        id: "nbt_jayjay",
+        unit: UnitFamily::Nbt,
+        name: "NBT CarPlay & Android Auto (JayJay3071)",
+        repo: "JayJay3071/nbt-android-auto",
+        author: "JayJay3071, Valentin Radu (valinet), nanaisu",
+        license: "PolyForm NC 1.0.0 / GPL-3.0",
+        transport: "ssh",
+        testing_status: TestingStatus::UntestedInCar,
+        asset_extensions: &[".zip", ".tar.gz", ".tar"],
+        asset_include_hints: &["python", "nbt-androidauto", "nbt"],
+        asset_exclude_hints: &["sha256", ".exe", ".dmg"],
+    },
+    PackageCatalogItem {
+        id: "nbt_valinet",
+        unit: UnitFamily::Nbt,
+        name: "NBT CarPlay & Android Auto (valinet/nbt-aacp)",
+        repo: "valinet/nbt-aacp",
+        author: "Valentin Radu (valinet)",
+        license: "PolyForm NC 1.0.0 / GPL-3.0",
+        transport: "ssh_or_usb",
+        testing_status: TestingStatus::UntestedInCar,
+        asset_extensions: &[".zip"],
+        asset_include_hints: &["python", "installer"],
+        asset_exclude_hints: &["sha256", ".exe", ".dmg"],
+    },
+    PackageCatalogItem {
+        id: "nbtevo_carplay_adv",
+        unit: UnitFamily::Nbtevo,
+        name: "NBT EVO CarPlay Advanced Settings",
+        repo: "st1ng/nbtevo-carplay-advanced",
+        author: "st1ng",
+        license: "MIT / Upstream",
+        transport: "ssh",
+        testing_status: TestingStatus::UntestedInCar,
+        asset_extensions: &[".zip", ".tar.gz", ".tar"],
+        asset_include_hints: &["carplay", "nbtevo", "advanced", "release"],
+        asset_exclude_hints: &["sha256", ".sig"],
+    },
+    PackageCatalogItem {
+        id: "nbtevo_aa",
+        unit: UnitFamily::Nbtevo,
+        name: "NBT EVO Android Auto (NBT-AAD)",
+        repo: "Sq00ky/Supra-iDrive6-Android-Auto",
+        author: "nanaisu / Sq00ky",
+        license: "PolyForm Noncommercial 1.0.0",
+        transport: "ssh",
+        testing_status: TestingStatus::UntestedInCar,
+        asset_extensions: &[".zip", ".tar.gz", ".tar"],
+        asset_include_hints: &["nbt-aad", "android", "idrive6", "release"],
+        asset_exclude_hints: &["sha256", ".apk", ".exe"],
+    },
+    PackageCatalogItem {
+        id: "cic_aa",
+        unit: UnitFamily::Cic,
+        name: "CIC HIGH Android Auto (AAPlugin)",
+        repo: "josemalm32/bmw-cic-androidauto",
+        author: "josemalm32",
+        license: "Upstream License",
+        transport: "usb",
+        testing_status: TestingStatus::UntestedInCar,
+        asset_extensions: &[".zip", ".tar.gz", ".tar"],
+        asset_include_hints: &["cic", "aa", "plugin", "usb"],
+        asset_exclude_hints: &["sha256", ".sig"],
+    },
+    PackageCatalogItem {
+        id: "cic_carplay",
+        unit: UnitFamily::Cic,
+        name: "CIC HIGH Apple CarPlay (CPPlugin)",
+        repo: "wdijahah/bmw-cic-mmi",
+        author: "bmw-cic-mmi contributors",
+        license: "Upstream License",
+        transport: "usb",
+        testing_status: TestingStatus::UntestedInCar,
+        asset_extensions: &[".zip", ".tar.gz", ".tar"],
+        asset_include_hints: &["cic", "cp", "mmi", "carplay"],
+        asset_exclude_hints: &["sha256", ".sig"],
+    },
+];
+
+pub fn find_package(id: &str) -> Option<&'static PackageCatalogItem> {
+    CATALOG.iter().find(|p| p.id == id)
+}

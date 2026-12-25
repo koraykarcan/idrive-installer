@@ -1,0 +1,495 @@
+export type Lang = "tr" | "en";
+
+const STORAGE_KEY = "idrive-installer-lang";
+
+const translations = {
+  tr: {
+    appTitle: "iDrive Installer",
+    appSubtitle: "Araç Ünitesi Kurulum Aracı",
+    langLabel: "Dil",
+    themeLight: "Açık Tema",
+    themeDark: "Koyu Tema",
+    themeToggleAria: "Temayı değiştir",
+
+    // Sidebar
+    navUnits: "Araç Üniteleri",
+    navTools: "Araçlar & Sistem",
+    navEntrynav2: "EntryNav2",
+    navNbt: "NBT",
+    navNbtevo: "NBT EVO",
+    navCic: "CIC HIGH",
+    navSshOpen: "SSH Aç",
+    navLogs: "Kayıtlar",
+    navAbout: "Hakkında",
+
+    // Badges
+    badgeBeta: "Beta",
+    badgeUntested: "Araçta denenmedi",
+    badgeCached: "Çevrimdışı hazır",
+    badgeOnline: "Çevrimiçi",
+    badgeOffline: "Çevrimdışı önbellek",
+    badgeStable: "Normal (Stable)",
+    badgePrerelease: "Deneme sürümü (Pre-release)",
+    badgeMatch: "Uyumlu",
+    badgeMismatch: "Uyumsuz — Kurulum Engellendi",
+    badgeFat32: "FAT32",
+    badgeNotFat32: "FAT32 Değil",
+
+    // Safety banner
+    safetyTitle: "Araç Güvenlik Kontrolü",
+    safetyBody:
+      "İşlem öncesinde araç P konumunda, kontak açık, akü şarjı yeterli ve ENET/USB kablosu sağlam takılı olmalıdır. İşlem sırasında kontağı kapatmayın.",
+
+    // Unit View headers
+    unitEntrynav2Title: "EntryNav2 (iDrive 6 Giriş Seviyesi)",
+    unitEntrynav2Desc: "SSH üzerinden Apple CarPlay veya Android Auto kurulumu.",
+    unitNbtTitle: "NBT (iDrive 4)",
+    unitNbtDesc: "SSH veya USB bellek üzerinden CarPlay & Android Auto kurulumu.",
+    unitNbtevoTitle: "NBT EVO (iDrive 5 / 6)",
+    unitNbtevoDesc: "SSH üzerinden CarPlay Advanced Settings veya NBT-AAD kurulumu.",
+
+    // Step 1: Discover & Connect
+    step1Title: "1. Üniteyi Bul & Bağlan",
+    discoverBtn: "Üniteyi Otomatik Bul",
+    discovering: "Ağ taranıyor...",
+    discoveredEmpty: "Henüz ünite bulunamadı. ENET kablosunu bağlayıp tekrar tarayın veya IP adresini elle girin.",
+    discoveredCount: "aday ünite bulundu",
+    useCandidate: "Seç",
+    hostLabel: "Ünite IP Adresi",
+    hostPlaceholder: "169.254.199.99",
+    portLabel: "SSH Portu",
+    userLabel: "Kullanıcı Adı",
+    passwordLabel: "SSH Parolası",
+    passwordPlaceholder: "Parola (saklanmaz, kayıtlara yazılmaz)",
+    passwordHintEvo: "Kilidi açılmış NBT EVO ünitelerinde parola boş bırakılabilir. Parola asla kaydedilmez.",
+    passwordHintDefault: "Parola yalnızca bu işlem için bellekte tutulur; asla diske veya kayıtlara yazılmaz.",
+    hostKeyLabel: "Beklenen SSH Anahtar Parmak İzi (TOFU)",
+    hostKeyPlaceholder: "İlk bağlantıda otomatik doldurulur",
+    hostKeyClear: "Temizle",
+    tofuWarningTitle: "SSH Anahtarı Değişti veya Doğrulanmadı",
+    tofuAcceptBtn: "Yeni Anahtarı Onayla ve Devam Et",
+
+    // Step 2: Probe
+    step2Title: "2. Uyumluluk Kontrolü",
+    probeBtn: "Üniteyi Kontrol Et",
+    probing: "Ünite denetleniyor...",
+    probeNotRun: "Kuruluma geçmeden önce ünite uyumluluğunu doğrulayın.",
+    probeDetected: "Algılanan Ünite",
+    probeOs: "İşletim Sistemi",
+    probeArch: "Mimari",
+    probeHostKey: "SSH Parmak İzi",
+    probeFreeSpace: "Boş Alan",
+    probeExisting: "Mevcut Kurulum",
+    probeNone: "Yok / Tespit edilmedi",
+    probeUnknown: "Bilinmiyor",
+    probeMismatchBlock:
+      "Algılanan araç ünitesi seçili sekme ile uyuşmuyor. Üniteyi korumak için kurulum engellendi.",
+
+    // Step 3: Package & Release
+    step3Title: "3. Paket & Sürüm Seçimi",
+    packageSelectLabel: "Paket",
+    transportLabel: "Kurulum Yöntemi",
+    transportSsh: "SSH (ENET Kablosu)",
+    transportUsb: "USB Bellek (SSH Gerektirmez)",
+    channelsLabel: "Sürüm Kanalları",
+    channelStable: "Normal (Stable)",
+    channelBeta: "Beta",
+    channelPrerelease: "Deneme sürümü (Pre-release)",
+    refreshReleasesBtn: "Sürümleri Yenile",
+    loadingReleases: "Sürümler yükleniyor...",
+    noReleasesFound: "Seçili kanallarda uygun sürüm bulunamadı.",
+    offlineNotice: "İnternet bağlantısı yok — yalnızca çevrimdışı önbellekteki sürümler gösteriliyor.",
+    preDownloadBtn: "Önceden İndir (Çevrimdışı için)",
+    downloading: "İndiriliyor...",
+    downloadedOk: "Paket indirildi ve SHA-256 doğrulandı.",
+    releaseSha: "SHA-256",
+    releaseSize: "Boyut",
+    releaseNotesTitle: "Sürüm Notları",
+    noReleaseNotes: "Sürüm notu bulunmuyor.",
+    openOnGithub: "GitHub'da Aç",
+
+    // Step 4: Install / Uninstall / Reboot
+    step4Title: "4. Kur / Kaldır & Yeniden Başlat",
+    untestedRiskCheck:
+      "Bu araç ünitesi gerçek araçta henüz denenmedi; olası riskleri anlıyorum ve kabul ediyorum.",
+    installBtn: "Paketi Kur",
+    installing: "Kuruluyor...",
+    uninstallBtn: "Paketi Kaldır",
+    uninstalling: "Kaldırılıyor...",
+    rebootBtn: "Üniteyi Yeniden Başlat",
+    rebooting: "Yeniden başlatma gönderiliyor...",
+    rebootHint:
+      "Ünite otomatik olarak yeniden başlatılmaz. Kurulum veya kaldırma sonrası hazır olduğunuzda manuel olarak yeniden başlatın.",
+    prepareNbtUsbBtn: "NBT USB Belleğini Hazırla",
+    preparingUsb: "USB bellek hazırlanıyor...",
+    probeRequiredHint: "Kurulum için önce Adım 2'de uyumluluk kontrolünü tamamlayın.",
+    releaseRequiredHint: "Devam etmek için Adım 3'te bir sürüm seçin.",
+    riskCheckRequiredHint: "Devam etmek için yukarıdaki risk onay kutusunu işaretleyin.",
+    usbRequiredHint: "Devam etmek için bir FAT32 USB bellek seçin.",
+
+    // USB Picker
+    usbTitle: "USB Bellek Seçimi",
+    usbRefreshBtn: "USB Sürücüleri Yenile",
+    usbScanning: "USB sürücüler taranıyor...",
+    usbEmpty: "Çıkarılabilir USB bellek bulunamadı. FAT32 biçimli bir USB bellek takıp yenileyin.",
+    usbEjectBtn: "Güvenli Çıkar",
+    usbEjecting: "Çıkarılıyor...",
+    usbFat32Warn: "Seçili sürücü FAT32 değil. Araç ünitesi yalnızca FAT32 USB bellekleri okuyabilir.",
+
+    // CIC View
+    cicTitle: "CIC HIGH (USB Kurulumu)",
+    cicDesc: "CIC HIGH araç ünitesi için USB bellek üzerinden Android Auto (AAPlugin) veya Apple CarPlay (CPPlugin) kurulumu.",
+    cicStep1Title: "1. Paket & Sürüm Seçimi",
+    cicStep2Title: "2. Sertifika & Anahtar Dosyaları",
+    cicCertAaNote:
+      "AAPlugin için üçüncü taraf paketlerdeki gömülü sertifikalar asla kopyalanmaz. Kendi sertifika ve özel anahtar dosyalarınızı seçin (isteğe bağlı).",
+    cicCertCpNote:
+      "CPPlugin (Apple CarPlay) için kendi MFi sertifika ve özel anahtar dosyalarınızı seçmeniz gerekir.",
+    certPathLabel: "Sertifika Dosyası",
+    keyPathLabel: "Özel Anahtar Dosyası",
+    browseBtn: "Gözat...",
+    clearBtn: "Temizle",
+    notSelected: "Seçilmedi",
+    cicStep3Title: "3. USB Bellek Hazırlama",
+    cicModeLabel: "İşlem Türü",
+    cicModeInstall: "Kurulum USB'si Hazırla",
+    cicModeUninstall: "Kaldırma USB'si Hazırla",
+    prepareCicUsbBtn: "CIC USB Belleğini Hazırla",
+    cicStep4Title: "4. Araçtan Dönünce Kayıtları Oku",
+    cicReadLogsDesc:
+      "USB belleği araca takıp işlem tamamlandıktan sonra bilgisayarınıza geri takın ve CIC kayıtlarını okuyun.",
+    cicReadLogsBtn: "Araçtan Dönünce Kayıtları Oku",
+    readingCicLogs: "USB kayıtları okunuyor...",
+    cicNoLogs: "USB bellekte CIC kaydı bulunamadı.",
+
+    // SSH Open View
+    sshOpenTitle: "SSH Erişimi Aç",
+    sshOpenDesc: "NBT ve NBT EVO araç ünitelerinde SSH erişimini etkinleştirme araçları.",
+    sshNbtCardTitle: "NBT (iDrive 4) — USB ile SSH Açma",
+    sshNbtCardDesc:
+      "HU Tool ile oluşturduğunuz kendi NBT_SSH.BIN dosyanızı seçin ve FAT32 USB belleğe yazın. Bu uygulama NBT_SSH.BIN dosyasını içermez.",
+    sshNbtValinetNote:
+      "Not: valinet/nbt-aacp paketi SSH açmadan doğrudan USB bellek üzerinden kurulabilir.",
+    nbtBinLabel: "Yerel NBT_SSH.BIN Dosyası",
+    writeNbtSshBtn: "NBT_SSH.BIN Dosyasını USB'ye Yaz",
+    writingUsb: "USB'ye yazılıyor...",
+
+    sshEvoCardTitle: "NBT EVO (iDrive 5 / 6) — SSH Açma Seçenekleri",
+    sshEvoOptATitle: "Seçenek A: Bavarian SSH Client (Geçici)",
+    sshEvoOptADesc:
+      "Ünite yeniden başlatılana kadar geçici SSH erişimi açar. Windows, macOS ve Linux için SHA-256 doğrulamalı çalıştırılır.",
+    launchBavarianBtn: "Bavarian SSH Client'ı Başlat",
+    launching: "Başlatılıyor...",
+
+    sshEvoOptBTitle: "Seçenek B: NBT-Evo SSH Unlocker — Xayanix (Kalıcı + Geri Alınabilir)",
+    sshEvoOptBDesc:
+      "Kalıcı SSH erişimi açar veya geri alır. Güvenlik nedeniyle yalnızca 007.xxx SVK sürümlerinde çalışacak şekilde kısıtlıdır.",
+    gatewayIpLabel: "Ağ Geçidi (Gateway) IP Adresi (İsteğe bağlı)",
+    gatewayIpPlaceholder: "Boş bırakılırsa otomatik bulunur (örn. 169.254.199.99)",
+    launchXayanixBtn: "Xayanix EVO SSH Unlocker'ı Başlat",
+
+    // Logs View
+    logsTitle: "Oturum Kayıtları",
+    logsDesc: "Uygulamanın tüm ağ, USB, SSH ve paket doğrulama kayıtları.",
+    logsFilterAll: "Tümü",
+    logsSearchPlaceholder: "Kayıtlarda ara...",
+    logsClearBtn: "Temizle",
+    logsSaveBtn: "Kayıtları Kaydet",
+    logsEmpty: "Görüntülenecek kayıt bulunmuyor.",
+    logsSavedMsg: "Kayıtlar kaydedildi:",
+
+    // About View
+    aboutTitle: "Hakkında",
+    aboutDesc: "Çapraz platform araç ünitesi paket kurulum ve yönetim aracı.",
+    aboutInfoTitle: "Uygulama Bilgileri",
+    aboutVersion: "Sürüm",
+    aboutPlatform: "Platform",
+    aboutRepo: "Depo",
+    aboutLogFile: "Kayıt Dosyası",
+    aboutCacheDir: "Önbellek Klasörü",
+    aboutOpenRepo: "GitHub Deposunu Aç",
+
+    updaterTitle: "Uygulama Güncellemesi",
+    updaterDesc: "koraykarcan/idrive-installer için yeni sürümleri denetleyin.",
+    updaterCheckBtn: "Güncellemeleri Denetle",
+    updaterChecking: "Güncellemeler denetleniyor...",
+    updaterUpToDate: "Uygulama güncel.",
+    updaterAvailable: "Yeni sürüm bulundu:",
+    updaterDownloadInstallBtn: "İndir ve Kur",
+    updaterInstalling: "Güncelleme indiriliyor ve kuruluyor...",
+    updaterRelaunchBtn: "Uygulamayı Yeniden Başlat",
+    updaterReadyRelaunch: "Güncelleme kuruldu. Değişikliklerin geçerli olması için yeniden başlatın.",
+    updaterUnavailable: "Güncelleme denetlenemedi (çevrimdışı veya imzasız geliştirme derlemesi olabilir).",
+
+    creditsTitle: "Üçüncü Taraf Katkıda Bulunanlar & Bildirimler",
+    creditsIntro:
+      "Bu araç aşağıdaki açık kaynak projelere ve topluluk geliştiricilerine güvenir. Her paket kendi upstream lisansına tabidir ve kullanıcı adına doğrudan ilgili depodan indirilir.",
+    disclaimerText:
+      "Bu uygulama bağımsız bir açık kaynak araçtır; BMW AG, MINI veya Apple Inc. ile hiçbir bağlantısı veya onayı yoktur.",
+  },
+
+  en: {
+    appTitle: "iDrive Installer",
+    appSubtitle: "Head Unit Installation Utility",
+    langLabel: "Language",
+    themeLight: "Light Theme",
+    themeDark: "Dark Theme",
+    themeToggleAria: "Toggle color theme",
+
+    // Sidebar
+    navUnits: "Head Units",
+    navTools: "Tools & System",
+    navEntrynav2: "EntryNav2",
+    navNbt: "NBT",
+    navNbtevo: "NBT EVO",
+    navCic: "CIC HIGH",
+    navSshOpen: "Open SSH",
+    navLogs: "Logs",
+    navAbout: "About",
+
+    // Badges
+    badgeBeta: "Beta",
+    badgeUntested: "Untested in car",
+    badgeCached: "Cached offline",
+    badgeOnline: "Online",
+    badgeOffline: "Offline cache",
+    badgeStable: "Stable",
+    badgePrerelease: "Pre-release",
+    badgeMatch: "Compatible",
+    badgeMismatch: "Mismatch — Install Blocked",
+    badgeFat32: "FAT32",
+    badgeNotFat32: "Not FAT32",
+
+    // Safety banner
+    safetyTitle: "Vehicle Safety Checklist",
+    safetyBody:
+      "Before proceeding, ensure the vehicle is in Park (P), ignition is ON, battery voltage is sufficient, and the ENET/USB cable is firmly connected. Do not turn off ignition during installation.",
+
+    // Unit View headers
+    unitEntrynav2Title: "EntryNav2 (iDrive 6 Entry)",
+    unitEntrynav2Desc: "Install Apple CarPlay or Android Auto over SSH.",
+    unitNbtTitle: "NBT (iDrive 4)",
+    unitNbtDesc: "Install CarPlay & Android Auto over SSH or USB stick.",
+    unitNbtevoTitle: "NBT EVO (iDrive 5 / 6)",
+    unitNbtevoDesc: "Install CarPlay Advanced Settings or NBT-AAD over SSH.",
+
+    // Step 1: Discover & Connect
+    step1Title: "1. Find & Connect Head Unit",
+    discoverBtn: "Auto-Discover Unit",
+    discovering: "Scanning network...",
+    discoveredEmpty: "No head units found yet. Connect your ENET cable and scan again, or enter the IP manually.",
+    discoveredCount: "candidate unit(s) found",
+    useCandidate: "Select",
+    hostLabel: "Head Unit IP Address",
+    hostPlaceholder: "169.254.199.99",
+    portLabel: "SSH Port",
+    userLabel: "Username",
+    passwordLabel: "SSH Password",
+    passwordPlaceholder: "Password (never stored or logged)",
+    passwordHintEvo: "Password can be left blank on unlocked NBT EVO units. Never stored or logged.",
+    passwordHintDefault: "Password is kept in memory only for this operation; never written to disk or logs.",
+    hostKeyLabel: "Expected SSH Host Key Fingerprint (TOFU)",
+    hostKeyPlaceholder: "Auto-filled on first probe",
+    hostKeyClear: "Clear",
+    tofuWarningTitle: "SSH Host Key Changed or Unverified",
+    tofuAcceptBtn: "Accept New Host Key & Continue",
+
+    // Step 2: Probe
+    step2Title: "2. Compatibility Check",
+    probeBtn: "Probe Head Unit",
+    probing: "Probing head unit...",
+    probeNotRun: "Run a read-only compatibility probe before installing.",
+    probeDetected: "Detected Unit",
+    probeOs: "Operating System",
+    probeArch: "Architecture",
+    probeHostKey: "SSH Fingerprint",
+    probeFreeSpace: "Free Space",
+    probeExisting: "Existing Install",
+    probeNone: "None detected",
+    probeUnknown: "Unknown",
+    probeMismatchBlock:
+      "The detected head unit does not match the selected tab. Installation is blocked to protect the unit.",
+
+    // Step 3: Package & Release
+    step3Title: "3. Package & Release Selection",
+    packageSelectLabel: "Package",
+    transportLabel: "Install Method",
+    transportSsh: "SSH (ENET Cable)",
+    transportUsb: "USB Stick (No SSH Required)",
+    channelsLabel: "Release Channels",
+    channelStable: "Stable",
+    channelBeta: "Beta",
+    channelPrerelease: "Pre-release",
+    refreshReleasesBtn: "Refresh Releases",
+    loadingReleases: "Loading releases...",
+    noReleasesFound: "No matching releases found for the selected channels.",
+    offlineNotice: "No internet connection — showing locally cached offline releases only.",
+    preDownloadBtn: "Pre-download (For Offline Use)",
+    downloading: "Downloading...",
+    downloadedOk: "Package downloaded and SHA-256 verified.",
+    releaseSha: "SHA-256",
+    releaseSize: "Size",
+    releaseNotesTitle: "Release Notes",
+    noReleaseNotes: "No release notes provided.",
+    openOnGithub: "Open on GitHub",
+
+    // Step 4: Install / Uninstall / Reboot
+    step4Title: "4. Install / Uninstall & Reboot",
+    untestedRiskCheck:
+      "This head unit has not been tested in a real car yet; I understand and accept the risk.",
+    installBtn: "Install Package",
+    installing: "Installing...",
+    uninstallBtn: "Uninstall Package",
+    uninstalling: "Uninstalling...",
+    rebootBtn: "Reboot Head Unit",
+    rebooting: "Sending reboot...",
+    rebootHint:
+      "The head unit is never rebooted automatically. Trigger a reboot manually when you are ready.",
+    prepareNbtUsbBtn: "Prepare NBT USB Stick",
+    preparingUsb: "Preparing USB stick...",
+    probeRequiredHint: "Complete the compatibility check in Step 2 before installing.",
+    releaseRequiredHint: "Select a release in Step 3 to continue.",
+    riskCheckRequiredHint: "Tick the risk acknowledgement checkbox above to continue.",
+    usbRequiredHint: "Select a FAT32 USB drive to continue.",
+
+    // USB Picker
+    usbTitle: "USB Drive Selection",
+    usbRefreshBtn: "Refresh USB Drives",
+    usbScanning: "Scanning USB drives...",
+    usbEmpty: "No removable USB drives found. Insert a FAT32-formatted USB drive and refresh.",
+    usbEjectBtn: "Safe Eject",
+    usbEjecting: "Ejecting...",
+    usbFat32Warn: "Selected drive is not FAT32. The head unit can only read FAT32-formatted USB drives.",
+
+    // CIC View
+    cicTitle: "CIC HIGH (USB Installation)",
+    cicDesc: "Prepare a FAT32 USB stick to install Android Auto (AAPlugin) or Apple CarPlay (CPPlugin) on CIC HIGH.",
+    cicStep1Title: "1. Package & Release Selection",
+    cicStep2Title: "2. Certificate & Key Files",
+    cicCertAaNote:
+      "For AAPlugin, bundled third-party certificates are never copied. Select your own certificate and key files (optional).",
+    cicCertCpNote:
+      "For CPPlugin (Apple CarPlay), you must provide your own MFi certificate and private key files.",
+    certPathLabel: "Certificate File",
+    keyPathLabel: "Private Key File",
+    browseBtn: "Browse...",
+    clearBtn: "Clear",
+    notSelected: "Not selected",
+    cicStep3Title: "3. Prepare USB Stick",
+    cicModeLabel: "Operation Mode",
+    cicModeInstall: "Prepare Install USB",
+    cicModeUninstall: "Prepare Uninstall USB",
+    prepareCicUsbBtn: "Prepare CIC USB Stick",
+    cicStep4Title: "4. Read Logs After Returning From Car",
+    cicReadLogsDesc:
+      "After running the USB stick in the vehicle, plug it back into your computer and read the CIC logs.",
+    cicReadLogsBtn: "Read Logs From USB",
+    readingCicLogs: "Reading USB logs...",
+    cicNoLogs: "No CIC log files found on this USB drive.",
+
+    // SSH Open View
+    sshOpenTitle: "Open SSH Access",
+    sshOpenDesc: "Tools to enable SSH access on NBT and NBT EVO head units.",
+    sshNbtCardTitle: "NBT (iDrive 4) — Enable SSH via USB",
+    sshNbtCardDesc:
+      "Select your own NBT_SSH.BIN file generated with HU Tool and write it to a FAT32 USB drive. This app does not bundle NBT_SSH.BIN.",
+    sshNbtValinetNote:
+      "Note: valinet/nbt-aacp supports direct USB installation without enabling SSH.",
+    nbtBinLabel: "Local NBT_SSH.BIN File",
+    writeNbtSshBtn: "Write NBT_SSH.BIN to USB",
+    writingUsb: "Writing to USB...",
+
+    sshEvoCardTitle: "NBT EVO (iDrive 5 / 6) — SSH Unlock Options",
+    sshEvoOptATitle: "Option A: Bavarian SSH Client (Temporary)",
+    sshEvoOptADesc:
+      "Opens temporary SSH access until reboot. Verified via SHA-256 for Windows, macOS, and Linux.",
+    launchBavarianBtn: "Launch Bavarian SSH Client",
+    launching: "Launching...",
+
+    sshEvoOptBTitle: "Option B: NBT-Evo SSH Unlocker — Xayanix (Permanent + Revert)",
+    sshEvoOptBDesc:
+      "Permanently unlocks or reverts SSH access. Strictly gated to 007.xxx SVK firmware versions for safety.",
+    gatewayIpLabel: "Gateway IP Address (Optional)",
+    gatewayIpPlaceholder: "Leave empty for auto-discovery (e.g. 169.254.199.99)",
+    launchXayanixBtn: "Launch Xayanix EVO SSH Unlocker",
+
+    // Logs View
+    logsTitle: "Session Logs",
+    logsDesc: "All network, USB, SSH, and package verification logs for this session.",
+    logsFilterAll: "All",
+    logsSearchPlaceholder: "Search logs...",
+    logsClearBtn: "Clear",
+    logsSaveBtn: "Save Logs",
+    logsEmpty: "No log entries to display.",
+    logsSavedMsg: "Logs saved to:",
+
+    // About View
+    aboutTitle: "About",
+    aboutDesc: "Cross-platform head unit package installer and diagnostic utility.",
+    aboutInfoTitle: "Application Info",
+    aboutVersion: "Version",
+    aboutPlatform: "Platform",
+    aboutRepo: "Repository",
+    aboutLogFile: "Log File",
+    aboutCacheDir: "Cache Directory",
+    aboutOpenRepo: "Open GitHub Repository",
+
+    updaterTitle: "Application Updates",
+    updaterDesc: "Check for new releases of koraykarcan/idrive-installer.",
+    updaterCheckBtn: "Check for Updates",
+    updaterChecking: "Checking for updates...",
+    updaterUpToDate: "Application is up to date.",
+    updaterAvailable: "New version available:",
+    updaterDownloadInstallBtn: "Download & Install",
+    updaterInstalling: "Downloading and installing update...",
+    updaterRelaunchBtn: "Restart Application",
+    updaterReadyRelaunch: "Update installed. Restart the application to apply changes.",
+    updaterUnavailable: "Could not check for updates (you may be offline or running an unsigned dev build).",
+
+    creditsTitle: "Third-Party Credits & Notices",
+    creditsIntro:
+      "This utility builds upon the work of the open-source projects and community contributors below. Each package remains subject to its upstream license and is downloaded directly from its repository.",
+    disclaimerText:
+      "This is an independent open-source tool and is not affiliated with, endorsed by, or sponsored by BMW AG, MINI, or Apple Inc.",
+  },
+} as const;
+
+export type TranslationKey = keyof typeof translations.tr;
+
+let currentLang: Lang = loadInitialLang();
+const listeners = new Set<() => void>();
+
+function loadInitialLang(): Lang {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if (saved === "tr" || saved === "en") return saved;
+  } catch {
+    // ignore storage errors
+  }
+  return "tr";
+}
+
+export function getLang(): Lang {
+  return currentLang;
+}
+
+export function setLang(lang: Lang): void {
+  if (currentLang === lang) return;
+  currentLang = lang;
+  document.documentElement.lang = lang;
+  try {
+    localStorage.setItem(STORAGE_KEY, lang);
+  } catch {
+    // ignore storage errors
+  }
+  for (const fn of listeners) fn();
+}
+
+export function onLangChange(fn: () => void): () => void {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+
+export function t(key: TranslationKey): string {
+  return translations[currentLang][key];
+}

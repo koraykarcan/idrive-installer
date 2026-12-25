@@ -1,0 +1,48 @@
+[package]
+name = "idrive-installer"
+version = "0.1.0-beta.1"
+description = "Cross-platform CarPlay & Android Auto installer for BMW NBT, NBT EVO, EntryNav2 and CIC HIGH head units"
+authors = ["Koray Karcan", "kdrcoding", "Oguz Karcan"]
+license = "GPL-3.0-only"
+repository = "https://github.com/koraykarcan/idrive-installer"
+edition = "2021"
+
+[lib]
+name = "idrive_installer_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-process = "2"
+tauri-plugin-updater = "2"
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "fs", "io-util"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
+russh = { version = "0.66", features = ["aws-lc-rs", "key-rsa", "des", "dsa"] }
+aws-lc-rs = { version = "1", default-features = false }
+socket2 = "0.6"
+if-addrs = "0.13"
+
+sha2 = "0.10"
+md5 = "0.8"
+hex = "0.4"
+flate2 = "1"
+tar = "0.4"
+zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
+lzma-rust2 = { version = "0.27", default-features = false, features = ["std", "xz"] }
+chrono = { version = "0.4", features = ["serde"] }
+dirs = "6"
+thiserror = "2"
+
+[profile.release]
+opt-level = 3
+lto = true
+strip = true
+codegen-units = 1
