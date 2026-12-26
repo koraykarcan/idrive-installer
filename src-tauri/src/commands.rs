@@ -236,13 +236,24 @@ pub async fn uninstall_ssh_package_cmd(
     params: SshConnectionParams,
     unit: UnitFamily,
     package_id: String,
+    release: Option<ReleaseInfo>,
     state: State<'_, AppState>,
 ) -> Result<OperationResult, String> {
     state.logger.info("uninstall", format!("Starting uninstall of {package_id}..."));
     match unit {
         UnitFamily::Entrynav2 => uninstall_entrynav2(&params, &package_id, &state.logger).await,
         UnitFamily::Nbt => uninstall_nbt(&params, &state.logger).await,
-        UnitFamily::Nbtevo => uninstall_nbtevo(&params, &package_id, &state.logger).await,
+        UnitFamily::Nbtevo => {
+            // Android Auto is removed by a script of this app; CarPlay Advanced by the one in its release.
+            let archive = match release.filter(|r| r.package_id == package_id) {
+                Some(r) if package_id == "nbtevo_carplay_adv" => {
+                    let cached = ensure_release_cached_with_client(&state.http_client, &state.cache_dir, &r).await?;
+                    Some(cached.0)
+                }
+                _ => None,
+            };
+            uninstall_nbtevo(&params, &package_id, archive.as_deref(), &state.logger).await
+        }
         UnitFamily::Cic => Err("CIC HIGH uses USB stick uninstallation, not SSH.".into()),
     }
 }

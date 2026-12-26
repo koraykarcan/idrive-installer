@@ -905,62 +905,6 @@ say "UNINSTALL_DONE"
     )
 }
 
-/// Self-contained safe uninstall script for CarPlay Advanced Settings (restores backups if present).
-fn cpa_uninstall_script() -> String {
-    format!(
-        r#"trap '' HUP
-say() {{ echo "$*"; }}
-fail() {{ say "ERROR: $*"; exit 1; }}
-read_only() {{ mount -ur /fs/sda0 2>/dev/null || {{ sleep 3; mount -ur /fs/sda0; }} || say "WARN_RW"; }}
-P="{CPA_PLUGIN}"
-D="{CPA_DATA_DIR}"
-O="{CPA_BACKUP_ORIGINALS}"
-if [ ! -d "$P" ] && [ ! -d "$D" ] && [ ! -d "$O" ]; then
-  say "NOT_INSTALLED"
-  exit 0
-fi
-mount -uw /fs/sda0 || fail "the system partition could not be made writable. Nothing was changed."
-trap read_only 0
-RESTORED=0
-if [ -d "$O" ]; then
-  restore_tree() {{
-    for item in "$1"/*; do
-      [ -e "$item" ] || continue
-      if [ -d "$item" ] && [ ! -L "$item" ]; then
-        restore_tree "$item"
-      elif [ -f "$item" ] && [ ! -L "$item" ]; then
-        dest="${{item#$O}}"
-        [ -n "$dest" ] || continue
-        mkdir -p "${{dest%/*}}" || fail "cannot create parent directory for $dest"
-        cp "$item" "$dest.cpa_restore_tmp" || fail "failed copying backup for $dest"
-        a=$(cksum < "$item" 2>/dev/null)
-        b=$(cksum < "$dest.cpa_restore_tmp" 2>/dev/null)
-        if [ -n "$a" ] && [ "$a" != "$b" ]; then
-          rm -f "$dest.cpa_restore_tmp"
-          fail "checksum mismatch restoring $dest"
-        fi
-        if [ -x "$item" ]; then chmod 755 "$dest.cpa_restore_tmp"; fi
-        mv -f "$dest.cpa_restore_tmp" "$dest" || fail "failed restoring $dest"
-        say "Restored backup: $dest"
-        RESTORED=$((RESTORED + 1))
-      fi
-    done
-  }}
-  restore_tree "$O"
-fi
-if [ "$RESTORED" -eq 0 ] && [ -f "{START_SCREEN}" ]; then
-  if grep -E "carplaymenu|carplay-advanced" "{START_SCREEN}" >/dev/null 2>&1; then
-    grep -v -E "carplaymenu|carplay-advanced" "{START_SCREEN}" > "{START_SCREEN}.cpa_tmp" && chmod 755 "{START_SCREEN}.cpa_tmp" && mv -f "{START_SCREEN}.cpa_tmp" "{START_SCREEN}" || fail "could not clean boot hook from {START_SCREEN}"
-    say "Removed boot hook from {START_SCREEN}"
-  fi
-fi
-[ -d "$P" ] && {{ rm -rf "$P" || fail "could not remove $P"; say "Removed $P"; }}
-[ -d "$D" ] && {{ rm -rf "$D" || fail "could not remove $D"; say "Removed $D"; }}
-say "UNINSTALL_DONE"
-"#
-    )
-}
-
 async fn read_aa_state(
     session: &SshSession,
     omap: &OmapTarget,
@@ -1224,22 +1168,33 @@ pub async fn install_nbtevo(
     }
 }
 
-/// Uninstalls an NBT EVO package (`nbtevo_carplay_adv` or `nbtevo_aa`) and restores backups if present.
+/// Uninstalls an NBT EVO package (`nbtevo_carplay_adv` or `nbtevo_aa`).
+///
+/// `nbtevo_carplay_adv` needs its release archive: only upstream's own script knows every file, link
+/// and boot line it has put on the head unit.
 pub async fn uninstall_nbtevo(
     params: &SshConnectionParams,
     package_id: &str,
+    archive_path: Option<&Path>,
     logger: &Logger,
 ) -> Result<OperationResult, String> {
-    if package_id != "nbtevo_carplay_adv" && package_id != "nbtevo_aa" {
-        return Err(format!("Unsupported NBT EVO package: {package_id}"));
-    }
+    let cpa_release = match (package_id, archive_path) {
+        ("nbtevo_aa", _) => None,
+        ("nbtevo_carplay_adv", Some(path)) => match validate_nbtevo_archive(package_id, path)? {
+            ValidatedArchive::CarPlayAdv(rel) => Some(rel),
+            ValidatedArchive::Aa(_) => unreachable!(),
+        },
+        ("nbtevo_carplay_adv", None) => {
+            return Err("Select a CarPlay Advanced Settings release first: its own script removes it. Nothing was changed.".into())
+        }
+        _ => return Err(format!("Unsupported NBT EVO package: {package_id}")),
+    };
 
     let (session, omap) = connect_and_probe_nbtevo(params, logger).await?;
 
-    match package_id {
-        "nbtevo_aa" => uninstall_aa(&session, &omap, logger).await,
-        "nbtevo_carplay_adv" => uninstall_carplay_adv(&session, &omap, logger).await,
-        _ => unreachable!(),
+    match cpa_release {
+        Some(rel) => uninstall_carplay_adv(&session, &omap, &rel, logger).await,
+        None => uninstall_aa(&session, &omap, logger).await,
     }
 }
 
@@ -1323,12 +1278,35 @@ async fn uninstall_aa(
     })
 }
 
+/// What upstream's `carplay-advanced.sh uninstall` reported.
+#[derive(Debug, PartialEq, Eq)]
+enum CpaUninstall {
+    Removed,
+    NotInstalled,
+    Failed(String),
+}
+
+fn cpa_uninstall_outcome(exit_code: i32, stdout: &str) -> CpaUninstall {
+    if exit_code == 0 && stdout.contains("SUCCESS: uninstall completed") {
+        CpaUninstall::Removed
+    } else if exit_code == 0 && stdout.contains("Already uninstalled") {
+        CpaUninstall::NotInstalled
+    } else {
+        let lines = || stdout.lines().rev().map(str::trim).filter(|l| !l.is_empty());
+        let reason = lines()
+            .find(|l| l.contains("ERROR"))
+            .or_else(|| lines().next())
+            .unwrap_or("no reason given");
+        CpaUninstall::Failed(reason.to_string())
+    }
+}
+
 async fn uninstall_carplay_adv(
     session: &SshSession,
     omap: &OmapTarget,
+    rel: &CarPlayAdvRelease,
     logger: &Logger,
 ) -> Result<OperationResult, String> {
-    let mut details = Vec::new();
     let prep = session
         .exec(
             &omap.ksh_cmd(&format!("rm -rf {CPA_STAGE}; mkdir -p {CPA_STAGE}")),
@@ -1339,11 +1317,10 @@ async fn uninstall_carplay_adv(
         return Err("Could not create temporary staging folder on head unit.".into());
     }
 
-    let script = cpa_uninstall_script();
     if let Err(e) = session
         .upload_verified(
-            &omap.remote_fs_path(&format!("{CPA_STAGE}/uninstall.sh")),
-            script.as_bytes(),
+            &omap.remote_fs_path(&format!("{CPA_STAGE}/{CPA_SCRIPT}")),
+            &rel.script,
             true,
         )
         .await
@@ -1352,54 +1329,59 @@ async fn uninstall_carplay_adv(
         return Err(format!("Failed to upload uninstall script: {e}"));
     }
 
-    logger.info(
-        LOG_SRC,
-        "Removing CarPlay Advanced Settings and restoring backups if present...",
-    );
-    let run_cmd = omap.ksh_cmd(&format!(
-        "/bin/ksh {CPA_STAGE}/uninstall.sh > {CPA_STAGE}/run.log 2>&1 < /dev/null; R=$?; cat {CPA_STAGE}/run.log; exit $R"
-    ));
-    let exec_out = session.exec(&run_cmd, Duration::from_secs(300)).await;
+    logger.info(LOG_SRC, "Running CarPlay Advanced Settings' own uninstaller on head unit...");
+    let exec_out = match session
+        .exec(
+            &on_unit_cpa_cmd(&omap.on_prefix, "uninstall --yes"),
+            Duration::from_secs(600),
+        )
+        .await
+    {
+        Ok(out) => out,
+        // Keep the staging folder: the script may still be running on the unit.
+        Err(e) => {
+            return Err(format!(
+                "The link dropped while the uninstaller ran on the head unit ({e}). \
+                 It finishes or rolls back by itself: wait 2 minutes, then check the unit."
+            ));
+        }
+    };
     unstage_dir(session, omap, CPA_STAGE).await;
-    let exec_out = exec_out?;
 
-    for line in exec_out.stdout.lines().filter(|l| {
-        let t = l.trim();
-        !t.is_empty() && t != "UNINSTALL_DONE" && t != "NOT_INSTALLED" && t != "WARN_RW"
-    }) {
+    let details: Vec<String> = exec_out
+        .stdout
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(String::from)
+        .collect();
+    for line in &details {
         logger.info(LOG_SRC, format!("  {line}"));
-        details.push(line.trim().to_string());
     }
 
-    if exec_out.exit_code == 0 && exec_out.stdout.contains("NOT_INSTALLED") {
-        let msg = "CarPlay Advanced Settings is not installed: nothing to remove.";
-        logger.info(LOG_SRC, msg);
-        return Ok(OperationResult {
-            success: true,
-            message: msg.into(),
-            verified: true,
-            requires_reboot: false,
-            host_key_fingerprint: Some(session.host_key_fingerprint.clone()),
-            details,
-        });
-    }
-
-    if exec_out.exit_code != 0 || !exec_out.stdout.contains("UNINSTALL_DONE") {
-        return Err(format!(
-            "Could not remove CarPlay Advanced Settings: {}",
-            last_script_error(&exec_out.stdout)
-        ));
-    }
-
-    let still_present = is_cpa_installed(session, omap).await.unwrap_or(true);
-    let msg = "CarPlay Advanced Settings removed and backups restored. Reboot the head unit.";
+    let (msg, verified, requires_reboot) =
+        match cpa_uninstall_outcome(exec_out.exit_code, &exec_out.stdout) {
+            CpaUninstall::Failed(reason) => {
+                return Err(format!("Could not remove CarPlay Advanced Settings: {reason}"));
+            }
+            CpaUninstall::NotInstalled => (
+                "CarPlay Advanced Settings is not installed: nothing to remove.",
+                true,
+                false,
+            ),
+            CpaUninstall::Removed => (
+                "CarPlay Advanced Settings removed. Reboot the head unit.",
+                !is_cpa_installed(session, omap).await.unwrap_or(true),
+                true,
+            ),
+        };
     logger.success(LOG_SRC, msg);
 
     Ok(OperationResult {
         success: true,
         message: msg.into(),
-        verified: !still_present,
-        requires_reboot: true,
+        verified,
+        requires_reboot,
         host_key_fingerprint: Some(session.host_key_fingerprint.clone()),
         details,
     })
@@ -1585,6 +1567,23 @@ mod tests {
         hmi[100..124].copy_from_slice(&ID6_HEAD);
         hmi[124..128].copy_from_slice(&ID6_TAILS[2]);
         assert!(is_id6(&hmi));
+    }
+
+    #[test]
+    fn cpa_uninstall_trusts_only_the_scripts_own_success_line() {
+        assert_eq!(
+            cpa_uninstall_outcome(0, "Link removed: /opt/conn/bin/carplay/mm-ipod\nSUCCESS: uninstall completed. Previous files: /b ; system originals: /o\n"),
+            CpaUninstall::Removed
+        );
+        assert_eq!(
+            cpa_uninstall_outcome(0, "Already uninstalled. No changes.\n"),
+            CpaUninstall::NotInstalled
+        );
+        assert_eq!(
+            cpa_uninstall_outcome(1, "Action: uninstall\nERROR: Cannot remount / writable.\nrolled back\n"),
+            CpaUninstall::Failed("ERROR: Cannot remount / writable.".into())
+        );
+        assert!(matches!(cpa_uninstall_outcome(0, ""), CpaUninstall::Failed(_)));
     }
 
     #[test]
