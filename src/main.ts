@@ -173,6 +173,7 @@ async function bootstrap(): Promise<void> {
     renderSidebar(sidebarEl, {
       activeTab: state.activeTab,
       theme: state.theme,
+      catalog: state.catalog,
       logCount: state.logs.length,
       onSelectTab: selectTab,
       onToggleTheme: () => {
