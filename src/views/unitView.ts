@@ -808,7 +808,8 @@ export function renderUnitView(
         state.opResult = await uninstallSshPackage(
           buildSshParams(state),
           state.unit,
-          state.selectedPackageId
+          state.selectedPackageId,
+          selectedRelease
         );
       } catch (err) {
         state.opError = formatError(err);

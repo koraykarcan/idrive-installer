@@ -258,12 +258,14 @@ export function installSshPackage(
 export function uninstallSshPackage(
   params: SshConnectionParams,
   unit: UnitFamily,
-  packageId: string
+  packageId: string,
+  release: ReleaseInfo | null
 ): Promise<OperationResult> {
   return invoke<OperationResult>("uninstall_ssh_package_cmd", {
     params,
     unit,
     packageId,
+    release,
   });
 }
 
