@@ -6,6 +6,7 @@ import { relaunch } from "@tauri-apps/plugin-process";
 
 export type UnitFamily = "entrynav2" | "nbt" | "nbtevo" | "cic";
 type TestingStatus = "beta";
+export type PackageFeature = "carplay" | "android_auto";
 export type ReleaseChannel = "stable" | "beta" | "prerelease";
 export type LogLevel = "info" | "warn" | "error" | "success" | "debug";
 
@@ -21,6 +22,7 @@ export interface AppInfo {
 export interface PackageCatalogItem {
   id: string;
   unit: UnitFamily;
+  features: PackageFeature[];
   name: string;
   repo: string;
   author: string;
