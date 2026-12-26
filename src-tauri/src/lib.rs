@@ -27,6 +27,7 @@ pub fn run() {
     let logger_for_setup = logger.clone();
     let state = AppState {
         logger,
+        pending_update: Default::default(),
         cache_dir,
         tools_dir,
         http_client: build_http_client().expect("failed to initialize HTTP client"),
@@ -73,6 +74,8 @@ pub fn run() {
             commands::write_nbt_ssh_usb_cmd,
             commands::launch_bavarian_ssh_cmd,
             commands::launch_xayanix_evo_ssh_cmd,
+            commands::check_app_update_cmd,
+            commands::install_app_update_cmd,
         ])
         .run(tauri::generate_context!())
         .expect("error while running iDrive Installer");

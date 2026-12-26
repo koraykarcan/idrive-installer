@@ -3,7 +3,6 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { relaunch } from "@tauri-apps/plugin-process";
-import { check, type Update } from "@tauri-apps/plugin-updater";
 
 export type UnitFamily = "entrynav2" | "nbt" | "nbtevo" | "cic";
 type TestingStatus = "beta";
@@ -368,8 +367,17 @@ export function openExternalUrl(url: string): Promise<void> {
   return openUrl(parsed.toString());
 }
 
-export function checkForAppUpdate(): Promise<Update | null> {
-  return check();
+export interface AppUpdateInfo {
+  version: string;
+  notes: string | null;
+}
+
+export function checkForAppUpdate(): Promise<AppUpdateInfo | null> {
+  return invoke<AppUpdateInfo | null>("check_app_update_cmd");
+}
+
+export function installAppUpdate(): Promise<void> {
+  return invoke<void>("install_app_update_cmd");
 }
 
 export function relaunchApp(): Promise<void> {

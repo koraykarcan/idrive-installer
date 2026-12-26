@@ -4,7 +4,8 @@ use crate::core::ssh::{SshAuth, SshSession};
 use crate::core::usb::{eject_drive, list_removable_drives, validate_removable_mount, UsbDrive};
 use crate::releases::catalog::{PackageCatalogItem, UnitFamily, CATALOG};
 use crate::releases::{
-    ensure_release_cached_with_client, list_releases_cached, ReleaseCache, ReleaseInfo,
+    ensure_release_cached_with_client, latest_updater_manifest_url, list_releases_cached,
+    ReleaseCache, ReleaseInfo, APP_REPO,
 };
 use crate::units::cic::{prepare_cic_usb, read_cic_usb_logs, CicStickReport};
 use crate::units::entrynav2::{install_entrynav2, uninstall_entrynav2};
@@ -18,10 +19,12 @@ use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
 use std::path::PathBuf;
 use std::time::Duration;
-use tauri::State;
+use tauri::{AppHandle, State};
+use tauri_plugin_updater::{Update, UpdaterExt};
 
 pub struct AppState {
     pub logger: Logger,
+    pub pending_update: tokio::sync::Mutex<Option<Update>>,
     pub cache_dir: PathBuf,
     pub tools_dir: PathBuf,
     pub http_client: reqwest::Client,
@@ -48,7 +51,7 @@ pub struct AppInfo {
 pub fn get_app_info(state: State<'_, AppState>) -> AppInfo {
     AppInfo {
         version: env!("CARGO_PKG_VERSION").to_string(),
-        repo: "koraykarcan/idrive-installer".to_string(),
+        repo: APP_REPO.to_string(),
         os: std::env::consts::OS.to_string(),
         arch: std::env::consts::ARCH.to_string(),
         log_file: state.logger.log_file_path().to_string_lossy().into_owned(),
@@ -389,4 +392,61 @@ pub async fn launch_xayanix_evo_ssh_cmd(
         &state.logger,
     )
     .await
+}
+
+#[derive(Debug, Serialize)]
+pub struct AppUpdateInfo {
+    pub version: String,
+    pub notes: Option<String>,
+}
+
+/// Checks for a newer app version, beta releases included.
+#[tauri::command]
+pub async fn check_app_update_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<AppUpdateInfo>, String> {
+    let mut pending = state.pending_update.lock().await;
+    *pending = None;
+    let Some(manifest) = latest_updater_manifest_url(&state.http_client).await? else {
+        return Ok(None);
+    };
+    let endpoint = manifest
+        .parse()
+        .map_err(|e| format!("Invalid update address {manifest}: {e}"))?;
+    let update = app
+        .updater_builder()
+        .endpoints(vec![endpoint])
+        .map_err(|e| e.to_string())?
+        .build()
+        .map_err(|e| e.to_string())?
+        .check()
+        .await
+        .map_err(|e| format!("Update check failed: {e}"))?;
+    let info = update.as_ref().map(|u| AppUpdateInfo {
+        version: u.version.clone(),
+        notes: u.body.clone(),
+    });
+    match &info {
+        Some(u) => state.logger.info("updater", format!("New version available: v{}", u.version)),
+        None => state.logger.info("updater", "The app is up to date."),
+    }
+    *pending = update;
+    Ok(info)
+}
+
+/// Installs the update found by `check_app_update_cmd`. The updater verifies its signature.
+#[tauri::command]
+pub async fn install_app_update_cmd(state: State<'_, AppState>) -> Result<(), String> {
+    let pending = state.pending_update.lock().await;
+    let update = pending
+        .as_ref()
+        .ok_or_else(|| "Check for updates first.".to_string())?;
+    state.logger.info("updater", format!("Installing v{}...", update.version));
+    update
+        .download_and_install(|_, _| {}, || {})
+        .await
+        .map_err(|e| format!("Update failed: {e}"))?;
+    state.logger.success("updater", format!("v{} installed. Restart the app.", update.version));
+    Ok(())
 }
