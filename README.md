@@ -16,12 +16,12 @@ Cross-platform (**macOS, Linux, Windows**) desktop installer for BMW head unit C
 |---|---|---|---|
 | **EntryNav2** | Apple CarPlay | [`oguzkarcan/EntryNav2-CarPlay`](https://github.com/oguzkarcan/EntryNav2-CarPlay) | Beta |
 | **EntryNav2** | Android Auto | [`Jiraiya43/EntryNav2-Android-Auto`](https://github.com/Jiraiya43/EntryNav2-Android-Auto) | Beta |
-| **NBT (iDrive 4)** | CarPlay & Android Auto | [`JayJay3071/nbt-android-auto`](https://github.com/JayJay3071/nbt-android-auto) | Araçta denenmedi / Untested |
-| **NBT (iDrive 4)** | CarPlay & Android Auto (SSH / USB) | [`valinet/nbt-aacp`](https://github.com/valinet/nbt-aacp) | Araçta denenmedi / Untested |
-| **NBT EVO (iDrive 5/6)** | CarPlay Advanced Settings | [`st1ng/nbtevo-carplay-advanced`](https://github.com/st1ng/nbtevo-carplay-advanced) | Araçta denenmedi / Untested |
-| **NBT EVO (iDrive 5/6)** | Android Auto (NBT-AAD) | [`Sq00ky/Supra-iDrive6-Android-Auto`](https://github.com/Sq00ky/Supra-iDrive6-Android-Auto) | Araçta denenmedi / Untested |
-| **CIC HIGH** | Android Auto (AAPlugin, USB) | [`josemalm32/bmw-cic-androidauto`](https://github.com/josemalm32/bmw-cic-androidauto) | Araçta denenmedi / Untested |
-| **CIC HIGH** | Apple CarPlay (CPPlugin, USB) | [`wdijahah/bmw-cic-mmi`](https://github.com/wdijahah/bmw-cic-mmi) | Araçta denenmedi / Untested |
+| **NBT (iDrive 4)** | CarPlay & Android Auto | [`JayJay3071/nbt-android-auto`](https://github.com/JayJay3071/nbt-android-auto) | Beta |
+| **NBT (iDrive 4)** | CarPlay & Android Auto (SSH / USB) | [`valinet/nbt-aacp`](https://github.com/valinet/nbt-aacp) | Beta |
+| **NBT EVO (iDrive 5/6)** | CarPlay Advanced Settings | [`st1ng/nbtevo-carplay-advanced`](https://github.com/st1ng/nbtevo-carplay-advanced) | Beta |
+| **NBT EVO (iDrive 5/6)** | Android Auto (NBT-AAD) | [`Sq00ky/Supra-iDrive6-Android-Auto`](https://github.com/Sq00ky/Supra-iDrive6-Android-Auto) | Beta |
+| **CIC HIGH** | Android Auto (AAPlugin, USB) | [`josemalm32/bmw-cic-androidauto`](https://github.com/josemalm32/bmw-cic-androidauto) | Beta |
+| **CIC HIGH** | Apple CarPlay (CPPlugin, USB) | [`wdijahah/bmw-cic-mmi`](https://github.com/wdijahah/bmw-cic-mmi) | Beta |
 
 ## Özellikler / Features
 
@@ -46,6 +46,11 @@ Testler:
 npm run build
 cd src-tauri && cargo test
 ```
+
+## Katkıda Bulunanlar / Contributors
+
+- **Koray Karcan** ([@koraykarcan](https://github.com/koraykarcan))
+- **Oğuz Karcan** ([@oguzkarcan](https://github.com/oguzkarcan))
 
 ## Destek / Support
 
