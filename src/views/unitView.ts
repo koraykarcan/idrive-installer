@@ -32,6 +32,10 @@ import { t } from "../i18n";
 
 export type SshUnitFamily = Exclude<UnitFamily, "cic">;
 
+function defaultHost(unit: SshUnitFamily): string {
+  return unit === "entrynav2" ? "169.254.1.0" : "169.254.199.99";
+}
+
 export interface UnitViewState extends ReleasePickerState, UsbPickerState {
   unit: SshUnitFamily;
 
@@ -74,7 +78,7 @@ export function createUnitViewState(
     discovering: false,
     discoveredUnits: [],
     discoverError: null,
-    host: "169.254.199.99",
+    host: defaultHost(unit),
     port: 22,
     user: "root",
     password: "",
@@ -298,7 +302,7 @@ export function renderUnitView(
     attrs: {
       type: "text",
       value: state.host,
-      placeholder: t("hostPlaceholder"),
+      placeholder: defaultHost(state.unit),
       autocomplete: "off",
     },
   });

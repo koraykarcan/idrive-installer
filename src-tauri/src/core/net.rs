@@ -100,8 +100,10 @@ pub fn parse_arp_link_local(text: &str) -> Vec<Ipv4Addr> {
     for token in text.split(|c: char| !c.is_ascii_digit() && c != '.') {
         if token.starts_with("169.254.") {
             if let Ok(ip) = token.parse::<Ipv4Addr>() {
-                let oct = ip.octets();
-                if oct[3] != 0 && oct[3] != 255 && !ips.contains(&ip) {
+                // Link-local is a /16: only its first and last address are reserved. EntryNav2
+                // itself answers on 169.254.1.0, so a trailing .0 must not be dropped.
+                let host = u16::from_be_bytes([ip.octets()[2], ip.octets()[3]]);
+                if host != 0 && host != u16::MAX && !ips.contains(&ip) {
                     ips.push(ip);
                 }
             }
@@ -260,7 +262,7 @@ pub fn verify_evo_007_family(swfl: &[(u8, u8, u8)]) -> Result<(), String> {
     Ok(())
 }
 
-/// Discovers candidate BMW head unit IPs on ENET (HSFZ UDP + ARP + standard defaults 169.254.199.99 / 119).
+/// Discovers candidate BMW head unit IPs on ENET (HSFZ UDP + ARP + the known default addresses).
 pub fn discover_head_units() -> Vec<DiscoveredUnit> {
     let locals = local_link_local_addrs();
     let gw = discover_gateway_udp_with_locals(&locals);
@@ -274,6 +276,7 @@ pub fn discover_head_units() -> Vec<DiscoveredUnit> {
         }
     }
     for default_ip in [
+        Ipv4Addr::new(169, 254, 1, 0), // EntryNav2 (vbr0)
         Ipv4Addr::new(169, 254, 199, 99),
         Ipv4Addr::new(169, 254, 199, 119),
     ] {
@@ -360,6 +363,12 @@ mod tests {
     fn arp_parser_finds_link_local() {
         let sample = "? (169.254.199.99) at 00:11:22:33:44:55 on en4\n? (192.168.1.1) at aa:bb:cc:dd:ee:ff\n? (169.254.255.255) at ff:ff:ff:ff:ff:ff";
         assert_eq!(parse_arp_link_local(sample), vec![Ipv4Addr::new(169, 254, 199, 99)]);
+    }
+
+    #[test]
+    fn arp_parser_keeps_entrynav2_default_address() {
+        let sample = "? (169.254.1.0) at 00:11:22:33:44:55 on en4\n? (169.254.0.0) at ff:ff:ff:ff:ff:ff";
+        assert_eq!(parse_arp_link_local(sample), vec![Ipv4Addr::new(169, 254, 1, 0)]);
     }
 
     #[test]
