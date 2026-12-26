@@ -5,7 +5,7 @@ body:
     id: unit
     attributes:
       label: Head unit / Ünite
-      description: Not sure? See the table in the README. / Emin değilseniz README'deki tabloya bakın.
+      description: Not sure? See "Find My Unit" in the app. / Emin değilseniz uygulamadaki "Ünitemi Bul" sayfasına bakın.
       options:
         - EntryNav2
         - NBT

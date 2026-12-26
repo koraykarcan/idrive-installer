@@ -13,7 +13,7 @@ use crate::units::nbtevo::{install_nbtevo, uninstall_nbtevo};
 use crate::units::ssh_unlock::{
     launch_bavarian_ssh_client, launch_xayanix_evo_ssh_unlocker, write_user_nbt_ssh_bin_to_usb,
 };
-use crate::units::{probe_ssh_unit, OperationResult, SshConnectionParams, UnitProbeResult};
+use crate::units::{identify_ssh_unit, probe_ssh_unit, OperationResult, SshConnectionParams, UnitProbeResult};
 use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
 use std::path::PathBuf;
@@ -197,6 +197,32 @@ pub async fn probe_unit_cmd(
                 expected_unit, report.detected_unit
             ),
         );
+    }
+    Ok(report)
+}
+
+/// Read-only identification for users who do not know which head unit they have.
+#[tauri::command]
+pub async fn identify_unit_cmd(
+    params: SshConnectionParams,
+    state: State<'_, AppState>,
+) -> Result<UnitProbeResult, String> {
+    state.logger.info(
+        "identify",
+        format!("Identifying head unit at {}:{} (read-only)...", params.host, params.port),
+    );
+    let auth = SshAuth::from(&params);
+    let session = SshSession::connect(&auth).await?;
+    let report = identify_ssh_unit(&session).await?;
+    match report.detected_unit {
+        Some(unit) => state.logger.success(
+            "identify",
+            format!("Head unit identified: {unit:?} ({})", report.os_info),
+        ),
+        None => state.logger.warn(
+            "identify",
+            format!("Not a supported head unit ({}).", report.os_info),
+        ),
     }
     Ok(report)
 }

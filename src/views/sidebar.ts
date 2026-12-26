@@ -2,6 +2,7 @@ import { clearEl, el } from "../api";
 import { getLang, setLang, t } from "../i18n";
 
 export type NavTab =
+  | "identify"
   | "entrynav2"
   | "nbt"
   | "nbtevo"
@@ -23,6 +24,7 @@ export interface SidebarProps {
 interface NavItemDef {
   id: NavTab;
   labelKey:
+    | "navIdentify"
     | "navEntrynav2"
     | "navNbt"
     | "navNbtevo"
@@ -57,6 +59,7 @@ export function renderSidebar(container: HTMLElement, props: SidebarProps): void
   ]);
 
   const unitItems: NavItemDef[] = [
+    { id: "identify", labelKey: "navIdentify" },
     {
       id: "entrynav2",
       labelKey: "navEntrynav2",

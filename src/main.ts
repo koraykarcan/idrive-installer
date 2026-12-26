@@ -10,8 +10,9 @@ import {
   type AppInfo,
   type LogEntry,
   type PackageCatalogItem,
+  type UnitFamily,
 } from "./api";
-import { getLang, onLangChange } from "./i18n";
+import { getLang, onLangChange, t } from "./i18n";
 import {
   createAboutViewState,
   renderAboutView,
@@ -22,6 +23,12 @@ import {
   renderCicView,
   type CicViewState,
 } from "./views/cicView";
+import {
+  createIdentifyViewState,
+  renderIdentifyView,
+  type IdentifyViewState,
+  type UnitConnection,
+} from "./views/identifyView";
 import {
   appendLogsInPlace,
   createLogsViewState,
@@ -40,6 +47,7 @@ import {
   type SshOpenViewState,
 } from "./views/sshOpenView";
 import {
+  applyConnection,
   createUnitViewState,
   renderUnitView,
   type SshUnitFamily,
@@ -47,7 +55,28 @@ import {
 } from "./views/unitView";
 
 const THEME_STORAGE_KEY = "idrive-installer-theme";
+const LAST_UNIT_STORAGE_KEY = "idrive-installer-last-unit";
 const MAX_CLIENT_LOGS = 5000;
+const UNIT_TABS: readonly UnitFamily[] = ["entrynav2", "nbt", "nbtevo", "cic"];
+
+/** Opens the page of the unit used last time; new users start by finding out which one they have. */
+function loadInitialTab(): NavTab {
+  try {
+    const saved = localStorage.getItem(LAST_UNIT_STORAGE_KEY);
+    return UNIT_TABS.find((u) => u === saved) ?? "identify";
+  } catch {
+    return "identify";
+  }
+}
+
+function rememberUnit(tab: NavTab): void {
+  if (!UNIT_TABS.some((u) => u === tab)) return;
+  try {
+    localStorage.setItem(LAST_UNIT_STORAGE_KEY, tab);
+  } catch {
+    // ignore storage errors
+  }
+}
 
 function loadInitialTheme(): ThemeMode {
   try {
@@ -81,6 +110,7 @@ interface AppControllerState {
   appInfo: AppInfo | null;
   catalog: PackageCatalogItem[];
   logs: LogEntry[];
+  identifyState: IdentifyViewState;
   unitStates: Record<SshUnitFamily, UnitViewState>;
   cicState: CicViewState;
   sshOpenState: SshOpenViewState;
@@ -98,11 +128,12 @@ async function bootstrap(): Promise<void> {
   applyTheme(initialTheme);
 
   const state: AppControllerState = {
-    activeTab: "entrynav2",
+    activeTab: loadInitialTab(),
     theme: initialTheme,
     appInfo: null,
     catalog: [],
     logs: [],
+    identifyState: createIdentifyViewState(),
     unitStates: {
       entrynav2: createUnitViewState("entrynav2", "entrynav2_carplay"),
       nbt: createUnitViewState("nbt", "nbt_jayjay"),
@@ -116,22 +147,34 @@ async function bootstrap(): Promise<void> {
 
   const sidebarEl = el("aside", {
     className: "sidebar",
-    attrs: { "aria-label": "Navigation" },
+    attrs: { "aria-label": t("navAria") },
   });
   const mainEl = el("main", { className: "main-content" });
   const shell = el("div", { className: "app-shell" }, [sidebarEl, mainEl]);
   mount.appendChild(shell);
 
+  const selectTab = (tab: NavTab): void => {
+    if (state.activeTab === tab) return;
+    state.activeTab = tab;
+    rememberUnit(tab);
+    renderAll();
+    mainEl.scrollTop = 0;
+  };
+
+  const openUnit = (unit: UnitFamily, connection?: UnitConnection): void => {
+    if (connection && unit !== "cic") {
+      applyConnection(state.unitStates[unit], connection);
+    }
+    selectTab(unit);
+  };
+
   const renderSidebarOnly = (): void => {
+    sidebarEl.setAttribute("aria-label", t("navAria"));
     renderSidebar(sidebarEl, {
       activeTab: state.activeTab,
       theme: state.theme,
       logCount: state.logs.length,
-      onSelectTab: (tab) => {
-        if (state.activeTab === tab) return;
-        state.activeTab = tab;
-        renderAll();
-      },
+      onSelectTab: selectTab,
       onToggleTheme: () => {
         state.theme = state.theme === "dark" ? "light" : "dark";
         applyTheme(state.theme);
@@ -146,6 +189,21 @@ async function bootstrap(): Promise<void> {
 
   const renderMainOnly = (): void => {
     switch (state.activeTab) {
+      case "identify":
+        renderIdentifyView(
+          mainEl,
+          state.identifyState,
+          {
+            onOpenUnit: openUnit,
+            onOpenSshHelp: () => selectTab("ssh_open"),
+            knownHostKey: (host) =>
+              Object.values(state.unitStates).find(
+                (u) => u.host.trim() === host && u.expectedHostKey.trim()
+              )?.expectedHostKey.trim() ?? null,
+          },
+          renderMainOnly
+        );
+        break;
       case "entrynav2":
       case "nbt":
       case "nbtevo":
@@ -153,6 +211,7 @@ async function bootstrap(): Promise<void> {
           mainEl,
           state.unitStates[state.activeTab],
           state.catalog,
+          { onOpenUnit: openUnit, onIdentify: () => selectTab("identify") },
           renderMainOnly
         );
         break;

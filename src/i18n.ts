@@ -22,6 +22,59 @@ const translations = {
     navLogs: "Kayıtlar",
     navAbout: "Hakkında",
 
+    // Unit finder
+    navAria: "Gezinme",
+    navIdentify: "Ünitemi Bul",
+    identifyTitle: "Hangi ünite var?",
+    identifyDesc:
+      "Her paket tek bir üniteye uyar. Arabanızdakini bilmiyorsanız aşağıdaki yollardan biriyle öğrenin.",
+    identifyNotSure: "Ünitenizden emin değil misiniz?",
+    identifyMapTitle: "Harita adından bul (kablo gerekmez)",
+    identifyMapSubtitle: "Her ünite farklı bir harita kullanır; haritanın adı üniteyi söyler.",
+    identifyMapStep1: "Araçta MENU düğmesine basıp Navigasyon'u açın.",
+    identifyMapStep2:
+      "OPTION düğmesine basın, listenin altındaki \"Navigasyon sistemi sürümü\"nü seçin. Bazı araçlarda Ayarlar > Konum ve sürüm altındadır.",
+    identifyMapStep3:
+      "Harita adındaki kelimeyi aşağıdan seçin veya ekranda yazanı kutuya girin.",
+    identifyTextLabel: "Ekranda yazan",
+    identifyTextPlaceholder: "Örnek: Road Map EUROPE Next 2022-1 veya NBT_O16255A",
+    identifyYourUnit: "Üniteniz:",
+    identifyOpenPage: "{unit} sayfasını aç",
+    identifyMapHint:
+      "Kurulumdan önce uygulama üniteye bağlanıp bunu bir kez daha doğrular; uyuşmazsa hiçbir şey yazmaz.",
+    identifyCicHint:
+      "CIC HIGH kurulumu USB bellekle yapılır. Araçtaki kurulum dosyası yazılım sürümünüzü ayrıca denetler.",
+    identifyUnsupportedTitle: "Bu ünite desteklenmiyor",
+    identifyUnsupportedEntrynav:
+      "Bu ilk nesil EntryNav. Adı EntryNav2'ye benzer ama farklı bir ünitedir; EntryNav2 paketleri bunda çalışmaz.",
+    identifyUnsupportedChamp2: "Bu CHAMP2 (Business navigasyon). Bu uygulamada ona uygun paket yok.",
+    identifyUnsupportedCcc: "Bu CCC. Bu uygulamada ona uygun paket yok.",
+    identifyUnsupportedMgu: "Bu MGU (iDrive 7 veya sonrası). Bu uygulamada ona uygun paket yok.",
+    identifyAmbiguous:
+      "Yazdığınız metin birden fazla üniteye uyuyor. Yalnızca harita adını yazın veya aşağıdaki kabloyla bulma yolunu kullanın.",
+    identifyNoMatch:
+      "Bu metinden ünite anlaşılmıyor. Harita adını olduğu gibi yazın. ID5 ve ID6 yazısı yetmez, çünkü NBT EVO ve EntryNav2 aynı menüyü kullanır.",
+    identifyCableTitle: "Kabloyla bul (en kesin yol)",
+    identifyCableSubtitle:
+      "ENET kablosunu takıp kontağı açın. Uygulama üniteye ne olduğunu sorar, hiçbir şeyi değiştirmez. Ünitede SSH açık olmalıdır. CIC HIGH bu yolla bulunamaz.",
+    identifyScanBtn: "Tara ve bul",
+    identifying: "Ünite tanınıyor...",
+    identifyHostLabel: "IP adresi (isteğe bağlı)",
+    identifyHostPlaceholder: "Taramada bulunur",
+    identifyManualBtn: "Tanı",
+    identifyPickOne: "Birden fazla cihaz bulundu. Ünitenizi seçin:",
+    identifySshClosed:
+      "Araç yanıt verdi ama SSH kapalı, bu yüzden ünite kabloyla tanınamadı. Üniteyi harita adından bulun, ardından gerekiyorsa SSH'yi açın.",
+    identifyNothingFound:
+      "Araç bulunamadı. ENET kablosunu, kontağı ve bilgisayarınızın kablolu ağ bağlantısını kontrol edin.",
+    identifyConfirmed: "Ünitenin kendisinden okundu:",
+    identifyUnknownSystem: "Bağlantı kuruldu ancak desteklenen bir ünite değil:",
+    identifyNoNavTitle: "Araçta navigasyon yok mu?",
+    identifyNoNavBody:
+      "Bir şasi numarası (VIN) sorgulama sitesinde aracınızın donanım kodlarına bakın. Kodlar seçenekleri daraltır; kesin sonuç için kabloyla bulun.",
+    identifyCode609: "609 (Navigation Professional): CIC HIGH, NBT veya NBT EVO",
+    identifyCode606: "606 (Navigation Business): genellikle EntryNav veya EntryNav2",
+    identifyCode6u3: "6U3 (Live Cockpit Professional): MGU, desteklenmiyor",
     logsLevelAria: "Kayıt düzeyi filtresi",
 
     // Badges
@@ -245,6 +298,58 @@ const translations = {
     navLogs: "Logs",
     navAbout: "About",
 
+    // Unit finder
+    navAria: "Navigation",
+    navIdentify: "Find My Unit",
+    identifyTitle: "Which head unit do I have?",
+    identifyDesc:
+      "Each package fits one head unit only. If you don't know yours, use one of the ways below.",
+    identifyNotSure: "Not sure which unit you have?",
+    identifyMapTitle: "Find it by map name (no cable needed)",
+    identifyMapSubtitle: "Each head unit uses its own map, so the map's name tells you the unit.",
+    identifyMapStep1: "In the car, press MENU and open Navigation.",
+    identifyMapStep2:
+      "Press OPTION and choose \"Navigation system version\" at the end of the list. In some cars it is under Settings > Position and version.",
+    identifyMapStep3: "Pick the word in the map's name below, or type what the screen says.",
+    identifyTextLabel: "What the screen says",
+    identifyTextPlaceholder: "Example: Road Map EUROPE Next 2022-1 or NBT_O16255A",
+    identifyYourUnit: "Your head unit:",
+    identifyOpenPage: "Open the {unit} page",
+    identifyMapHint:
+      "Before installing, the app connects to the unit and checks this again. If it doesn't match, nothing is written.",
+    identifyCicHint:
+      "CIC HIGH is installed from a USB stick. The installer in the car also checks your software version.",
+    identifyUnsupportedTitle: "This head unit is not supported",
+    identifyUnsupportedEntrynav:
+      "This is the first-generation EntryNav. Its name is close to EntryNav2 but it is a different unit, and EntryNav2 packages do not work on it.",
+    identifyUnsupportedChamp2: "This is CHAMP2 (Business navigation). This app has no package for it.",
+    identifyUnsupportedCcc: "This is CCC. This app has no package for it.",
+    identifyUnsupportedMgu: "This is MGU (iDrive 7 or later). This app has no package for it.",
+    identifyAmbiguous:
+      "That text fits more than one head unit. Type only the map's name, or use the cable method below.",
+    identifyNoMatch:
+      "That text doesn't show which unit it is. Type the map's name exactly as shown. ID5 or ID6 is not enough, because NBT EVO and EntryNav2 use the same menus.",
+    identifyCableTitle: "Find it by cable (most certain)",
+    identifyCableSubtitle:
+      "Connect the ENET cable and turn the ignition on. The app asks the unit what it is and changes nothing. SSH must be open on the unit. CIC HIGH cannot be found this way.",
+    identifyScanBtn: "Scan and Identify",
+    identifying: "Identifying...",
+    identifyHostLabel: "IP address (optional)",
+    identifyHostPlaceholder: "Found by scanning",
+    identifyManualBtn: "Identify",
+    identifyPickOne: "More than one device was found. Choose your head unit:",
+    identifySshClosed:
+      "The car answered but SSH is closed, so the unit can't be identified by cable. Find it by map name, then open SSH if you need it.",
+    identifyNothingFound:
+      "No car found. Check the ENET cable, the ignition and your computer's wired network connection.",
+    identifyConfirmed: "Read from the unit itself:",
+    identifyUnknownSystem: "Connected, but this is not a supported head unit:",
+    identifyNoNavTitle: "No navigation in the car?",
+    identifyNoNavBody:
+      "Look up your car's equipment codes on a VIN decoder site. They narrow it down; use the cable method to be certain.",
+    identifyCode609: "609 (Navigation Professional): CIC HIGH, NBT or NBT EVO",
+    identifyCode606: "606 (Navigation Business): usually EntryNav or EntryNav2",
+    identifyCode6u3: "6U3 (Live Cockpit Professional): MGU, not supported",
     logsLevelAria: "Log level filter",
 
     // Badges

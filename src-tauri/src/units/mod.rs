@@ -118,6 +118,45 @@ pub async fn probe_ssh_unit(
     session: &SshSession,
     expected: UnitFamily,
 ) -> Result<UnitProbeResult, String> {
+    probe_unit(session, Some(expected)).await
+}
+
+/// Same read-only probe for users who do not know which head unit they have.
+/// `matches_expected` is true when the unit is one this app supports.
+pub async fn identify_ssh_unit(session: &SshSession) -> Result<UnitProbeResult, String> {
+    probe_unit(session, None).await
+}
+
+fn detect_arch(uname: &str) -> &'static str {
+    let lower = uname.to_ascii_lowercase();
+    if lower.contains("arm") || lower.contains("aarch") {
+        "armhf"
+    } else if lower.contains("x86") || lower.contains("i686") || lower.contains("i386") {
+        "x86"
+    } else {
+        "unknown"
+    }
+}
+
+/// Decides the head unit family from the probe output (`uname -a` on the first line, then markers).
+fn detect_family(text: &str) -> Option<UnitFamily> {
+    let uname = text.lines().next().unwrap_or_default().to_ascii_lowercase();
+    let arch = detect_arch(&uname);
+    if uname.contains("linux") && arch == "armhf" && text.contains("HAS_EN2") {
+        Some(UnitFamily::Entrynav2)
+    } else if uname.contains("qnx") && (text.contains("HAS_ID5") || text.contains("HAS_OMAP")) {
+        Some(UnitFamily::Nbtevo)
+    } else if uname.contains("qnx") && (text.contains("HAS_NBT_RW") || arch == "x86") {
+        Some(UnitFamily::Nbt)
+    } else {
+        None
+    }
+}
+
+async fn probe_unit(
+    session: &SshSession,
+    expected: Option<UnitFamily>,
+) -> Result<UnitProbeResult, String> {
     let cmd = "uname -a; echo '---MARKER---'; \
         ([ -d /opt/hmi/ID5 ] || [ -d /net/hu-omap/fs/sda0/opt/hmi/ID5 ] || [ -d /var/opt/hmi/data/ID5 ]) && echo 'HAS_ID5'; \
         [ -d /net/hu-omap ] && echo 'HAS_OMAP'; \
@@ -130,32 +169,18 @@ pub async fn probe_ssh_unit(
     let out = session.exec(cmd, Duration::from_secs(20)).await?;
     let text = out.stdout;
     let first_line = text.lines().next().unwrap_or("unknown").trim().to_string();
-    let lower = first_line.to_ascii_lowercase();
+    let arch = detect_arch(&first_line).to_string();
+    let detected = detect_family(&text);
 
-    let arch = if lower.contains("arm") || lower.contains("aarch") {
-        "armhf".to_string()
-    } else if lower.contains("x86") || lower.contains("i686") || lower.contains("i386") {
-        "x86".to_string()
-    } else {
-        "unknown".to_string()
+    let matches_expected = match expected {
+        Some(want) => detected == Some(want),
+        None => detected.is_some(),
     };
-
-    let detected = if lower.contains("linux") && arch == "armhf" && text.contains("HAS_EN2") {
-        Some(UnitFamily::Entrynav2)
-    } else if lower.contains("qnx") && (text.contains("HAS_ID5") || text.contains("HAS_OMAP")) {
-        Some(UnitFamily::Nbtevo)
-    } else if lower.contains("qnx") && (text.contains("HAS_NBT_RW") || arch == "x86") {
-        Some(UnitFamily::Nbt)
-    } else {
-        None
-    };
-
-    let matches_expected = detected == Some(expected);
     let mut warnings = Vec::new();
-    if !matches_expected {
+    if let (Some(want), false) = (expected, matches_expected) {
         warnings.push(format!(
             "Unit mismatch: expected {:?}, detected {:?} ({first_line}). Installation will be blocked to protect the head unit.",
-            expected, detected
+            want, detected
         ));
     }
 
@@ -191,4 +216,27 @@ pub async fn probe_ssh_unit(
         warnings,
         details: vec![format!("Host key: {}", session.host_key_fingerprint)],
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_each_supported_family() {
+        let en2 = "Linux entrynav 3.8.13 #1 SMP armv7l GNU/Linux\n---MARKER---\nHAS_EN2\n";
+        let evo = "QNX hu-jacinto 6.5.0 2012/06/20 x86pc x86\n---MARKER---\nHAS_ID5\nHAS_NBT_RW\n";
+        let nbt = "QNX hu 6.5.0 2012/06/20 x86pc x86\n---MARKER---\nHAS_NBT_RW\n";
+        assert_eq!(detect_family(en2), Some(UnitFamily::Entrynav2));
+        assert_eq!(detect_family(evo), Some(UnitFamily::Nbtevo));
+        assert_eq!(detect_family(nbt), Some(UnitFamily::Nbt));
+    }
+
+    #[test]
+    fn unknown_systems_are_not_guessed() {
+        assert_eq!(detect_family(""), None);
+        assert_eq!(detect_family("Linux laptop 6.8.0 x86_64 GNU/Linux\n---MARKER---\n"), None);
+        assert_eq!(detect_family("Linux board 5.10 aarch64 GNU/Linux\n---MARKER---\n"), None);
+        assert_eq!(detect_family("QNX cic 6.3.2 shle\n---MARKER---\n"), None);
+    }
 }

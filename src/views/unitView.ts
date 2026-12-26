@@ -30,6 +30,7 @@ import {
   type UsbPickerState,
 } from "../components/usbPicker";
 import { t } from "../i18n";
+import { openPageLabel, unitDisplayName, type UnitConnection } from "./identifyView";
 
 export type SshUnitFamily = Exclude<UnitFamily, "cic">;
 
@@ -62,6 +63,33 @@ export interface UnitViewState extends ReleasePickerState, UsbPickerState {
   busyAction: "install" | "uninstall" | "reboot" | "usb" | null;
   opResult: OperationResult | null;
   opError: string | null;
+}
+
+/** Fills a unit page with a connection that was already made and identified elsewhere. */
+export function applyConnection(state: UnitViewState, conn: UnitConnection): void {
+  const sameHost = state.host.trim() === conn.host;
+  // A fingerprint already trusted for this address stays, so a changed key is still reported.
+  if (!sameHost || !state.expectedHostKey.trim()) {
+    state.expectedHostKey = conn.hostKey;
+  }
+  state.host = conn.host;
+  state.port = conn.port;
+  state.user = conn.user;
+  state.password = conn.password;
+  state.gatewayIp = conn.gatewayIp;
+  state.tofuCandidateKey = null;
+  state.tofuErrorDetail = null;
+  state.probeError = null;
+  state.probeResult = {
+    ...conn.probe,
+    matches_expected: conn.probe.detected_unit === state.unit,
+    warnings: conn.probe.warnings.filter((w) => !w.startsWith("Unit mismatch")),
+  };
+}
+
+export interface UnitViewNav {
+  onOpenUnit: (unit: UnitFamily, connection: UnitConnection) => void;
+  onIdentify: () => void;
 }
 
 export function createUnitViewState(
@@ -142,6 +170,7 @@ export function renderUnitView(
   container: HTMLElement,
   state: UnitViewState,
   catalog: PackageCatalogItem[],
+  nav: UnitViewNav,
   rerender: () => void
 ): void {
   clearEl(container);
@@ -187,11 +216,18 @@ export function renderUnitView(
 
   // View Header
   const hdr = unitHeaderTexts(state.unit);
+  const notSureBtn = el("button", {
+    className: "link-btn",
+    text: t("identifyNotSure"),
+    attrs: { type: "button" },
+  });
+  notSureBtn.addEventListener("click", nav.onIdentify);
   root.appendChild(
     el("div", { className: "view-header" }, [
       el("div", { className: "view-title-group" }, [
         el("h1", { text: hdr.title }),
         el("p", { text: hdr.desc }),
+        notSureBtn,
       ]),
       el("span", {
         className: "badge badge-beta",
@@ -554,12 +590,32 @@ export function renderUnitView(
       : t("badgeMismatch");
 
     if (!p.matches_expected) {
-      probeBody.appendChild(
-        el("div", {
-          className: "banner banner-danger",
-          text: t("probeMismatchBlock"),
-        })
-      );
+      const mismatch = el("div", { className: "banner banner-danger" }, [
+        el("div", { text: t("probeMismatchBlock") }),
+      ]);
+      const actual = p.detected_unit;
+      if (actual) {
+        const switchBtn = el("button", {
+          className: "btn btn-sm btn-primary",
+          text: openPageLabel(actual),
+          attrs: { type: "button" },
+        });
+        switchBtn.addEventListener("click", () => {
+          nav.onOpenUnit(actual, {
+            host: state.host.trim(),
+            port: state.port,
+            user: state.user.trim() || "root",
+            password: state.password,
+            hostKey: p.host_key_fingerprint,
+            gatewayIp: state.gatewayIp,
+            probe: p,
+          });
+        });
+        mismatch.appendChild(
+          el("div", { className: "btn-row banner-actions" }, [switchBtn])
+        );
+      }
+      probeBody.appendChild(mismatch);
     }
 
     probeBody.appendChild(
@@ -568,7 +624,9 @@ export function renderUnitView(
           el("span", { className: "kv-label", text: t("probeDetected") }),
           el("span", {
             className: "kv-value mono",
-            text: p.detected_unit ?? t("probeUnknown"),
+            text: p.detected_unit
+              ? unitDisplayName(p.detected_unit)
+              : t("probeUnknown"),
           }),
         ]),
         el("div", { className: "kv-item" }, [
