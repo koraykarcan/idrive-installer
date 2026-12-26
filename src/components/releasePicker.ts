@@ -335,9 +335,13 @@ export function renderReleasePickerCard(
         try {
           await downloadRelease(rel);
           rel.cached_locally = true;
-          state.downloadMessage = `${t("downloadedOk")} (${rel.tag_name})`;
+          if (state.selectedPackageId === rel.package_id) {
+            state.downloadMessage = `${t("downloadedOk")} (${rel.tag_name})`;
+          }
         } catch (err) {
-          state.downloadError = formatError(err);
+          if (state.selectedPackageId === rel.package_id) {
+            state.downloadError = formatError(err);
+          }
         } finally {
           state.downloadingTag = null;
           opts.rerender();

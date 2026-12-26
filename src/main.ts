@@ -188,7 +188,28 @@ async function bootstrap(): Promise<void> {
   let rafId: number | null = null;
   let unlistenLogs: UnlistenFn | null = null;
 
+  let rendering = false;
+  let renderAgain = false;
+
+  // A view may ask for a new render while it is being built (for example when it starts loading
+  // releases). Running that one inside the first would put the page on screen twice.
   const renderMainOnly = (): void => {
+    if (rendering) {
+      renderAgain = true;
+      return;
+    }
+    rendering = true;
+    try {
+      do {
+        renderAgain = false;
+        renderActiveView();
+      } while (renderAgain);
+    } finally {
+      rendering = false;
+    }
+  };
+
+  const renderActiveView = (): void => {
     switch (state.activeTab) {
       case "identify":
         renderIdentifyView(
