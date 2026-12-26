@@ -12,6 +12,9 @@ use tokio::sync::RwLock;
 
 const RELEASE_CACHE_TTL: Duration = Duration::from_secs(300);
 
+/// This app's own repository.
+pub const APP_REPO: &str = "koraykarcan/idrive-installer";
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ReleaseChannel {
@@ -388,6 +391,36 @@ pub async fn list_releases(
     .await
 }
 
+/// Finds `latest.json` of this app's newest published release.
+///
+/// GitHub's `/releases/latest/` address skips pre-releases, so it answers 404 for as long as the
+/// app only ships betas. The release list includes them, newest first.
+pub async fn latest_updater_manifest_url(client: &reqwest::Client) -> Result<Option<String>, String> {
+    let url = format!("https://api.github.com/repos/{APP_REPO}/releases?per_page=20");
+    let resp = client
+        .get(&url)
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await
+        .map_err(|e| format!("Cannot reach GitHub: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("GitHub answered HTTP {} to the update check.", resp.status()));
+    }
+    let releases: Vec<GhRelease> = resp
+        .json()
+        .await
+        .map_err(|e| format!("Invalid GitHub API response for {APP_REPO}: {e}"))?;
+    Ok(newest_manifest(&releases))
+}
+
+fn newest_manifest(releases: &[GhRelease]) -> Option<String> {
+    releases
+        .iter()
+        .filter(|r| !r.draft)
+        .find_map(|r| r.assets.iter().find(|a| a.name == "latest.json"))
+        .map(|a| a.browser_download_url.clone())
+}
+
 fn scan_offline_cache(cache_root: &Path, pkg: &PackageCatalogItem) -> Vec<ReleaseInfo> {
     let mut found = Vec::new();
     let pkg_dir = cache_root.join(pkg.id);
@@ -504,6 +537,25 @@ pub async fn ensure_release_cached(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn updater_manifest_includes_prereleases_but_not_drafts() {
+        let release = |tag: &str, draft: bool, asset: &str| {
+            serde_json::from_value::<GhRelease>(serde_json::json!({
+                "tag_name": tag, "name": tag, "published_at": null, "prerelease": true,
+                "draft": draft, "html_url": "", "body": null,
+                "assets": [{ "name": asset, "browser_download_url": format!("https://x/{tag}/{asset}"), "size": 1, "digest": null }]
+            }))
+            .unwrap()
+        };
+        let list = [
+            release("v0.3.0", true, "latest.json"),
+            release("v0.2.0-beta.2", false, "app.dmg"),
+            release("v0.2.0-beta.1", false, "latest.json"),
+        ];
+        assert_eq!(newest_manifest(&list).as_deref(), Some("https://x/v0.2.0-beta.1/latest.json"));
+        assert_eq!(newest_manifest(&list[..2]), None);
+    }
 
     #[test]
     fn channel_classification_works() {

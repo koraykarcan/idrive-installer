@@ -1,19 +1,20 @@
-import type { Update } from "@tauri-apps/plugin-updater";
 import {
   checkForAppUpdate,
   clearEl,
   el,
   formatError,
+  installAppUpdate,
   openExternalUrl,
   relaunchApp,
   type AppInfo,
+  type AppUpdateInfo,
 } from "../api";
 import { t } from "../i18n";
 
 export interface AboutViewState {
   checking: boolean;
   installing: boolean;
-  update: Update | null;
+  update: AppUpdateInfo | null;
   upToDate: boolean;
   installedReadyToRelaunch: boolean;
   error: string | null;
@@ -150,7 +151,7 @@ export function renderAboutView(
       el("span", { className: "kv-label", text: t("aboutVersion") }),
       el("span", {
         className: "kv-value mono",
-        text: appInfo?.version ?? "0.1.0-beta.2",
+        text: appInfo?.version ?? "—",
       }),
     ]),
     el("div", { className: "kv-item" }, [
@@ -208,7 +209,6 @@ export function renderAboutView(
     state.checking = true;
     state.error = null;
     state.upToDate = false;
-    void state.update?.close();
     state.update = null;
     rerender();
     try {
@@ -242,7 +242,7 @@ export function renderAboutView(
       state.error = null;
       rerender();
       try {
-        await state.update.downloadAndInstall();
+        await installAppUpdate();
         state.installedReadyToRelaunch = true;
       } catch (err) {
         state.error = formatError(err);
@@ -286,9 +286,9 @@ export function renderAboutView(
         text: `${t("updaterAvailable")} v${state.update.version}`,
       }),
     ]);
-    if (state.update.body) {
+    if (state.update.notes) {
       banner.appendChild(
-        el("div", { className: "notes-box", text: state.update.body })
+        el("div", { className: "notes-box", text: state.update.notes })
       );
     }
     updaterCard.appendChild(banner);
