@@ -103,6 +103,7 @@ const translations = {
     releaseNotesTitle: "Sürüm Notları",
     noReleaseNotes: "Sürüm notu bulunmuyor.",
     openOnGithub: "GitHub'da Aç",
+    repoLinksTitle: "Geliştirici depoları",
 
     // Step 4: Install / Uninstall / Reboot
     step4Title: "4. Kur / Kaldır & Yeniden Başlat",
@@ -324,6 +325,7 @@ const translations = {
     releaseNotesTitle: "Release Notes",
     noReleaseNotes: "No release notes provided.",
     openOnGithub: "Open on GitHub",
+    repoLinksTitle: "Developer repositories",
 
     // Step 4: Install / Uninstall / Reboot
     step4Title: "4. Install / Uninstall & Reboot",

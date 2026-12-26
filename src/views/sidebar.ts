@@ -1,4 +1,5 @@
-import { clearEl, el } from "../api";
+import { clearEl, el, type PackageCatalogItem } from "../api";
+import { unitAuthors } from "../credits";
 import { getLang, setLang, t } from "../i18n";
 
 export type NavTab =
@@ -16,6 +17,7 @@ export interface SidebarProps {
   activeTab: NavTab;
   theme: ThemeMode;
   logCount: number;
+  catalog: PackageCatalogItem[];
   onSelectTab: (tab: NavTab) => void;
   onToggleTheme: () => void;
 }
@@ -104,9 +106,26 @@ export function renderSidebar(container: HTMLElement, props: SidebarProps): void
         },
       });
 
-      btn.appendChild(
-        el("span", { className: "nav-item-label", text: t(item.labelKey) })
-      );
+      const label = el("span", {
+        className: "nav-item-label",
+        text: t(item.labelKey),
+      });
+      // Tool tabs match no catalog unit, so they get no authors.
+      const authors = unitAuthors(
+        props.catalog,
+        item.id as PackageCatalogItem["unit"]
+      ).join(", ");
+      if (authors) {
+        btn.title = authors;
+        btn.appendChild(
+          el("span", { className: "nav-item-text" }, [
+            label,
+            el("span", { className: "nav-item-authors", text: authors }),
+          ])
+        );
+      } else {
+        btn.appendChild(label);
+      }
 
       if (item.id === "logs") {
         const badge = el("span", {

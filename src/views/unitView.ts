@@ -1,3 +1,4 @@
+import { repoLinks, unitTitle } from "../credits";
 import {
   clearEl,
   discoverUnits,
@@ -189,7 +190,7 @@ export function renderUnitView(
   root.appendChild(
     el("div", { className: "view-header" }, [
       el("div", { className: "view-title-group" }, [
-        el("h1", { text: hdr.title }),
+        unitTitle(hdr.title, catalog, state.unit),
         el("p", { text: hdr.desc }),
       ]),
       el("span", {
@@ -673,6 +674,9 @@ export function renderUnitView(
     },
     rerender,
   });
+
+  const links = repoLinks(unitPackages);
+  if (links) step3.appendChild(links);
 
   root.appendChild(step3);
 

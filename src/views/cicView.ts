@@ -1,3 +1,4 @@
+import { repoLinks, unitTitle } from "../credits";
 import {
   clearEl,
   el,
@@ -131,7 +132,7 @@ export function renderCicView(
   root.appendChild(
     el("div", { className: "view-header" }, [
       el("div", { className: "view-title-group" }, [
-        el("h1", { text: t("cicTitle") }),
+        unitTitle(t("cicTitle"), catalog, "cic"),
         el("p", { text: t("cicDesc") }),
       ]),
       el("span", { className: "badge badge-beta", text: t("badgeBeta") }),
@@ -148,6 +149,9 @@ export function renderCicView(
     packages: cicPackages,
     rerender,
   });
+  const links = repoLinks(cicPackages);
+  if (links) step1.appendChild(links);
+
   root.appendChild(step1);
 
   // =========================================================================
