@@ -10,8 +10,8 @@
 //!   Requires the user's own MFi identity (`MFI/certificate.p7b` + `MFI/identity.pk8`) in
 //!   install mode.
 
-use crate::core::archive::{extract_archive_by_name, sanitize_archive_path, ArchiveEntry};
-use crate::core::http::sha256_hex;
+use crate::core::archive::{extract_archive_from_path, sanitize_archive_path, ArchiveEntry};
+use crate::core::http::sha256_file;
 use crate::core::logger::Logger;
 use crate::units::OperationResult;
 use serde::{Deserialize, Serialize};
@@ -362,22 +362,20 @@ pub fn prepare_cic_usb(
         )
     })?;
 
-    let archive_bytes = fs::read(archive_path)
+    let archive_size = fs::metadata(archive_path)
+        .map(|m| m.len())
         .map_err(|e| format!("Cannot read archive {}: {e}", archive_path.display()))?;
-    let archive_sha = sha256_hex(&archive_bytes);
+    let archive_sha = sha256_file(archive_path)?;
     let archive_name = archive_path
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("archive.zip");
     logger.info(
         LOG_SOURCE,
-        format!(
-            "Archive {archive_name} ({} bytes, sha256={archive_sha})",
-            archive_bytes.len()
-        ),
+        format!("Archive {archive_name} ({archive_size} bytes, sha256={archive_sha})"),
     );
 
-    let raw_entries = extract_archive_by_name(archive_name, &archive_bytes)?;
+    let raw_entries = extract_archive_from_path(archive_path)?;
     if raw_entries.is_empty() {
         return Err(format!(
             "Archive {archive_name} contains no files. Nothing was written."
@@ -734,11 +732,10 @@ pub fn read_cic_usb_logs(usb_mount: &Path, logger: &Logger) -> Result<CicStickRe
                             break;
                         }
                         let sub_path = sub.path();
-                        let sub_meta = match fs::symlink_metadata(&sub_path) {
-                            Ok(m) if m.is_file() && !m.file_type().is_symlink() => m,
+                        match fs::symlink_metadata(&sub_path) {
+                            Ok(m) if m.is_file() && !m.file_type().is_symlink() => {}
                             _ => continue,
-                        };
-                        let _ = sub_meta;
+                        }
                         let sub_name = sub.file_name().to_string_lossy().into_owned();
                         let rel = format!("{name}/{sub_name}");
                         match read_truncated_utf8(&sub_path) {

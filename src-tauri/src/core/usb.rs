@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
-#[cfg(target_os = "macos")]
-use std::path::PathBuf;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -11,6 +11,58 @@ pub struct UsbDrive {
     pub filesystem: String,
     pub size_bytes: u64,
     pub is_fat32: bool,
+}
+
+/// Safely writes `data` to `dest` via an atomic `<dest>.part` file with symlink checks on both
+/// paths, `sync_all()`, atomic rename, and full read-back byte verification.
+pub fn write_verified_file(dest: &Path, data: &[u8]) -> Result<(), String> {
+    let mut tmp_name = dest.as_os_str().to_os_string();
+    tmp_name.push(".part");
+    let tmp = PathBuf::from(tmp_name);
+
+    if let Ok(meta) = std::fs::symlink_metadata(&tmp) {
+        if meta.file_type().is_symlink() {
+            return Err(format!("Refused writing through symlink: {}", tmp.display()));
+        }
+    }
+    if let Ok(meta) = std::fs::symlink_metadata(dest) {
+        if meta.file_type().is_symlink() {
+            return Err(format!("Refused writing through symlink: {}", dest.display()));
+        }
+    }
+
+    let write_res = (|| -> Result<(), String> {
+        let mut f = std::fs::File::create(&tmp)
+            .map_err(|e| format!("Cannot create {}: {e}", tmp.display()))?;
+        f.write_all(data)
+            .map_err(|e| format!("Cannot write {}: {e}", tmp.display()))?;
+        f.sync_all()
+            .map_err(|e| format!("Cannot sync {}: {e}", tmp.display()))?;
+        Ok(())
+    })();
+
+    if let Err(e) = write_res {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+
+    if let Err(e) = std::fs::rename(&tmp, dest) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("Cannot finalize {}: {e}", dest.display()));
+    }
+
+    let readback = std::fs::read(dest)
+        .map_err(|e| format!("Cannot read back {} for verification: {e}", dest.display()))?;
+    if readback != data {
+        return Err(format!(
+            "Read-back verification failed for {}: expected {} bytes, got {} bytes",
+            dest.display(),
+            data.len(),
+            readback.len()
+        ));
+    }
+
+    Ok(())
 }
 
 pub fn list_removable_drives() -> Result<Vec<UsbDrive>, String> {
@@ -90,7 +142,7 @@ pub fn eject_drive(mount_or_id: &str) -> Result<String, String> {
 }
 
 /// Validates that `mount_path` corresponds to a currently mounted removable USB drive.
-pub fn validate_removable_mount(mount_path: &std::path::Path) -> Result<UsbDrive, String> {
+pub fn validate_removable_mount(mount_path: &Path) -> Result<UsbDrive, String> {
     let canon = std::fs::canonicalize(mount_path)
         .map_err(|e| format!("USB mount path {} is not accessible: {e}", mount_path.display()))?;
     let drives = list_removable_drives()?;
@@ -105,6 +157,50 @@ pub fn validate_removable_mount(mount_path: &std::path::Path) -> Result<UsbDrive
         "Refused path {}: not a currently mounted removable USB drive.",
         mount_path.display()
     ))
+}
+
+#[cfg(target_os = "macos")]
+fn query_macos_drive_info(id: String) -> Option<UsbDrive> {
+    let info = Command::new("diskutil").args(["info", &id]).output().ok()?;
+    let info_txt = String::from_utf8_lossy(&info.stdout);
+    let mut mount = String::new();
+    let mut label = String::new();
+    let mut fs = String::new();
+    let mut size_bytes = 0u64;
+    for line in info_txt.lines() {
+        if let Some((k, v)) = line.split_once(':') {
+            let k = k.trim();
+            let v = v.trim();
+            match k {
+                "Mount Point" => mount = v.to_string(),
+                "Volume Name" => label = v.to_string(),
+                "Type (Bundle)" | "File System Personality" if fs.is_empty() => fs = v.to_string(),
+                "Disk Size" | "Volume Total Space" => {
+                    if let Some(start) = v.find('(') {
+                        if let Some(end) = v[start + 1..].find(" Bytes") {
+                            if let Ok(n) = v[start + 1..start + 1 + end].trim().parse::<u64>() {
+                                size_bytes = n;
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    if mount.is_empty() || !PathBuf::from(&mount).is_dir() {
+        return None;
+    }
+    let fs_lower = fs.to_ascii_lowercase();
+    let is_fat32 = fs_lower.contains("fat32") || fs_lower.contains("msdos");
+    Some(UsbDrive {
+        id: format!("/dev/{id}"),
+        label: if label.is_empty() { id } else { label },
+        mount_point: mount,
+        filesystem: fs,
+        size_bytes,
+        is_fat32,
+    })
 }
 
 #[cfg(target_os = "macos")]
@@ -124,50 +220,16 @@ fn list_macos_drives() -> Result<Vec<UsbDrive>, String> {
         }
     }
 
-    let mut drives = Vec::new();
-    for id in disk_ids {
-        let info = Command::new("diskutil").args(["info", &id]).output();
-        let Ok(info) = info else { continue };
-        let info_txt = String::from_utf8_lossy(&info.stdout);
-        let mut mount = String::new();
-        let mut label = String::new();
-        let mut fs = String::new();
-        let mut size_bytes = 0u64;
-        for line in info_txt.lines() {
-            if let Some((k, v)) = line.split_once(':') {
-                let k = k.trim();
-                let v = v.trim();
-                match k {
-                    "Mount Point" => mount = v.to_string(),
-                    "Volume Name" => label = v.to_string(),
-                    "Type (Bundle)" | "File System Personality" if fs.is_empty() => fs = v.to_string(),
-                    "Disk Size" | "Volume Total Space" => {
-                        if let Some(start) = v.find('(') {
-                            if let Some(end) = v[start + 1..].find(" Bytes") {
-                                if let Ok(n) = v[start + 1..start + 1 + end].trim().parse::<u64>() {
-                                    size_bytes = n;
-                                }
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-        if mount.is_empty() || !PathBuf::from(&mount).is_dir() {
-            continue;
-        }
-        let fs_lower = fs.to_ascii_lowercase();
-        let is_fat32 = fs_lower.contains("fat32") || fs_lower.contains("msdos");
-        drives.push(UsbDrive {
-            id: format!("/dev/{id}"),
-            label: if label.is_empty() { id } else { label },
-            mount_point: mount,
-            filesystem: fs,
-            size_bytes,
-            is_fat32,
-        });
-    }
+    let drives = std::thread::scope(|s| {
+        let handles: Vec<_> = disk_ids
+            .into_iter()
+            .map(|id| s.spawn(move || query_macos_drive_info(id)))
+            .collect();
+        handles
+            .into_iter()
+            .filter_map(|h| h.join().ok().flatten())
+            .collect()
+    });
     Ok(drives)
 }
 

@@ -8,11 +8,13 @@
 //! After connecting, `probe_ssh_unit` verifies the target is an EntryNav2 head unit
 //! before any files are staged or written.
 
-use crate::core::archive::{extract_archive_by_name, ArchiveEntry};
+use crate::core::archive::{extract_archive_from_path, ArchiveEntry};
 use crate::core::logger::Logger;
 use crate::core::ssh::{SshAuth, SshSession};
 use crate::releases::catalog::UnitFamily;
-use crate::units::{probe_ssh_unit, OperationResult, SshConnectionParams};
+use crate::units::{
+    parse_df_avail_kb, probe_ssh_unit, safe_segment, OperationResult, SshConnectionParams,
+};
 use std::collections::HashMap;
 use std::path::Path;
 use std::time::Duration;
@@ -106,8 +108,13 @@ async fn install_carplay(
             archive_path.display()
         ),
     );
-    let entries = load_archive_entries(archive_path)?;
-    let validated = validate_carplay_archive(&entries)?;
+    let path_owned = archive_path.to_path_buf();
+    let validated = tokio::task::spawn_blocking(move || {
+        let entries = extract_archive_from_path(&path_owned)?;
+        validate_carplay_archive(entries)
+    })
+    .await
+    .map_err(|e| format!("Archive validation task failed: {e}"))??;
     logger.success(
         LOG_SOURCE,
         format!(
@@ -424,8 +431,13 @@ async fn install_aa(
             archive_path.display()
         ),
     );
-    let entries = load_archive_entries(archive_path)?;
-    let validated = validate_aa_archive(&entries)?;
+    let path_owned = archive_path.to_path_buf();
+    let validated = tokio::task::spawn_blocking(move || {
+        let entries = extract_archive_from_path(&path_owned)?;
+        validate_aa_archive(entries)
+    })
+    .await
+    .map_err(|e| format!("Archive validation task failed: {e}"))??;
     logger.success(
         LOG_SOURCE,
         format!(
@@ -750,13 +762,7 @@ async fn connect_and_probe_entrynav2(
             params.user, params.host, params.port
         ),
     );
-    let auth = SshAuth {
-        host: params.host.clone(),
-        port: params.port,
-        user: params.user.clone(),
-        password: params.password.clone(),
-        expected_host_key: params.expected_host_key.clone(),
-    };
+    let auth = SshAuth::from(params);
     let session = SshSession::connect(&auth).await?;
     let fp = session.host_key_fingerprint.clone();
     logger.info(LOG_SOURCE, format!("SSH connected (host key: {fp}). Probing unit..."));
@@ -767,22 +773,6 @@ async fn connect_and_probe_entrynav2(
             "Refused: connected unit is {:?} ({}), expected EntryNav2. No changes were made.",
             probe.detected_unit, probe.os_info
         );
-        logger.error(LOG_SOURCE, &msg);
-        return Err(msg);
-    }
-
-    // Additional EntryNav2-specific read-only sanity check (Linux + ARM loader + /opt/hmi)
-    let verify = session
-        .exec(
-            "uname -s; test -e /lib/ld-linux-armhf.so.3 && echo EN_ARMHF; test -d /opt/hmi && echo EN_HMI",
-            Duration::from_secs(15),
-        )
-        .await?;
-    let is_linux = verify.stdout.lines().next().map(str::trim) == Some("Linux");
-    let has_armhf = verify.stdout.lines().any(|l| l.trim() == "EN_ARMHF");
-    let has_hmi = verify.stdout.lines().any(|l| l.trim() == "EN_HMI");
-    if !(is_linux && has_armhf && has_hmi) {
-        let msg = "Refused: head unit does not expose EntryNav2 Linux/ARMhf/HMI markers (/lib/ld-linux-armhf.so.3, /opt/hmi). No changes were made.".to_string();
         logger.error(LOG_SOURCE, &msg);
         return Err(msg);
     }
@@ -839,9 +829,13 @@ async fn read_remote_md5s(
 }
 
 fn count_matching_md5s(expected: &[(String, String)], on_car: &[(String, String)]) -> usize {
+    let on_car_map: HashMap<&str, &str> = on_car
+        .iter()
+        .map(|(sum, path)| (path.as_str(), sum.as_str()))
+        .collect();
     expected
         .iter()
-        .filter(|(s, p)| on_car.iter().any(|(cs, cp)| cp == p && cs == s))
+        .filter(|(s, p)| on_car_map.get(p.as_str()) == Some(&s.as_str()))
         .count()
 }
 
@@ -869,25 +863,6 @@ fn last_non_empty_lines(text: &str, max_lines: usize) -> String {
 // Archive loading & validation (local, pre-connect)
 // ---------------------------------------------------------------------------
 
-fn load_archive_entries(archive_path: &Path) -> Result<Vec<ArchiveEntry>, String> {
-    let filename = archive_path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .ok_or_else(|| format!("Invalid archive path: {}", archive_path.display()))?;
-    let bytes = std::fs::read(archive_path)
-        .map_err(|e| format!("Cannot read archive {}: {e}", archive_path.display()))?;
-    extract_archive_by_name(filename, &bytes)
-}
-
-fn safe_segment(seg: &str) -> bool {
-    !seg.is_empty()
-        && seg != "."
-        && seg != ".."
-        && seg
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
-}
-
 fn has_safe_segments(path: &str) -> bool {
     !path.is_empty() && path.split('/').all(safe_segment)
 }
@@ -903,7 +878,7 @@ fn is_aa_executable(rel_path: &str) -> bool {
     AA_REQUIRED_BINARIES.contains(&rel_path) || rel_path.ends_with(".so")
 }
 
-fn validate_carplay_archive(entries: &[ArchiveEntry]) -> Result<ValidatedCarPlayArchive, String> {
+fn validate_carplay_archive(entries: Vec<ArchiveEntry>) -> Result<ValidatedCarPlayArchive, String> {
     if entries.is_empty() {
         return Err("Archive is empty.".into());
     }
@@ -924,7 +899,7 @@ fn validate_carplay_archive(entries: &[ArchiveEntry]) -> Result<ValidatedCarPlay
             let digest = format!("{:x}", md5::compute(&entry.data));
             expected_installed.push((digest, rel.to_string()));
         }
-        staged.push(entry.clone());
+        staged.push(entry);
     }
 
     for required in [
@@ -946,14 +921,14 @@ fn validate_carplay_archive(entries: &[ArchiveEntry]) -> Result<ValidatedCarPlay
     })
 }
 
-fn validate_aa_archive(entries: &[ArchiveEntry]) -> Result<ValidatedAaArchive, String> {
+fn validate_aa_archive(entries: Vec<ArchiveEntry>) -> Result<ValidatedAaArchive, String> {
     if entries.is_empty() {
         return Err("Archive is empty.".into());
     }
 
     // Locate MD5SUMS (either at archive root or inside a single top-level directory such as
     // `entrynav2-android-auto-1.1.0/MD5SUMS`).
-    let md5_entry = entries
+    let root_prefix = entries
         .iter()
         .find(|e| {
             e.path == "MD5SUMS"
@@ -961,12 +936,11 @@ fn validate_aa_archive(entries: &[ArchiveEntry]) -> Result<ValidatedAaArchive, S
         })
         .ok_or_else(|| {
             "Invalid EntryNav2-Android-Auto archive: missing MD5SUMS manifest.".to_string()
-        })?;
-
-    let root_prefix = match md5_entry.path.strip_suffix("MD5SUMS") {
-        Some(prefix) => prefix.to_string(),
-        None => String::new(),
-    };
+        })?
+        .path
+        .strip_suffix("MD5SUMS")
+        .unwrap_or("")
+        .to_string();
 
     // Every entry in the archive must live under root_prefix and have safe path segments.
     let mut by_rel: HashMap<String, Vec<u8>> = HashMap::with_capacity(entries.len());
@@ -978,19 +952,26 @@ fn validate_aa_archive(entries: &[ArchiveEntry]) -> Result<ValidatedAaArchive, S
             ));
         }
         let rel = if root_prefix.is_empty() {
-            entry.path.as_str()
+            entry.path
         } else {
-            entry.path.strip_prefix(&root_prefix).ok_or_else(|| {
-                format!(
-                    "Refused, nothing sent: '{}' is outside archive root '{}'",
-                    entry.path, root_prefix
-                )
-            })?
+            entry
+                .path
+                .strip_prefix(&root_prefix)
+                .ok_or_else(|| {
+                    format!(
+                        "Refused, nothing sent: '{}' is outside archive root '{}'",
+                        entry.path, root_prefix
+                    )
+                })?
+                .to_string()
         };
-        by_rel.insert(rel.to_string(), entry.data.clone());
+        by_rel.insert(rel, entry.data);
     }
 
-    let md5_text = String::from_utf8_lossy(&md5_entry.data);
+    let md5sums_bytes = by_rel.remove("MD5SUMS").ok_or_else(|| {
+        "Invalid EntryNav2-Android-Auto archive: missing MD5SUMS manifest.".to_string()
+    })?;
+    let md5_text = String::from_utf8_lossy(&md5sums_bytes);
     let expected_installed = parse_aa_md5sums(&md5_text)?;
 
     for req in AA_REQUIRED_BINARIES {
@@ -1003,22 +984,22 @@ fn validate_aa_archive(entries: &[ArchiveEntry]) -> Result<ValidatedAaArchive, S
 
     let mut files = Vec::with_capacity(expected_installed.len());
     for (want_md5, rel_path) in &expected_installed {
-        let data = by_rel.get(rel_path).ok_or_else(|| {
+        let data = by_rel.remove(rel_path).ok_or_else(|| {
             format!(
                 "Invalid EntryNav2-Android-Auto archive: file '{rel_path}' listed in MD5SUMS is missing."
             )
         })?;
-        let actual_md5 = format!("{:x}", md5::compute(data));
+        let actual_md5 = format!("{:x}", md5::compute(&data));
         if &actual_md5 != want_md5 {
             return Err(format!(
                 "Invalid EntryNav2-Android-Auto archive: MD5 mismatch for '{rel_path}' (expected {want_md5}, got {actual_md5})."
             ));
         }
-        files.push((rel_path.clone(), data.clone()));
+        files.push((rel_path.clone(), data));
     }
 
     Ok(ValidatedAaArchive {
-        md5sums_bytes: md5_entry.data.clone(),
+        md5sums_bytes,
         files,
         expected_installed,
     })
@@ -1150,20 +1131,6 @@ fn parse_aa_compat_verdict(out: &str) -> Result<(Vec<String>, bool), String> {
     Ok((notes, usb_only))
 }
 
-fn parse_df_avail_kb(output: &str) -> Option<u64> {
-    for line in output.lines().skip(1) {
-        let cols: Vec<&str> = line.split_whitespace().collect();
-        if let Some(pct_idx) = cols.iter().position(|c| c.ends_with('%')) {
-            if pct_idx >= 1 {
-                if let Ok(kb) = cols[pct_idx - 1].parse::<u64>() {
-                    return Some(kb);
-                }
-            }
-        }
-    }
-    None
-}
-
 // ---------------------------------------------------------------------------
 // Unit tests
 // ---------------------------------------------------------------------------
@@ -1171,6 +1138,7 @@ fn parse_df_avail_kb(output: &str) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::archive::extract_archive_by_name;
     use flate2::write::GzEncoder;
     use flate2::Compression;
     use std::io::Write;
@@ -1267,7 +1235,7 @@ mod tests {
     #[test]
     fn validates_valid_carplay_archive() {
         let entries = build_carplay_entries(&[]);
-        let validated = validate_carplay_archive(&entries).unwrap();
+        let validated = validate_carplay_archive(entries).unwrap();
         assert_eq!(validated.expected_installed.len(), 8);
         assert!(validated
             .expected_installed
@@ -1280,23 +1248,23 @@ mod tests {
     fn rejects_invalid_carplay_archives() {
         // Unexpected file outside install-root/ and deploy/
         let bad_outside = build_carplay_entries(&[("etc/passwd", b"root:x:0:0")]);
-        assert!(validate_carplay_archive(&bad_outside).is_err());
+        assert!(validate_carplay_archive(bad_outside).is_err());
 
         // Unsafe shell characters in filename
         let bad_name = build_carplay_entries(&[("install-root/opt/carplay/$(reboot)", b"x")]);
-        assert!(validate_carplay_archive(&bad_name).is_err());
+        assert!(validate_carplay_archive(bad_name).is_err());
 
         // Missing deploy/uninstall.sh
         let mut missing_uninstall = build_carplay_entries(&[]);
         missing_uninstall.retain(|e| e.path != "deploy/uninstall.sh");
-        assert!(validate_carplay_archive(&missing_uninstall)
+        assert!(validate_carplay_archive(missing_uninstall)
             .unwrap_err()
             .contains("deploy/uninstall.sh"));
 
         // Missing carplayd binary
         let mut missing_bin = build_carplay_entries(&[]);
         missing_bin.retain(|e| e.path != "install-root/opt/carplay/carplayd");
-        assert!(validate_carplay_archive(&missing_bin)
+        assert!(validate_carplay_archive(missing_bin)
             .unwrap_err()
             .contains("carplayd"));
     }
@@ -1304,14 +1272,14 @@ mod tests {
     #[test]
     fn validates_valid_aa_archive() {
         let entries = build_aa_entries("entrynav2-android-auto-1.1.0", &[]);
-        let validated = validate_aa_archive(&entries).unwrap();
+        let validated = validate_aa_archive(entries).unwrap();
         assert_eq!(validated.expected_installed.len(), 7);
         assert_eq!(validated.files.len(), 7);
 
         // Also accepts future version folder names
         let entries_v2 = build_aa_entries("entrynav2-android-auto-1.2.0", &[]);
         assert_eq!(
-            validate_aa_archive(&entries_v2)
+            validate_aa_archive(entries_v2)
                 .unwrap()
                 .expected_installed
                 .len(),
@@ -1323,19 +1291,19 @@ mod tests {
     fn rejects_invalid_aa_archives() {
         // File outside top-level directory
         let outside = build_aa_entries("entrynav2-android-auto-1.1.0", &[("etc/passwd", b"x")]);
-        assert!(validate_aa_archive(&outside).unwrap_err().contains("outside"));
+        assert!(validate_aa_archive(outside).unwrap_err().contains("outside"));
 
         // Unsafe filename
         let unsafe_name = build_aa_entries(
             "entrynav2-android-auto-1.1.0",
             &[("entrynav2-android-auto-1.1.0/a b", b"x")],
         );
-        assert!(validate_aa_archive(&unsafe_name).is_err());
+        assert!(validate_aa_archive(unsafe_name).is_err());
 
         // Missing MD5SUMS
         let mut no_md5 = build_aa_entries("entrynav2-android-auto-1.1.0", &[]);
         no_md5.retain(|e| !e.path.ends_with("MD5SUMS"));
-        assert!(validate_aa_archive(&no_md5)
+        assert!(validate_aa_archive(no_md5)
             .unwrap_err()
             .contains("MD5SUMS"));
 
@@ -1346,7 +1314,7 @@ mod tests {
                 e.data = b"tampered".to_vec();
             }
         }
-        assert!(validate_aa_archive(&corrupted)
+        assert!(validate_aa_archive(corrupted)
             .unwrap_err()
             .contains("MD5 mismatch"));
 

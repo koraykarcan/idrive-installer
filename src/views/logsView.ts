@@ -10,9 +10,13 @@ import {
 } from "../api";
 import { t } from "../i18n";
 
+const LOG_PAGE_SIZE = 250;
+const SEARCH_DEBOUNCE_MS = 150;
+
 export interface LogsViewState {
   levelFilter: "all" | LogLevel;
   searchQuery: string;
+  displayLimit: number;
   statusMessage: string | null;
   statusError: string | null;
 }
@@ -21,10 +25,25 @@ export function createLogsViewState(): LogsViewState {
   return {
     levelFilter: "all",
     searchQuery: "",
+    displayLimit: LOG_PAGE_SIZE,
     statusMessage: null,
     statusError: null,
   };
 }
+
+interface ActiveLogsViewHandle {
+  viewer: HTMLElement;
+  state: LogsViewState;
+  emptyEl: HTMLElement | null;
+  moreRowEl: HTMLElement | null;
+  moreBtnEl: HTMLButtonElement | null;
+  renderedRows: number;
+  totalMatching: number;
+  renderListOnly: () => void;
+}
+
+let activeLogsView: ActiveLogsViewHandle | null = null;
+let searchDebounceTimer: number | null = null;
 
 function badgeClassForLevel(level: LogLevel): string {
   switch (level) {
@@ -42,6 +61,113 @@ function badgeClassForLevel(level: LogLevel): string {
   }
 }
 
+function matchesFilter(entry: LogEntry, state: LogsViewState): boolean {
+  if (state.levelFilter !== "all" && entry.level !== state.levelFilter) {
+    return false;
+  }
+  const q = state.searchQuery.trim().toLowerCase();
+  if (!q) return true;
+  return (
+    entry.message.toLowerCase().includes(q) ||
+    entry.source.toLowerCase().includes(q) ||
+    entry.timestamp.toLowerCase().includes(q)
+  );
+}
+
+function createLogLine(entry: LogEntry): HTMLElement {
+  return el("div", { className: "log-line" }, [
+    el("span", { className: "log-ts", text: entry.timestamp }),
+    el("span", {
+      className: badgeClassForLevel(entry.level),
+      text: entry.level.toUpperCase(),
+    }),
+    el("span", { className: "log-src", text: entry.source }),
+    el("span", { className: "log-msg", text: entry.message }),
+  ]);
+}
+
+function ensureShowMoreFooter(handle: ActiveLogsViewHandle): void {
+  const remaining = handle.totalMatching - handle.renderedRows;
+  if (remaining <= 0) {
+    if (handle.moreRowEl) {
+      handle.moreRowEl.remove();
+      handle.moreRowEl = null;
+      handle.moreBtnEl = null;
+    }
+    return;
+  }
+
+  const label = `${t("logsShowMoreBtn")} (${remaining})`;
+  if (handle.moreBtnEl) {
+    handle.moreBtnEl.textContent = label;
+    return;
+  }
+
+  const moreBtn = el("button", {
+    className: "btn btn-sm",
+    text: label,
+    attrs: { type: "button" },
+  });
+  moreBtn.addEventListener("click", () => {
+    handle.state.displayLimit += LOG_PAGE_SIZE;
+    handle.renderListOnly();
+  });
+
+  const moreRow = el(
+    "div",
+    {
+      className: "btn-row",
+      attrs: { style: "padding: 10px; justify-content: center;" },
+    },
+    [moreBtn]
+  );
+
+  handle.moreRowEl = moreRow;
+  handle.moreBtnEl = moreBtn;
+  handle.viewer.appendChild(moreRow);
+}
+
+export function appendLogsInPlace(entries: LogEntry[]): void {
+  const handle = activeLogsView;
+  if (!handle || !handle.viewer.isConnected || entries.length === 0) return;
+
+  const matching: LogEntry[] = [];
+  for (const entry of entries) {
+    if (matchesFilter(entry, handle.state)) {
+      matching.push(entry);
+    }
+  }
+  if (matching.length === 0) return;
+
+  if (handle.emptyEl) {
+    handle.emptyEl.remove();
+    handle.emptyEl = null;
+  }
+
+  handle.totalMatching += matching.length;
+
+  const limit = handle.state.displayLimit;
+  const toInsertCount = Math.min(matching.length, limit);
+  const frag = document.createDocumentFragment();
+  for (let i = matching.length - 1; i >= matching.length - toInsertCount; i--) {
+    frag.appendChild(createLogLine(matching[i]));
+  }
+
+  handle.viewer.insertBefore(frag, handle.viewer.firstChild);
+  handle.renderedRows += toInsertCount;
+
+  while (handle.renderedRows > limit) {
+    const tail = handle.moreRowEl
+      ? handle.moreRowEl.previousElementSibling
+      : handle.viewer.lastElementChild;
+    if (!tail) break;
+    tail.remove();
+    handle.renderedRows--;
+  }
+
+  ensureShowMoreFooter(handle);
+}
+
 export function renderLogsView(
   container: HTMLElement,
   logs: LogEntry[],
@@ -49,6 +175,10 @@ export function renderLogsView(
   onLogsCleared: () => void,
   rerender: () => void
 ): void {
+  if (searchDebounceTimer !== null) {
+    window.clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = null;
+  }
   clearEl(container);
 
   const root = el("div", { className: "view-container" });
@@ -91,6 +221,7 @@ export function renderLogsView(
         clearBtn.addEventListener("click", async () => {
           state.statusMessage = null;
           state.statusError = null;
+          state.displayLimit = LOG_PAGE_SIZE;
           try {
             await clearLogs();
             onLogsCleared();
@@ -138,10 +269,6 @@ export function renderLogsView(
     if (state.levelFilter === lvl.value) opt.selected = true;
     levelSelect.appendChild(opt);
   }
-  levelSelect.addEventListener("change", () => {
-    state.levelFilter = levelSelect.value as "all" | LogLevel;
-    rerender();
-  });
 
   const searchInput = el("input", {
     className: "input",
@@ -151,10 +278,6 @@ export function renderLogsView(
       value: state.searchQuery,
     },
   });
-  searchInput.addEventListener("input", () => {
-    state.searchQuery = searchInput.value;
-    renderListOnly();
-  });
 
   filterRow.appendChild(levelSelect);
   filterRow.appendChild(searchInput);
@@ -162,49 +285,75 @@ export function renderLogsView(
 
   const viewer = el("div", {
     className: "log-viewer",
-    attrs: { role: "log", "aria-live": "polite" },
+    attrs: { role: "log" },
   });
+
+  const handle: ActiveLogsViewHandle = {
+    viewer,
+    state,
+    emptyEl: null,
+    moreRowEl: null,
+    moreBtnEl: null,
+    renderedRows: 0,
+    totalMatching: 0,
+    renderListOnly: () => {},
+  };
 
   const renderListOnly = (): void => {
     clearEl(viewer);
-    const q = state.searchQuery.trim().toLowerCase();
-    const filtered = logs.filter((entry) => {
-      if (state.levelFilter !== "all" && entry.level !== state.levelFilter) {
-        return false;
-      }
-      if (!q) return true;
-      return (
-        entry.message.toLowerCase().includes(q) ||
-        entry.source.toLowerCase().includes(q) ||
-        entry.timestamp.toLowerCase().includes(q)
-      );
-    });
+    handle.emptyEl = null;
+    handle.moreRowEl = null;
+    handle.moreBtnEl = null;
+    handle.renderedRows = 0;
+
+    const filtered = logs.filter((entry) => matchesFilter(entry, state));
+    handle.totalMatching = filtered.length;
 
     if (filtered.length === 0) {
-      viewer.appendChild(
-        el("div", {
-          className: "field-hint",
-          text: t("logsEmpty"),
-          attrs: { style: "padding: 16px;" },
-        })
-      );
+      const emptyNode = el("div", {
+        className: "field-hint",
+        text: t("logsEmpty"),
+        attrs: { style: "padding: 16px;" },
+      });
+      handle.emptyEl = emptyNode;
+      viewer.appendChild(emptyNode);
       return;
     }
 
-    for (let i = filtered.length - 1; i >= 0; i--) {
-      const entry = filtered[i];
-      const line = el("div", { className: "log-line" }, [
-        el("span", { className: "log-ts", text: entry.timestamp }),
-        el("span", {
-          className: badgeClassForLevel(entry.level),
-          text: entry.level.toUpperCase(),
-        }),
-        el("span", { className: "log-src", text: entry.source }),
-        el("span", { className: "log-msg", text: entry.message }),
-      ]);
-      viewer.appendChild(line);
+    const visibleCount = Math.min(filtered.length, state.displayLimit);
+    const frag = document.createDocumentFragment();
+    for (let i = filtered.length - 1; i >= filtered.length - visibleCount; i--) {
+      frag.appendChild(createLogLine(filtered[i]));
     }
+    viewer.appendChild(frag);
+    handle.renderedRows = visibleCount;
+    ensureShowMoreFooter(handle);
   };
+
+  handle.renderListOnly = renderListOnly;
+  activeLogsView = handle;
+
+  levelSelect.addEventListener("change", () => {
+    if (searchDebounceTimer !== null) {
+      window.clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = null;
+    }
+    state.levelFilter = levelSelect.value as "all" | LogLevel;
+    state.displayLimit = LOG_PAGE_SIZE;
+    renderListOnly();
+  });
+
+  searchInput.addEventListener("input", () => {
+    state.searchQuery = searchInput.value;
+    if (searchDebounceTimer !== null) {
+      window.clearTimeout(searchDebounceTimer);
+    }
+    searchDebounceTimer = window.setTimeout(() => {
+      searchDebounceTimer = null;
+      state.displayLimit = LOG_PAGE_SIZE;
+      renderListOnly();
+    }, SEARCH_DEBOUNCE_MS);
+  });
 
   renderListOnly();
   card.appendChild(viewer);

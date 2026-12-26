@@ -1,12 +1,12 @@
-use crate::core::archive::{extract_zip_bytes, write_entries_to_dir};
-use crate::core::http::{build_http_client, download_verified, sha256_hex};
+use crate::core::archive::{extract_archive_from_path, write_entries_to_dir};
+use crate::core::http::{download_verified_with_client, sha256_hex};
 use crate::core::logger::Logger;
 use crate::core::net::{
     discover_gateway_udp, gateway_read, parse_svk_swfl, verify_evo_007_family,
 };
-use crate::units::OperationResult;
+use crate::core::usb::write_verified_file;
+use crate::units::{detect_python3, OperationResult};
 use std::fs;
-use std::io::Write;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -143,36 +143,7 @@ pub fn write_user_nbt_ssh_bin_to_usb(
     }
 
     let dest = usb_mount.join(NBT_USB_STICK_NAME);
-    let tmp = usb_mount.join(format!(".{NBT_USB_STICK_NAME}.part"));
-    for p in [&tmp, &dest] {
-        if let Ok(meta) = fs::symlink_metadata(p) {
-            if meta.file_type().is_symlink() {
-                return Err(format!("Refused writing through symlink on USB: {}", p.display()));
-            }
-        }
-    }
-    {
-        let mut f = fs::File::create(&tmp)
-            .map_err(|e| format!("Cannot write to USB drive {}: {e}", tmp.display()))?;
-        f.write_all(&data)
-            .and_then(|_| f.sync_all())
-            .map_err(|e| format!("Failed writing {}: {e}", tmp.display()))?;
-    }
-    fs::rename(&tmp, &dest).map_err(|e| {
-        let _ = fs::remove_file(&tmp);
-        format!("Failed finalizing {}: {e}", dest.display())
-    })?;
-
-    let readback = fs::read(&dest)
-        .map_err(|e| format!("Cannot read back {} for verification: {e}", dest.display()))?;
-    let actual_sha = sha256_hex(&readback);
-    if actual_sha != expected_sha {
-        let _ = fs::remove_file(&dest);
-        return Err(format!(
-            "SHA-256 verification failed after writing {}: expected {expected_sha}, got {actual_sha}. Try another USB stick.",
-            dest.display()
-        ));
-    }
+    write_verified_file(&dest, &data)?;
 
     details.push(format!("Written to: {}", dest.display()));
     logger.success(
@@ -238,6 +209,7 @@ fn bavarian_asset_name_for_current_os() -> &'static str {
 /// Fetches official SHA256SUMS for Bavarian SSH Client, downloads and verifies the OS-specific ZIP,
 /// unpacks safely into `tools_dir/bavarian-ssh-client/`, and launches it.
 pub async fn launch_bavarian_ssh_client(
+    client: &reqwest::Client,
     tools_dir: &Path,
     logger: &Logger,
 ) -> Result<OperationResult, String> {
@@ -247,7 +219,6 @@ pub async fn launch_bavarian_ssh_client(
         format!("Fetching official SHA256SUMS from {BAVARIAN_SHA256SUMS_URL}..."),
     );
 
-    let client = build_http_client()?;
     let resp = client
         .get(BAVARIAN_SHA256SUMS_URL)
         .send()
@@ -285,7 +256,8 @@ pub async fn launch_bavarian_ssh_client(
     let download_url = format!("{BAVARIAN_BASE_URL}/{asset_name}");
     let zip_dest = tools_dir.join(asset_name);
     let (zip_path, actual_sha, from_cache) =
-        download_verified(&download_url, &zip_dest, Some(&expected_sha)).await?;
+        download_verified_with_client(client, &download_url, &zip_dest, Some(&expected_sha))
+            .await?;
     logger.info(
         LOG_SRC,
         format!(
@@ -295,11 +267,14 @@ pub async fn launch_bavarian_ssh_client(
         ),
     );
 
-    let zip_bytes =
-        fs::read(&zip_path).map_err(|e| format!("Cannot read {}: {e}", zip_path.display()))?;
-    let entries = extract_zip_bytes(&zip_bytes)?;
     let extract_dir = tools_dir.join("bavarian-ssh-client");
-    let written = write_entries_to_dir(&entries, &extract_dir)?;
+    let extract_dir_owned = extract_dir.clone();
+    let written = tokio::task::spawn_blocking(move || {
+        let entries = extract_archive_from_path(&zip_path)?;
+        write_entries_to_dir(&entries, &extract_dir_owned)
+    })
+    .await
+    .map_err(|e| format!("Archive extraction task failed: {e}"))??;
 
     let launched = launch_bavarian_binary(&extract_dir, &written)?;
     logger.success(
@@ -442,31 +417,11 @@ fn find_named_executable(written: &[PathBuf], name: &str) -> Option<PathBuf> {
         .cloned()
 }
 
-fn find_python3() -> Option<&'static str> {
-    let candidates: &[&str] = if cfg!(windows) {
-        &["py", "python", "python3"]
-    } else {
-        &["python3", "python"]
-    };
-    for &bin in candidates {
-        let ok = Command::new(bin)
-            .arg("--version")
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false);
-        if ok {
-            return Some(bin);
-        }
-    }
-    None
-}
-
 /// Safety-gated launcher for `Xayanix/nbt-evo-ssh-unlocker` (commit `1791228bb5d8`).
 /// FIRST performs the read-only HSFZ/UDS `22 F1 01` SVK check and immediately refuses if any SWFL
 /// is not `007.xxx` (preventing bricking on non-007.xxx units) BEFORE downloading or opening anything.
 pub async fn launch_xayanix_evo_ssh_unlocker(
+    client: &reqwest::Client,
     tools_dir: &Path,
     gateway_override: Option<&str>,
     logger: &Logger,
@@ -541,7 +496,7 @@ pub async fn launch_xayanix_evo_ssh_unlocker(
         );
         let dest = tool_dir.join(filename);
         let (_, actual_sha, from_cache) =
-            download_verified(&url, &dest, Some(expected_sha)).await?;
+            download_verified_with_client(client, &url, &dest, Some(expected_sha)).await?;
         logger.info(
             LOG_SRC,
             format!(
@@ -553,13 +508,16 @@ pub async fn launch_xayanix_evo_ssh_unlocker(
     }
 
     // 3. Launch nbt_ssh_unlock_gui.py using Python 3
-    let python = find_python3().ok_or_else(|| {
-        "Python 3 is required to run Xayanix NBT-Evo SSH Unlocker (`nbt_ssh_unlock_gui.py`), but neither python3 nor py was found on PATH."
-            .to_string()
-    })?;
+    let python = tokio::task::spawn_blocking(detect_python3)
+        .await
+        .map_err(|e| format!("Python detection task failed: {e}"))?
+        .ok_or_else(|| {
+            "Python 3 is required to run Xayanix NBT-Evo SSH Unlocker (`nbt_ssh_unlock_gui.py`), but neither python3 nor py was found on PATH."
+                .to_string()
+        })?;
     let gui_script = tool_dir.join("nbt_ssh_unlock_gui.py");
 
-    let mut cmd = Command::new(python);
+    let mut cmd = Command::new(&python);
     if python == "py" {
         cmd.arg("-3");
     }

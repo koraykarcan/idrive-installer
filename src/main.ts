@@ -1,4 +1,6 @@
+/// <reference types="vite/client" />
 import "./styles.css";
+import type { UnlistenFn } from "@tauri-apps/api/event";
 import {
   el,
   getAppInfo,
@@ -21,12 +23,14 @@ import {
   type CicViewState,
 } from "./views/cicView";
 import {
+  appendLogsInPlace,
   createLogsViewState,
   renderLogsView,
   type LogsViewState,
 } from "./views/logsView";
 import {
   renderSidebar,
+  updateSidebarLogCount,
   type NavTab,
   type ThemeMode,
 } from "./views/sidebar";
@@ -136,6 +140,10 @@ async function bootstrap(): Promise<void> {
     });
   };
 
+  let pendingLogs: LogEntry[] = [];
+  let rafId: number | null = null;
+  let unlistenLogs: UnlistenFn | null = null;
+
   const renderMainOnly = (): void => {
     switch (state.activeTab) {
       case "entrynav2":
@@ -160,8 +168,14 @@ async function bootstrap(): Promise<void> {
           state.logs,
           state.logsState,
           () => {
+            pendingLogs = [];
+            if (rafId !== null) {
+              cancelAnimationFrame(rafId);
+              rafId = null;
+            }
             state.logs = [];
-            renderAll();
+            updateSidebarLogCount(0);
+            renderMainOnly();
           },
           renderMainOnly
         );
@@ -177,8 +191,17 @@ async function bootstrap(): Promise<void> {
     renderMainOnly();
   };
 
-  onLangChange(() => {
+  const unsubLang = onLangChange(() => {
     renderAll();
+  });
+
+  import.meta.hot?.dispose(() => {
+    unsubLang();
+    unlistenLogs?.();
+    if (rafId !== null) {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
   });
 
   // Initial render before async Tauri IPC finishes
@@ -196,16 +219,27 @@ async function bootstrap(): Promise<void> {
   if (logsRes.status === "fulfilled") state.logs = logsRes.value;
   renderAll();
 
-  // Subscribe to live log events from Rust backend
+  // Subscribe to live log events from Rust backend (batched per animation frame)
   try {
-    await subscribeLogEntries((entry) => {
-      state.logs.push(entry);
-      if (state.logs.length > MAX_CLIENT_LOGS) {
-        state.logs.splice(0, state.logs.length - MAX_CLIENT_LOGS);
-      }
-      renderSidebarOnly();
-      if (state.activeTab === "logs") {
-        renderMainOnly();
+    unlistenLogs = await subscribeLogEntries((entry) => {
+      pendingLogs.push(entry);
+      if (rafId === null) {
+        rafId = requestAnimationFrame(() => {
+          rafId = null;
+          const batch = pendingLogs;
+          pendingLogs = [];
+          if (batch.length === 0) return;
+          for (const e of batch) {
+            state.logs.push(e);
+          }
+          if (state.logs.length > MAX_CLIENT_LOGS) {
+            state.logs.splice(0, state.logs.length - MAX_CLIENT_LOGS);
+          }
+          updateSidebarLogCount(state.logs.length);
+          if (state.activeTab === "logs") {
+            appendLogsInPlace(batch);
+          }
+        });
       }
     });
   } catch {

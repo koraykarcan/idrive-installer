@@ -1,14 +1,16 @@
-use crate::core::archive::{extract_archive_by_name, ArchiveEntry};
+use crate::core::archive::{extract_archive_from_path, ArchiveEntry};
 use crate::core::http::sha256_hex;
 use crate::core::logger::Logger;
 use crate::core::ssh::{posix_cksum, SshAuth, SshSession};
+use crate::core::usb::write_verified_file;
 use crate::releases::catalog::UnitFamily;
-use crate::units::{probe_ssh_unit, OperationResult, SshConnectionParams};
+use crate::units::{
+    detect_python3, parse_df_avail_kb, probe_ssh_unit, safe_segment, OperationResult,
+    SshConnectionParams,
+};
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
-use std::io::Write;
 use std::path::Path;
-use std::process::Command;
 use std::time::Duration;
 
 const LOG_SRC: &str = "nbt";
@@ -40,19 +42,11 @@ enum ValidatedNbtPayload {
     },
 }
 
-fn safe_name(n: &str) -> bool {
-    !n.is_empty()
-        && n != "."
-        && n != ".."
-        && n.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-}
-
 fn safe_nbt_path(p: &str) -> bool {
     let inside = [RT_DIR, PLUGIN_DIR, SLOT_LINK]
         .iter()
         .any(|d| p == *d || p.starts_with(&format!("{d}/")));
-    inside && p.len() > 1 && p[1..].split('/').all(safe_name)
+    inside && p.len() > 1 && p[1..].split('/').all(safe_segment)
 }
 
 fn quote_nbt_path(p: &str) -> Result<String, String> {
@@ -63,12 +57,6 @@ fn quote_nbt_path(p: &str) -> Result<String, String> {
             "Refused unsafe NBT target path (outside allowed plugin/runtime directories): {p}"
         ))
     }
-}
-
-fn mode_is_executable(mode: &str) -> bool {
-    u32::from_str_radix(mode, 8)
-        .map(|m| (m & 0o111) != 0)
-        .unwrap_or(false)
 }
 
 fn is_valid_octal_mode(mode: &str) -> bool {
@@ -90,19 +78,6 @@ fn parse_cksum_output(out: &str) -> HashMap<String, (u32, usize)> {
         .collect()
 }
 
-fn parse_df_avail_kb(out: &str) -> Option<u64> {
-    let fields: Vec<&str> = out
-        .lines()
-        .rev()
-        .find(|l| !l.trim().is_empty())?
-        .split_whitespace()
-        .collect();
-    if fields.len() < 4 || !fields[fields.len() - 2].ends_with('%') {
-        return None;
-    }
-    fields[fields.len() - 3].parse().ok()
-}
-
 /// Validates an NBT archive (`nbt_jayjay` or `nbt_valinet`) before establishing any SSH connection.
 fn validate_nbt_archive(
     package_id: &str,
@@ -119,36 +94,38 @@ fn validate_nbt_archive(
             archive_path.display()
         ));
     }
-    let filename = archive_path
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or("archive.zip");
-    let bytes = fs::read(archive_path)
-        .map_err(|e| format!("Cannot read archive {}: {e}", archive_path.display()))?;
-    let entries = extract_archive_by_name(filename, &bytes)?;
-    validate_nbt_entries(package_id, &entries)
+    let entries = extract_archive_from_path(archive_path)?;
+    validate_nbt_entries(package_id, entries)
 }
 
 fn validate_nbt_entries(
     package_id: &str,
-    entries: &[ArchiveEntry],
+    entries: Vec<ArchiveEntry>,
 ) -> Result<ValidatedNbtPayload, String> {
     if entries.is_empty() {
         return Err("Archive is empty; refusing to install.".into());
     }
 
     // 1. Check for slot-based manifest.json (standard JayJay3071/nbt-android-auto layout)
-    if let Some(manifest_entry) = entries
+    if let Some(manifest_path) = entries
         .iter()
         .find(|e| e.path == "manifest.json" || e.path.ends_with("/manifest.json"))
+        .map(|e| e.path.clone())
     {
-        let base_prefix = manifest_entry
-            .path
+        let base_prefix = manifest_path
             .rsplit_once('/')
             .map(|(p, _)| format!("{p}/"))
             .unwrap_or_default();
 
-        let text = std::str::from_utf8(&manifest_entry.data)
+        let mut entry_map: HashMap<String, Vec<u8>> = entries
+            .into_iter()
+            .map(|e| (e.path, e.data))
+            .collect();
+
+        let manifest_data = entry_map
+            .remove(&manifest_path)
+            .ok_or_else(|| "manifest.json not found in archive.".to_string())?;
+        let text = std::str::from_utf8(&manifest_data)
             .map_err(|_| "manifest.json is not valid UTF-8".to_string())?;
         let m: serde_json::Value =
             serde_json::from_str(text).map_err(|e| format!("Invalid manifest.json: {e}"))?;
@@ -172,11 +149,6 @@ fn validate_nbt_entries(
             return Err("manifest.json contains no files.".into());
         }
 
-        let entry_map: HashMap<&str, &[u8]> = entries
-            .iter()
-            .map(|e| (e.path.as_str(), e.data.as_slice()))
-            .collect();
-
         let mut files = Vec::with_capacity(files_arr.len());
         let mut has_plugin = false;
         let mut has_rt = false;
@@ -196,7 +168,7 @@ fn validate_nbt_entries(
                 .as_str()
                 .ok_or("manifest.json entry missing 'sha256'")?;
 
-            if !src.split('/').all(safe_name) || !is_valid_octal_mode(mode) {
+            if !src.split('/').all(safe_segment) || !is_valid_octal_mode(mode) {
                 return Err(format!(
                     "Invalid manifest.json entry: source='{src}', mode='{mode}'"
                 ));
@@ -218,11 +190,11 @@ fn validate_nbt_entries(
 
             let lookup = format!("{base_prefix}{src}");
             let data = entry_map
-                .get(lookup.as_str())
-                .or_else(|| entry_map.get(src))
+                .remove(&lookup)
+                .or_else(|| entry_map.remove(src))
                 .ok_or_else(|| format!("Manifest references missing file '{src}' in archive."))?;
 
-            let got_sha = sha256_hex(data);
+            let got_sha = sha256_hex(&data);
             if got_sha != want_sha.to_ascii_lowercase() {
                 return Err(format!(
                     "SHA-256 mismatch for '{src}' inside archive (expected {want_sha}, got {got_sha})."
@@ -232,7 +204,7 @@ fn validate_nbt_entries(
             files.push(ManifestFile {
                 target_template: target.to_string(),
                 mode: mode.to_string(),
-                data: data.to_vec(),
+                data,
             });
         }
 
@@ -256,8 +228,8 @@ fn validate_nbt_entries(
 
     for e in entries {
         let lower = e.path.to_ascii_lowercase();
-        let file_name = e.path.rsplit('/').next().unwrap_or(&e.path);
-        if !safe_name(file_name) {
+        let file_name = e.path.rsplit('/').next().unwrap_or(&e.path).to_string();
+        if !safe_segment(&file_name) {
             continue;
         }
         // Reject obvious wrong-platform archives (e.g. EntryNav2 armhf scripts/binaries)
@@ -283,13 +255,13 @@ fn validate_nbt_entries(
         if is_nbt_plugin {
             has_manifest_or_so = true;
             let exec = lower.ends_with(".so");
-            plugin_files.push((file_name.to_string(), e.data.clone(), exec));
+            plugin_files.push((file_name, e.data, exec));
         } else if is_nbt_runtime {
             let exec = lower.ends_with(".sh")
                 || lower.ends_with(".so")
                 || file_name == "native_service"
                 || file_name == "nbt_cluster";
-            runtime_files.push((file_name.to_string(), e.data.clone(), exec));
+            runtime_files.push((file_name, e.data, exec));
         }
     }
 
@@ -473,21 +445,18 @@ pub async fn install_nbt(
             archive_path.display()
         ),
     );
-    let payload = validate_nbt_archive(package_id, archive_path)?;
+    let pkg_owned = package_id.to_string();
+    let path_owned = archive_path.to_path_buf();
+    let payload = tokio::task::spawn_blocking(move || validate_nbt_archive(&pkg_owned, &path_owned))
+        .await
+        .map_err(|e| format!("Archive validation task failed: {e}"))??;
     logger.success(LOG_SRC, "Archive structure and checksums validated.");
 
     logger.info(
         LOG_SRC,
         format!("Connecting via SSH to {}@{}:{}...", params.user, params.host, params.port),
     );
-    let session = SshSession::connect(&SshAuth {
-        host: params.host.clone(),
-        port: params.port,
-        user: params.user.clone(),
-        password: params.password.clone(),
-        expected_host_key: params.expected_host_key.clone(),
-    })
-    .await?;
+    let session = SshSession::connect(&SshAuth::from(params)).await?;
     let host_fp = session.host_key_fingerprint.clone();
     logger.info(LOG_SRC, format!("Connected. Host key: {host_fp}"));
 
@@ -579,14 +548,8 @@ pub async fn install_nbt(
                 }
                 logger.info(LOG_SRC, format!("Uploading {} ({} bytes)...", path, data.len()));
                 session
-                    .upload_verified(path, data, mode_is_executable(mode))
+                    .upload_verified_mode(path, data, Some(mode))
                     .await?;
-                let ch = session
-                    .exec(&format!("chmod {mode} '{path}'"), Duration::from_secs(10))
-                    .await?;
-                if ch.exit_code != 0 {
-                    return Err(format!("chmod {mode} failed on {path}: {}", ch.stderr));
-                }
                 uploaded += 1;
             }
             logger.info(
@@ -633,14 +596,8 @@ pub async fn install_nbt(
                 let staged_path = format!("{staging}/{name}");
                 logger.info(LOG_SRC, format!("Staging plugin file {name} ({} bytes)...", data.len()));
                 session
-                    .upload_verified(&staged_path, data, mode_is_executable(mode))
+                    .upload_verified_mode(&staged_path, data, Some(mode))
                     .await?;
-                let ch = session
-                    .exec(&format!("chmod {mode} '{staged_path}'"), Duration::from_secs(10))
-                    .await?;
-                if ch.exit_code != 0 {
-                    return Err(format!("chmod {mode} failed on {staged_path}: {}", ch.stderr));
-                }
             }
             let swap = session
                 .exec(
@@ -756,14 +713,7 @@ pub async fn uninstall_nbt(
         LOG_SRC,
         format!("Connecting via SSH to {}@{}:{} for NBT uninstall...", params.user, params.host, params.port),
     );
-    let session = SshSession::connect(&SshAuth {
-        host: params.host.clone(),
-        port: params.port,
-        user: params.user.clone(),
-        password: params.password.clone(),
-        expected_host_key: params.expected_host_key.clone(),
-    })
-    .await?;
+    let session = SshSession::connect(&SshAuth::from(params)).await?;
     let host_fp = session.host_key_fingerprint.clone();
 
     let probe = probe_ssh_unit(&session, UnitFamily::Nbt).await?;
@@ -848,27 +798,6 @@ pub async fn uninstall_nbt(
     })
 }
 
-fn detect_python_cmd() -> Option<&'static str> {
-    let candidates: &[&str] = if cfg!(windows) {
-        &["py", "python", "python3"]
-    } else {
-        &["python3", "python"]
-    };
-    for &bin in candidates {
-        let ok = Command::new(bin)
-            .arg("--version")
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false);
-        if ok {
-            return Some(bin);
-        }
-    }
-    None
-}
-
 /// Prepares a FAT32 USB stick for `valinet/nbt-aacp` (copies & verifies `UPD*.BIN` if present in the
 /// archive or passed directly; if the archive requires Python script generation, explains clearly).
 pub fn prepare_nbt_valinet_usb(
@@ -893,11 +822,11 @@ pub fn prepare_nbt_valinet_usb(
         .file_name()
         .and_then(|s| s.to_str())
         .unwrap_or("payload");
-    let raw_bytes = fs::read(archive_path)
-        .map_err(|e| format!("Cannot read {}: {e}", archive_path.display()))?;
 
     // Case 1: User directly supplied a pre-built UPD*.BIN file
     if filename.to_ascii_lowercase().ends_with(".bin") {
+        let raw_bytes = fs::read(archive_path)
+            .map_err(|e| format!("Cannot read {}: {e}", archive_path.display()))?;
         if !looks_like_bmw_update_tar(&raw_bytes) {
             return Err(format!(
                 "{filename} is not a valid BMW NBT USB update file (missing tar 'ustar' header or invalid size)."
@@ -912,7 +841,7 @@ pub fn prepare_nbt_valinet_usb(
     }
 
     // Case 2: Archive (.zip / .tar.gz / .tar)
-    let entries = extract_archive_by_name(filename, &raw_bytes)?;
+    let entries = extract_archive_from_path(archive_path)?;
     if entries.is_empty() {
         return Err("Archive is empty.".into());
     }
@@ -935,7 +864,7 @@ pub fn prepare_nbt_valinet_usb(
 
     // Case 3: Archive contains Python generator scripts (valinet/nbt-aacp source/installer bundle)
     if let Some(py_entry) = entries.iter().find(|e| e.path.ends_with(".py")) {
-        let python_note = match detect_python_cmd() {
+        let python_note = match detect_python3() {
             Some(py) => format!("Python 3 was detected (`{py}`)."),
             None => "Python 3 was not found on PATH; install Python 3 first.".to_string(),
         };
@@ -964,32 +893,9 @@ fn write_and_verify_usb_file(
     target_name: &str,
     logger: &Logger,
 ) -> Result<OperationResult, String> {
-    let expected_sha = sha256_hex(data);
+    let actual_sha = sha256_hex(data);
     let dest = usb_mount.join(target_name);
-    let tmp = usb_mount.join(format!(".{target_name}.part"));
-
-    {
-        let mut f = fs::File::create(&tmp)
-            .map_err(|e| format!("Cannot create temporary file {}: {e}", tmp.display()))?;
-        f.write_all(data)
-            .and_then(|_| f.sync_all())
-            .map_err(|e| format!("Failed writing to USB drive {}: {e}", tmp.display()))?;
-    }
-    fs::rename(&tmp, &dest).map_err(|e| {
-        let _ = fs::remove_file(&tmp);
-        format!("Failed finalizing {}: {e}", dest.display())
-    })?;
-
-    let readback = fs::read(&dest)
-        .map_err(|e| format!("Cannot read back {} for verification: {e}", dest.display()))?;
-    let actual_sha = sha256_hex(&readback);
-    if actual_sha != expected_sha {
-        let _ = fs::remove_file(&dest);
-        return Err(format!(
-            "USB write verification failed for {}: expected SHA-256 {expected_sha}, got {actual_sha}. Try another USB stick.",
-            dest.display()
-        ));
-    }
+    write_verified_file(&dest, data)?;
 
     logger.success(
         LOG_SRC,
@@ -1019,7 +925,7 @@ fn write_and_verify_usb_file(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Cursor;
+    use std::io::{Cursor, Write};
 
     fn make_zip(files: &[(&str, &[u8])]) -> Vec<u8> {
         let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -1076,7 +982,7 @@ mod tests {
             },
         ];
 
-        let parsed = validate_nbt_entries("nbt_jayjay", &entries).unwrap();
+        let parsed = validate_nbt_entries("nbt_jayjay", entries).unwrap();
         match parsed {
             ValidatedNbtPayload::SlotManifest { version, files } => {
                 assert_eq!(version, "1.2.3");
@@ -1124,7 +1030,7 @@ mod tests {
                 data: boot_sh.to_vec(),
             },
         ];
-        assert!(validate_nbt_entries("nbt_jayjay", &entries)
+        assert!(validate_nbt_entries("nbt_jayjay", entries)
             .unwrap_err()
             .contains("SHA-256 mismatch"));
 
@@ -1151,7 +1057,7 @@ mod tests {
                 data: boot_sh.to_vec(),
             },
         ];
-        assert!(validate_nbt_entries("nbt_jayjay", &escape_entries)
+        assert!(validate_nbt_entries("nbt_jayjay", escape_entries)
             .unwrap_err()
             .contains("escapes allowed NBT directories"));
     }
@@ -1162,8 +1068,8 @@ mod tests {
             path: "README.txt".into(),
             data: b"not an nbt package".to_vec(),
         }];
-        assert!(validate_nbt_entries("nbt_jayjay", &entries).is_err());
-        assert!(validate_nbt_entries("nbt_valinet", &entries).is_err());
+        assert!(validate_nbt_entries("nbt_jayjay", entries.clone()).is_err());
+        assert!(validate_nbt_entries("nbt_valinet", entries).is_err());
 
         let tmp = std::env::temp_dir().join(format!("nbt-test-badid-{}", std::process::id()));
         let _ = fs::create_dir_all(&tmp);

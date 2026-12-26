@@ -6,7 +6,7 @@ import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 
 export type UnitFamily = "entrynav2" | "nbt" | "nbtevo" | "cic";
-export type TestingStatus = "beta";
+type TestingStatus = "beta";
 export type ReleaseChannel = "stable" | "beta" | "prerelease";
 export type LogLevel = "info" | "warn" | "error" | "success" | "debug";
 
@@ -58,7 +58,7 @@ export interface UsbDrive {
   is_fat32: boolean;
 }
 
-export interface ReleaseAssetInfo {
+interface ReleaseAssetInfo {
   name: string;
   download_url: string;
   size: number;
@@ -79,7 +79,7 @@ export interface ReleaseInfo {
   cached_path: string | null;
 }
 
-export interface ReleaseListResponse {
+interface ReleaseListResponse {
   releases: ReleaseInfo[];
   offline: boolean;
 }
@@ -113,7 +113,7 @@ export interface OperationResult {
   details: string[];
 }
 
-export interface CicStickLogFile {
+interface CicStickLogFile {
   name?: string;
   filename?: string;
   path?: string;
@@ -156,26 +156,78 @@ export function discoverUnits(): Promise<DiscoveredUnit[]> {
   return invoke<DiscoveredUnit[]>("discover_units_cmd");
 }
 
-export function listUsbDrives(): Promise<UsbDrive[]> {
-  return invoke<UsbDrive[]>("list_usb_drives_cmd");
+const RELEASES_TTL_MS = 5 * 60 * 1000;
+const USB_TTL_MS = 10 * 1000;
+
+const releasesCache = new Map<
+  string,
+  { data: ReleaseListResponse; expiresAt: number }
+>();
+const releasesInFlight = new Map<string, Promise<ReleaseListResponse>>();
+
+let usbCache: { data: UsbDrive[]; expiresAt: number } | null = null;
+let usbInFlight: Promise<UsbDrive[]> | null = null;
+
+export function listUsbDrives(forceRefresh = false): Promise<UsbDrive[]> {
+  if (!forceRefresh) {
+    if (usbCache && usbCache.expiresAt > Date.now()) {
+      return Promise.resolve(usbCache.data);
+    }
+    if (usbInFlight) return usbInFlight;
+  }
+  const promise = invoke<UsbDrive[]>("list_usb_drives_cmd")
+    .then((drives) => {
+      usbCache = { data: drives, expiresAt: Date.now() + USB_TTL_MS };
+      return drives;
+    })
+    .finally(() => {
+      if (usbInFlight === promise) {
+        usbInFlight = null;
+      }
+    });
+  usbInFlight = promise;
+  return promise;
 }
 
 export function ejectUsbDrive(mountOrId: string): Promise<string> {
-  return invoke<string>("eject_usb_drive_cmd", { mountOrId });
+  return invoke<string>("eject_usb_drive_cmd", { mountOrId }).then((res) => {
+    usbCache = null;
+    return res;
+  });
 }
 
 export function fetchReleases(
   packageId: string,
-  includeStable: boolean,
-  includeBeta: boolean,
-  includePrerelease: boolean
+  forceRefresh = false
 ): Promise<ReleaseListResponse> {
-  return invoke<ReleaseListResponse>("fetch_releases_cmd", {
+  if (!forceRefresh) {
+    const cached = releasesCache.get(packageId);
+    if (cached && cached.expiresAt > Date.now()) {
+      return Promise.resolve(cached.data);
+    }
+    const inflight = releasesInFlight.get(packageId);
+    if (inflight) return inflight;
+  }
+  const promise = invoke<ReleaseListResponse>("fetch_releases_cmd", {
     packageId,
-    includeStable,
-    includeBeta,
-    includePrerelease,
-  });
+    includeStable: true,
+    includeBeta: true,
+    includePrerelease: true,
+  })
+    .then((resp) => {
+      releasesCache.set(packageId, {
+        data: resp,
+        expiresAt: Date.now() + RELEASES_TTL_MS,
+      });
+      return resp;
+    })
+    .finally(() => {
+      if (releasesInFlight.get(packageId) === promise) {
+        releasesInFlight.delete(packageId);
+      }
+    });
+  releasesInFlight.set(packageId, promise);
+  return promise;
 }
 
 export function downloadRelease(release: ReleaseInfo): Promise<string> {
@@ -381,7 +433,5 @@ export function el<K extends keyof HTMLElementTagNameMap>(
 }
 
 export function clearEl(node: HTMLElement): void {
-  while (node.firstChild) {
-    node.removeChild(node.firstChild);
-  }
+  node.replaceChildren();
 }

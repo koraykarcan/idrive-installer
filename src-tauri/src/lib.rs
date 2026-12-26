@@ -4,7 +4,9 @@ pub mod releases;
 pub mod units;
 
 use commands::AppState;
+use core::http::build_http_client;
 use core::logger::Logger;
+use releases::ReleaseCache;
 use std::path::PathBuf;
 
 fn app_data_root() -> PathBuf {
@@ -27,6 +29,8 @@ pub fn run() {
         logger,
         cache_dir,
         tools_dir,
+        http_client: build_http_client().expect("failed to initialize HTTP client"),
+        release_cache: ReleaseCache::default(),
     };
 
     tauri::Builder::default()

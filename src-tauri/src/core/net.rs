@@ -32,25 +32,31 @@ pub fn local_link_local_addrs() -> Vec<Ipv4Addr> {
     out
 }
 
-/// Connects to `addr`, binding to the link-local ENET interface when connecting to 169.254.x.x
-/// so multi-adapter laptops (Wi-Fi + ENET) route out the right interface.
-pub fn tcp_connect_car(addr: &SocketAddr, timeout: Duration) -> std::io::Result<TcpStream> {
+fn tcp_connect_car_with_locals(
+    addr: &SocketAddr,
+    timeout: Duration,
+    locals: &[Ipv4Addr],
+) -> std::io::Result<TcpStream> {
     if let SocketAddr::V4(v4) = addr {
-        if v4.ip().octets()[..2] == [169, 254] {
-            let locals = local_link_local_addrs();
-            if locals.len() == 1 {
-                let s = socket2::Socket::new(
-                    socket2::Domain::IPV4,
-                    socket2::Type::STREAM,
-                    Some(socket2::Protocol::TCP),
-                )?;
-                s.bind(&SocketAddr::new(IpAddr::V4(locals[0]), 0).into())?;
-                s.connect_timeout(&(*addr).into(), timeout)?;
-                return Ok(s.into());
-            }
+        if v4.ip().octets()[..2] == [169, 254] && locals.len() == 1 {
+            let s = socket2::Socket::new(
+                socket2::Domain::IPV4,
+                socket2::Type::STREAM,
+                Some(socket2::Protocol::TCP),
+            )?;
+            s.bind(&SocketAddr::new(IpAddr::V4(locals[0]), 0).into())?;
+            s.connect_timeout(&(*addr).into(), timeout)?;
+            return Ok(s.into());
         }
     }
     TcpStream::connect_timeout(addr, timeout)
+}
+
+/// Connects to `addr`, binding to the link-local ENET interface when connecting to 169.254.x.x
+/// so multi-adapter laptops (Wi-Fi + ENET) route out the right interface.
+pub fn tcp_connect_car(addr: &SocketAddr, timeout: Duration) -> std::io::Result<TcpStream> {
+    let locals = local_link_local_addrs();
+    tcp_connect_car_with_locals(addr, timeout, &locals)
 }
 
 pub fn hsfz_frame(ctrl: u16, payload: &[u8]) -> Vec<u8> {
@@ -61,9 +67,8 @@ pub fn hsfz_frame(ctrl: u16, payload: &[u8]) -> Vec<u8> {
     f
 }
 
-/// Broadcasts HSFZ vehicle identification (UDP 6811) on all link-local interfaces to find the BMW gateway.
-pub fn discover_gateway_udp() -> Option<Ipv4Addr> {
-    let mut binds = local_link_local_addrs();
+fn discover_gateway_udp_with_locals(locals: &[Ipv4Addr]) -> Option<Ipv4Addr> {
+    let mut binds = locals.to_vec();
     if binds.is_empty() {
         binds.push(Ipv4Addr::UNSPECIFIED);
     }
@@ -83,6 +88,12 @@ pub fn discover_gateway_udp() -> Option<Ipv4Addr> {
     None
 }
 
+/// Broadcasts HSFZ vehicle identification (UDP 6811) on all link-local interfaces to find the BMW gateway.
+pub fn discover_gateway_udp() -> Option<Ipv4Addr> {
+    let locals = local_link_local_addrs();
+    discover_gateway_udp_with_locals(&locals)
+}
+
 /// Parses 169.254.x.x neighbor IPs from `arp -an` / `arp -a` output.
 pub fn parse_arp_link_local(text: &str) -> Vec<Ipv4Addr> {
     let mut ips = Vec::new();
@@ -99,24 +110,24 @@ pub fn parse_arp_link_local(text: &str) -> Vec<Ipv4Addr> {
     ips
 }
 
-pub fn arp_candidates() -> Vec<Ipv4Addr> {
+fn arp_candidates_with_locals(locals: &[Ipv4Addr]) -> Vec<Ipv4Addr> {
     let args = if cfg!(windows) { ["-a"] } else { ["-an"] };
     let Ok(out) = Command::new("arp").args(args).output() else {
         return Vec::new();
     };
     let text = String::from_utf8_lossy(&out.stdout);
-    let locals = local_link_local_addrs();
     parse_arp_link_local(&text)
         .into_iter()
         .filter(|ip| !locals.contains(ip))
         .collect()
 }
 
-/// Sends a read-only UDS request through the HSFZ gateway (TCP 6801, tester 0xF4).
-pub fn gateway_read(gw: IpAddr, ecu: u8, uds: &[u8]) -> Result<Vec<u8>, String> {
-    let addr = SocketAddr::new(gw, 6801);
-    let mut sock = tcp_connect_car(&addr, Duration::from_secs(5))
-        .map_err(|e| format!("Cannot reach HSFZ gateway {gw}:6801 ({e})"))?;
+pub fn arp_candidates() -> Vec<Ipv4Addr> {
+    let locals = local_link_local_addrs();
+    arp_candidates_with_locals(&locals)
+}
+
+fn gateway_read_on_sock(sock: &mut TcpStream, ecu: u8, uds: &[u8]) -> Result<Vec<u8>, String> {
     let mut payload = Vec::with_capacity(2 + uds.len());
     payload.push(0xF4);
     payload.push(ecu);
@@ -126,13 +137,13 @@ pub fn gateway_read(gw: IpAddr, ecu: u8, uds: &[u8]) -> Result<Vec<u8>, String> 
 
     let mut deadline = Instant::now() + Duration::from_secs(6);
     loop {
-        let hdr = read_exact_deadline(&mut sock, 6, deadline)?;
+        let hdr = read_exact_deadline(sock, 6, deadline)?;
         let len = u32::from_be_bytes([hdr[0], hdr[1], hdr[2], hdr[3]]) as usize;
         let ctrl = u16::from_be_bytes([hdr[4], hdr[5]]);
         if len > 65536 {
             return Err(format!("Invalid HSFZ frame length ({len})"));
         }
-        let body = read_exact_deadline(&mut sock, len, deadline)?;
+        let body = read_exact_deadline(sock, len, deadline)?;
         match ctrl {
             0x0012 => {
                 let _ = sock.write_all(&hsfz_frame(0x0013, &[0xF4]));
@@ -148,6 +159,14 @@ pub fn gateway_read(gw: IpAddr, ecu: u8, uds: &[u8]) -> Result<Vec<u8>, String> 
             _ => {}
         }
     }
+}
+
+/// Sends a read-only UDS request through the HSFZ gateway (TCP 6801, tester 0xF4).
+pub fn gateway_read(gw: IpAddr, ecu: u8, uds: &[u8]) -> Result<Vec<u8>, String> {
+    let addr = SocketAddr::new(gw, 6801);
+    let mut sock = tcp_connect_car(&addr, Duration::from_secs(5))
+        .map_err(|e| format!("Cannot reach HSFZ gateway {gw}:6801 ({e})"))?;
+    gateway_read_on_sock(&mut sock, ecu, uds)
 }
 
 /// Sends UDS ECU Hard Reset (0x11 0x01) to head unit (ECU 0x63) via HSFZ gateway.
@@ -243,12 +262,13 @@ pub fn verify_evo_007_family(swfl: &[(u8, u8, u8)]) -> Result<(), String> {
 
 /// Discovers candidate BMW head unit IPs on ENET (HSFZ UDP + ARP + standard defaults 169.254.199.99 / 119).
 pub fn discover_head_units() -> Vec<DiscoveredUnit> {
-    let gw = discover_gateway_udp();
+    let locals = local_link_local_addrs();
+    let gw = discover_gateway_udp_with_locals(&locals);
     let mut candidates: Vec<(Ipv4Addr, &'static str)> = Vec::new();
     if let Some(g) = gw {
         candidates.push((g, "HSFZ Gateway"));
     }
-    for ip in arp_candidates() {
+    for ip in arp_candidates_with_locals(&locals) {
         if !candidates.iter().any(|(c, _)| *c == ip) {
             candidates.push((ip, "ARP Neighbor"));
         }
@@ -263,32 +283,55 @@ pub fn discover_head_units() -> Vec<DiscoveredUnit> {
     }
 
     let (vin, svk_swfl) = if let Some(g) = gw {
-        let v = gateway_read(IpAddr::V4(g), 0x63, &[0x22, 0xF1, 0x90])
-            .ok()
-            .filter(|r| r.len() >= 20 && r[..3] == [0x62, 0xF1, 0x90])
-            .map(|r| String::from_utf8_lossy(&r[3..20]).trim().to_string());
-        let s = gateway_read(IpAddr::V4(g), 0x63, &[0x22, 0xF1, 0x01])
-            .ok()
-            .filter(|r| r.len() > 6 && r[..3] == [0x62, 0xF1, 0x01])
-            .and_then(|r| parse_svk_swfl(&r[3..]).ok())
-            .unwrap_or_default()
-            .into_iter()
-            .map(|(a, b, c)| format!("{a:03}.{b:03}.{c:03}"))
-            .collect();
-        (v, s)
+        let addr = SocketAddr::new(IpAddr::V4(g), 6801);
+        if let Ok(mut sock) = tcp_connect_car_with_locals(&addr, Duration::from_secs(5), &locals) {
+            let v = gateway_read_on_sock(&mut sock, 0x63, &[0x22, 0xF1, 0x90])
+                .ok()
+                .filter(|r| r.len() >= 20 && r[..3] == [0x62, 0xF1, 0x90])
+                .map(|r| String::from_utf8_lossy(&r[3..20]).trim().to_string());
+            let s = gateway_read_on_sock(&mut sock, 0x63, &[0x22, 0xF1, 0x01])
+                .ok()
+                .filter(|r| r.len() > 6 && r[..3] == [0x62, 0xF1, 0x01])
+                .and_then(|r| parse_svk_swfl(&r[3..]).ok())
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(a, b, c)| format!("{a:03}.{b:03}.{c:03}"))
+                .collect();
+            (v, s)
+        } else {
+            (None, Vec::new())
+        }
     } else {
         (None, Vec::new())
     };
 
-    let mut units = Vec::new();
-    for (ip, source) in candidates {
-        let mut ports = Vec::new();
-        for port in [22u16, 31u16] {
-            let sa = SocketAddr::new(IpAddr::V4(ip), port);
-            if tcp_connect_car(&sa, Duration::from_millis(350)).is_ok() {
-                ports.push(port);
+    let probe_results: Vec<Vec<u16>> = std::thread::scope(|s| {
+        let mut handles = Vec::with_capacity(candidates.len() * 2);
+        for (idx, &(ip, _)) in candidates.iter().enumerate() {
+            for port in [22u16, 31u16] {
+                let locals_ref = &locals;
+                handles.push((
+                    idx,
+                    port,
+                    s.spawn(move || {
+                        let sa = SocketAddr::new(IpAddr::V4(ip), port);
+                        tcp_connect_car_with_locals(&sa, Duration::from_millis(350), locals_ref)
+                            .is_ok()
+                    }),
+                ));
             }
         }
+        let mut per_candidate = vec![Vec::new(); candidates.len()];
+        for (idx, port, handle) in handles {
+            if handle.join().unwrap_or(false) {
+                per_candidate[idx].push(port);
+            }
+        }
+        per_candidate
+    });
+
+    let mut units = Vec::new();
+    for ((ip, source), ports) in candidates.into_iter().zip(probe_results) {
         if !ports.is_empty() || source == "HSFZ Gateway" {
             units.push(DiscoveredUnit {
                 ip: ip.to_string(),

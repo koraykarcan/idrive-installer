@@ -1,5 +1,6 @@
 use flate2::read::GzDecoder;
-use std::io::{Cursor, Read};
+use std::fs::File;
+use std::io::{BufReader, Cursor, Read, Seek};
 use std::path::{Component, Path, PathBuf};
 
 const MAX_ARCHIVE_BYTES: u64 = 512 * 1024 * 1024;
@@ -41,9 +42,9 @@ pub fn sanitize_archive_path(raw: &str) -> Result<String, String> {
     Ok(parts.join("/"))
 }
 
-pub fn extract_zip_bytes(bytes: &[u8]) -> Result<Vec<ArchiveEntry>, String> {
-    let reader = Cursor::new(bytes);
-    let mut archive = zip::ZipArchive::new(reader).map_err(|e| format!("Invalid ZIP archive: {e}"))?;
+fn extract_zip_reader<R: Read + Seek>(reader: R) -> Result<Vec<ArchiveEntry>, String> {
+    let mut archive =
+        zip::ZipArchive::new(reader).map_err(|e| format!("Invalid ZIP archive: {e}"))?;
     if archive.len() > MAX_ENTRIES {
         return Err(format!("ZIP archive has too many entries ({})", archive.len()));
     }
@@ -74,6 +75,10 @@ pub fn extract_zip_bytes(bytes: &[u8]) -> Result<Vec<ArchiveEntry>, String> {
         out.push(ArchiveEntry { path, data: buf });
     }
     Ok(out)
+}
+
+pub fn extract_zip_bytes(bytes: &[u8]) -> Result<Vec<ArchiveEntry>, String> {
+    extract_zip_reader(Cursor::new(bytes))
 }
 
 pub fn extract_tar_reader<R: Read>(reader: R) -> Result<Vec<ArchiveEntry>, String> {
@@ -111,7 +116,7 @@ pub fn extract_tar_reader<R: Read>(reader: R) -> Result<Vec<ArchiveEntry>, Strin
 
 pub fn extract_archive_by_name(filename: &str, bytes: &[u8]) -> Result<Vec<ArchiveEntry>, String> {
     let lower = filename.to_ascii_lowercase();
-    if lower.ends_with(".zip") {
+    if lower.ends_with(".zip") || lower.ends_with(".nbtpkg") {
         extract_zip_bytes(bytes)
     } else if lower.ends_with(".tar.gz") || lower.ends_with(".tgz") {
         let dec = GzDecoder::new(Cursor::new(bytes));
@@ -121,6 +126,33 @@ pub fn extract_archive_by_name(filename: &str, bytes: &[u8]) -> Result<Vec<Archi
         extract_tar_reader(dec)
     } else if lower.ends_with(".tar") {
         extract_tar_reader(Cursor::new(bytes))
+    } else {
+        Err(format!("Unsupported archive format: {filename}"))
+    }
+}
+
+/// Streams an archive directly from disk via `BufReader<File>` without reading the entire
+/// compressed archive into memory first.
+pub fn extract_archive_from_path(path: &Path) -> Result<Vec<ArchiveEntry>, String> {
+    let filename = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let lower = filename.to_ascii_lowercase();
+    let file =
+        File::open(path).map_err(|e| format!("Cannot open archive {}: {e}", path.display()))?;
+    let reader = BufReader::new(file);
+
+    if lower.ends_with(".zip") || lower.ends_with(".nbtpkg") {
+        extract_zip_reader(reader)
+    } else if lower.ends_with(".tar.gz") || lower.ends_with(".tgz") {
+        let dec = GzDecoder::new(reader);
+        extract_tar_reader(dec)
+    } else if lower.ends_with(".tar.xz") || lower.ends_with(".txz") {
+        let dec = lzma_rust2::XzReader::new(reader, false);
+        extract_tar_reader(dec)
+    } else if lower.ends_with(".tar") {
+        extract_tar_reader(reader)
     } else {
         Err(format!("Unsupported archive format: {filename}"))
     }

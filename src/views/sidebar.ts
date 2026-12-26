@@ -34,8 +34,22 @@ interface NavItemDef {
   badgeClass?: string;
 }
 
+let logCountBadgeEl: HTMLSpanElement | null = null;
+
+export function updateSidebarLogCount(count: number): void {
+  if (!logCountBadgeEl) return;
+  if (count > 0) {
+    logCountBadgeEl.textContent = String(count);
+    logCountBadgeEl.style.display = "";
+  } else {
+    logCountBadgeEl.textContent = "";
+    logCountBadgeEl.style.display = "none";
+  }
+}
+
 export function renderSidebar(container: HTMLElement, props: SidebarProps): void {
   clearEl(container);
+  logCountBadgeEl = null;
 
   const brand = el("div", { className: "sidebar-brand" }, [
     el("h2", { className: "sidebar-brand-title", text: t("appTitle") }),
@@ -74,7 +88,6 @@ export function renderSidebar(container: HTMLElement, props: SidebarProps): void
     {
       id: "logs",
       labelKey: "navLogs",
-      badgeText: props.logCount > 0 ? () => String(props.logCount) : undefined,
       badgeClass: "badge badge-neutral",
     },
     { id: "about", labelKey: "navAbout" },
@@ -95,7 +108,17 @@ export function renderSidebar(container: HTMLElement, props: SidebarProps): void
         el("span", { className: "nav-item-label", text: t(item.labelKey) })
       );
 
-      if (item.badgeText) {
+      if (item.id === "logs") {
+        const badge = el("span", {
+          className: item.badgeClass ?? "badge badge-neutral",
+          text: props.logCount > 0 ? String(props.logCount) : "",
+        });
+        if (props.logCount <= 0) {
+          badge.style.display = "none";
+        }
+        logCountBadgeEl = badge;
+        btn.appendChild(badge);
+      } else if (item.badgeText) {
         btn.appendChild(
           el("span", {
             className: item.badgeClass ?? "badge badge-neutral",

@@ -4,7 +4,7 @@ pub mod nbt;
 pub mod nbtevo;
 pub mod ssh_unlock;
 
-use crate::core::ssh::SshSession;
+use crate::core::ssh::{SshAuth, SshSession};
 use crate::releases::catalog::UnitFamily;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -51,6 +51,65 @@ impl std::fmt::Debug for SshConnectionParams {
             .field("expected_host_key", &self.expected_host_key)
             .finish()
     }
+}
+
+impl From<&SshConnectionParams> for SshAuth {
+    fn from(p: &SshConnectionParams) -> Self {
+        Self {
+            host: p.host.clone(),
+            port: p.port,
+            user: p.user.clone(),
+            password: p.password.clone(),
+            expected_host_key: p.expected_host_key.clone(),
+        }
+    }
+}
+
+pub(crate) fn safe_segment(seg: &str) -> bool {
+    !seg.is_empty()
+        && seg != "."
+        && seg != ".."
+        && seg
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+pub(crate) fn parse_df_avail_kb(output: &str) -> Option<u64> {
+    for line in output.lines() {
+        let cols: Vec<&str> = line.split_whitespace().collect();
+        if let Some(pct_idx) = cols.iter().position(|c| {
+            c.strip_suffix('%')
+                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        }) {
+            if pct_idx >= 1 {
+                if let Ok(kb) = cols[pct_idx - 1].parse::<u64>() {
+                    return Some(kb);
+                }
+            }
+        }
+    }
+    None
+}
+
+pub(crate) fn detect_python3() -> Option<String> {
+    let candidates: &[&str] = if cfg!(windows) {
+        &["py", "python", "python3"]
+    } else {
+        &["python3", "python"]
+    };
+    for &bin in candidates {
+        let ok = std::process::Command::new(bin)
+            .arg("--version")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if ok {
+            return Some(bin.to_string());
+        }
+    }
+    None
 }
 
 /// Probes the connected head unit over SSH (read-only) to identify EntryNav2 / NBT / NBT EVO
@@ -100,7 +159,11 @@ pub async fn probe_ssh_unit(
         ));
     }
 
-    let free_space_mb = parse_free_mb(&text);
+    let free_space_mb = text
+        .split("---DF---")
+        .nth(1)
+        .and_then(parse_df_avail_kb)
+        .map(|kb| kb / 1024);
     if let Some(mb) = free_space_mb {
         if mb < 40 {
             warnings.push(format!("Low free space on head unit: {mb} MB available."));
@@ -128,17 +191,4 @@ pub async fn probe_ssh_unit(
         warnings,
         details: vec![format!("Host key: {}", session.host_key_fingerprint)],
     })
-}
-
-fn parse_free_mb(output: &str) -> Option<u64> {
-    let df_part = output.split("---DF---").nth(1)?;
-    for line in df_part.lines() {
-        let cols: Vec<&str> = line.split_whitespace().collect();
-        if cols.len() >= 4 {
-            if let Ok(avail_kb) = cols[3].parse::<u64>() {
-                return Some(avail_kb / 1024);
-            }
-        }
-    }
-    None
 }

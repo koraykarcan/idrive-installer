@@ -25,8 +25,6 @@ const translations = {
     // Badges
     badgeBeta: "Beta",
     badgeCached: "Çevrimdışı hazır",
-    badgeOnline: "Çevrimiçi",
-    badgeOffline: "Çevrimdışı önbellek",
     badgeStable: "Normal (Stable)",
     badgePrerelease: "Deneme sürümü (Pre-release)",
     badgeMatch: "Uyumlu",
@@ -86,7 +84,6 @@ const translations = {
 
     // Step 3: Package & Release
     step3Title: "3. Paket & Sürüm Seçimi",
-    packageSelectLabel: "Paket",
     transportLabel: "Kurulum Yöntemi",
     transportSsh: "SSH (ENET Kablosu)",
     transportUsb: "USB Bellek (SSH Gerektirmez)",
@@ -124,7 +121,6 @@ const translations = {
     probeRequiredHint: "Kurulum için önce Adım 2'de uyumluluk kontrolünü tamamlayın.",
     releaseRequiredHint: "Devam etmek için Adım 3'te bir sürüm seçin.",
     riskCheckRequiredHint: "Devam etmek için yukarıdaki risk onay kutusunu işaretleyin.",
-    usbRequiredHint: "Devam etmek için bir FAT32 USB bellek seçin.",
 
     // USB Picker
     usbTitle: "USB Bellek Seçimi",
@@ -196,6 +192,7 @@ const translations = {
     logsSaveBtn: "Kayıtları Kaydet",
     logsEmpty: "Görüntülenecek kayıt bulunmuyor.",
     logsSavedMsg: "Kayıtlar kaydedildi:",
+    logsShowMoreBtn: "Daha fazla göster",
 
     // About View
     aboutTitle: "Hakkında",
@@ -249,8 +246,6 @@ const translations = {
     // Badges
     badgeBeta: "Beta",
     badgeCached: "Cached offline",
-    badgeOnline: "Online",
-    badgeOffline: "Offline cache",
     badgeStable: "Stable",
     badgePrerelease: "Pre-release",
     badgeMatch: "Compatible",
@@ -310,7 +305,6 @@ const translations = {
 
     // Step 3: Package & Release
     step3Title: "3. Package & Release Selection",
-    packageSelectLabel: "Package",
     transportLabel: "Install Method",
     transportSsh: "SSH (ENET Cable)",
     transportUsb: "USB Stick (No SSH Required)",
@@ -348,7 +342,6 @@ const translations = {
     probeRequiredHint: "Complete the compatibility check in Step 2 before installing.",
     releaseRequiredHint: "Select a release in Step 3 to continue.",
     riskCheckRequiredHint: "Tick the risk acknowledgement checkbox above to continue.",
-    usbRequiredHint: "Select a FAT32 USB drive to continue.",
 
     // USB Picker
     usbTitle: "USB Drive Selection",
@@ -420,6 +413,7 @@ const translations = {
     logsSaveBtn: "Save Logs",
     logsEmpty: "No log entries to display.",
     logsSavedMsg: "Logs saved to:",
+    logsShowMoreBtn: "Show more",
 
     // About View
     aboutTitle: "About",

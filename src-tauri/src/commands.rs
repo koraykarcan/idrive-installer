@@ -3,7 +3,9 @@ use crate::core::net::{discover_head_units, discover_gateway_udp, gateway_reboot
 use crate::core::ssh::{SshAuth, SshSession};
 use crate::core::usb::{eject_drive, list_removable_drives, validate_removable_mount, UsbDrive};
 use crate::releases::catalog::{PackageCatalogItem, UnitFamily, CATALOG};
-use crate::releases::{ensure_release_cached, list_releases, ReleaseInfo};
+use crate::releases::{
+    ensure_release_cached_with_client, list_releases_cached, ReleaseCache, ReleaseInfo,
+};
 use crate::units::cic::{prepare_cic_usb, read_cic_usb_logs, CicStickReport};
 use crate::units::entrynav2::{install_entrynav2, uninstall_entrynav2};
 use crate::units::nbt::{install_nbt, prepare_nbt_valinet_usb, uninstall_nbt};
@@ -22,6 +24,8 @@ pub struct AppState {
     pub logger: Logger,
     pub cache_dir: PathBuf,
     pub tools_dir: PathBuf,
+    pub http_client: reqwest::Client,
+    pub release_cache: ReleaseCache,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -120,7 +124,9 @@ pub async fn fetch_releases_cmd(
     state: State<'_, AppState>,
 ) -> Result<ReleaseListResponse, String> {
     state.logger.info("releases", format!("Loading releases for {package_id}..."));
-    let (releases, offline) = list_releases(
+    let (releases, offline) = list_releases_cached(
+        &state.http_client,
+        &state.release_cache,
         &state.cache_dir,
         &package_id,
         include_stable,
@@ -152,7 +158,7 @@ pub async fn download_release_cmd(
         format!("Downloading {} ({})...", release.asset.name, release.tag_name),
     );
     let (path, sha, from_cache, digest_verified) =
-        ensure_release_cached(&state.cache_dir, &release).await?;
+        ensure_release_cached_with_client(&state.http_client, &state.cache_dir, &release).await?;
     match (from_cache, digest_verified) {
         (true, true) => state.logger.success("releases", format!("Verified cached package (SHA-256: {sha}).")),
         (false, true) => state.logger.success("releases", format!("Downloaded & verified package (SHA-256: {sha}).")),
@@ -172,13 +178,7 @@ pub async fn probe_unit_cmd(
         "probe",
         format!("Probing head unit at {}:{} (expecting {:?})...", params.host, params.port, expected_unit),
     );
-    let auth = SshAuth {
-        host: params.host,
-        port: params.port,
-        user: params.user,
-        password: params.password,
-        expected_host_key: params.expected_host_key,
-    };
+    let auth = SshAuth::from(&params);
     let session = SshSession::connect(&auth).await?;
     let report = probe_ssh_unit(&session, expected_unit).await?;
     if report.matches_expected {
@@ -210,7 +210,7 @@ pub async fn install_ssh_package_cmd(
     state: State<'_, AppState>,
 ) -> Result<OperationResult, String> {
     let (archive_path, sha, _, digest_verified) =
-        ensure_release_cached(&state.cache_dir, &release).await?;
+        ensure_release_cached_with_client(&state.http_client, &state.cache_dir, &release).await?;
     let status = if digest_verified { "SHA-256 verified" } else { "no upstream SHA-256" };
     state.logger.info(
         "install",
@@ -255,13 +255,7 @@ pub async fn reboot_unit_cmd(
 ) -> Result<OperationResult, String> {
     if let Some(p) = params {
         state.logger.info("reboot", format!("Requesting reboot via SSH at {}:{}...", p.host, p.port));
-        let auth = SshAuth {
-            host: p.host,
-            port: p.port,
-            user: p.user,
-            password: p.password,
-            expected_host_key: p.expected_host_key,
-        };
+        let auth = SshAuth::from(&p);
         if let Ok(session) = SshSession::connect(&auth).await {
             let _ = session.exec("sync; (nbt_reset || reboot || shutdown -r now) >/dev/null 2>&1 &", Duration::from_secs(10)).await;
             state.logger.success("reboot", "Reboot command sent to head unit over SSH.");
@@ -305,7 +299,8 @@ pub async fn prepare_nbt_usb_cmd(
     usb_mount: String,
     state: State<'_, AppState>,
 ) -> Result<OperationResult, String> {
-    let (archive_path, _, _, _) = ensure_release_cached(&state.cache_dir, &release).await?;
+    let (archive_path, _, _, _) =
+        ensure_release_cached_with_client(&state.http_client, &state.cache_dir, &release).await?;
     let logger = state.logger.clone();
     tokio::task::spawn_blocking(move || {
         let mount = std::path::Path::new(&usb_mount);
@@ -326,7 +321,8 @@ pub async fn prepare_cic_usb_cmd(
     uninstall_mode: bool,
     state: State<'_, AppState>,
 ) -> Result<OperationResult, String> {
-    let (archive_path, _, _, _) = ensure_release_cached(&state.cache_dir, &release).await?;
+    let (archive_path, _, _, _) =
+        ensure_release_cached_with_client(&state.http_client, &state.cache_dir, &release).await?;
     let logger = state.logger.clone();
     tokio::task::spawn_blocking(move || {
         let mount = std::path::Path::new(&usb_mount);
@@ -378,7 +374,7 @@ pub async fn write_nbt_ssh_usb_cmd(
 
 #[tauri::command]
 pub async fn launch_bavarian_ssh_cmd(state: State<'_, AppState>) -> Result<OperationResult, String> {
-    launch_bavarian_ssh_client(&state.tools_dir, &state.logger).await
+    launch_bavarian_ssh_client(&state.http_client, &state.tools_dir, &state.logger).await
 }
 
 #[tauri::command]
@@ -386,5 +382,11 @@ pub async fn launch_xayanix_evo_ssh_cmd(
     gateway_override: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<OperationResult, String> {
-    launch_xayanix_evo_ssh_unlocker(&state.tools_dir, gateway_override.as_deref(), &state.logger).await
+    launch_xayanix_evo_ssh_unlocker(
+        &state.http_client,
+        &state.tools_dir,
+        gateway_override.as_deref(),
+        &state.logger,
+    )
+    .await
 }

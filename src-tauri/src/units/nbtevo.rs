@@ -8,12 +8,13 @@
 //! Settings and Android Auto at a time), pre-install backups, POSIX `cksum` verified uploads,
 //! and post-install verification.
 
-use crate::core::archive::{extract_archive_by_name, extract_zip_bytes, ArchiveEntry};
+use crate::core::archive::{extract_archive_from_path, ArchiveEntry};
+use crate::core::http::sha256_hex;
 use crate::core::logger::Logger;
 use crate::core::ssh::{posix_cksum, SshAuth, SshSession};
 use crate::releases::catalog::UnitFamily;
-use crate::units::{probe_ssh_unit, OperationResult, SshConnectionParams};
-use sha2::{Digest, Sha256};
+use crate::units::{probe_ssh_unit, safe_segment, OperationResult, SshConnectionParams};
+use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -125,20 +126,6 @@ struct AaUnitState {
     carplay_wifi: bool,
 }
 
-fn sha256_hex(data: &[u8]) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(data);
-    hex::encode(hasher.finalize())
-}
-
-fn safe_name(s: &str) -> bool {
-    !s.is_empty()
-        && s != "."
-        && s != ".."
-        && s.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
-}
-
 fn now_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -192,7 +179,7 @@ fn supported_as(table: &[(String, String, String)], hmi: &str, conn: &str) -> Op
                     _ => false,
                 })
         })
-        .filter(|n| safe_name(n))
+        .filter(|n| safe_segment(n))
         .map(String::from)
 }
 
@@ -200,25 +187,6 @@ fn on_unit_cpa_cmd(on_prefix: &str, args: &str) -> String {
     format!(
         "{on_prefix}/bin/ksh -c '/bin/sh {CPA_STAGE}/{CPA_SCRIPT} {args} > {CPA_STAGE}/run.log 2>&1 < /dev/null; R=$?; cat {CPA_STAGE}/run.log; exit $R'"
     )
-}
-
-fn extract_entries_from_path(archive_path: &Path) -> Result<Vec<ArchiveEntry>, String> {
-    let bytes = std::fs::read(archive_path)
-        .map_err(|e| format!("Cannot read archive {}: {e}", archive_path.display()))?;
-    let filename = archive_path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("archive.zip");
-    extract_entries_from_bytes(filename, &bytes)
-}
-
-fn extract_entries_from_bytes(filename: &str, bytes: &[u8]) -> Result<Vec<ArchiveEntry>, String> {
-    let lower = filename.to_ascii_lowercase();
-    if lower.ends_with(".nbtpkg") {
-        extract_zip_bytes(bytes)
-    } else {
-        extract_archive_by_name(filename, bytes)
-    }
 }
 
 /// Validates and parses a `nbtevo_carplay_adv` (`st1ng/nbtevo-carplay-advanced`) archive.
@@ -282,7 +250,7 @@ fn parse_carplay_adv_entries(entries: Vec<ArchiveEntry>) -> Result<CarPlayAdvRel
             continue;
         }
 
-        if !rel.split('/').all(safe_name) {
+        if !rel.split('/').all(safe_segment) {
             return Err(format!(
                 "Refused, nothing sent: unsafe file name in package: {}",
                 entry.path
@@ -348,19 +316,21 @@ fn parse_aa_entries(entries: Vec<ArchiveEntry>) -> Result<AaRelease, String> {
         }
     };
 
-    let find = |rel: &str| -> Option<&[u8]> {
+    let mut by_path: HashMap<String, Vec<u8>> = entries
+        .into_iter()
+        .map(|e| (e.path, e.data))
+        .collect();
+
+    let mut take = |rel: &str| -> Option<Vec<u8>> {
         let target = match &prefix {
             Some(p) => format!("{p}{rel}"),
             None => rel.to_string(),
         };
-        entries
-            .iter()
-            .find(|e| e.path == target)
-            .map(|e| e.data.as_slice())
+        by_path.remove(&target)
     };
 
-    let manifest_bytes = find("manifest.json").ok_or_else(|| bad("has no manifest.json".into()))?;
-    let manifest: serde_json::Value = serde_json::from_slice(manifest_bytes)
+    let manifest_bytes = take("manifest.json").ok_or_else(|| bad("has no manifest.json".into()))?;
+    let manifest: serde_json::Value = serde_json::from_slice(&manifest_bytes)
         .map_err(|_| bad("has an unreadable manifest.json".into()))?;
 
     let want_sha = |path: &str| -> Option<String> {
@@ -374,28 +344,28 @@ fn parse_aa_entries(entries: Vec<ArchiveEntry>) -> Result<AaRelease, String> {
     let mut bins = Vec::with_capacity(AA_BINS.len());
     for name in AA_BINS {
         let rel = format!("payload/{name}");
-        let data = find(&rel).ok_or_else(|| bad(format!("has no {rel}")))?;
-        if data.is_empty() || want_sha(&rel).as_deref() != Some(sha256_hex(data).as_str()) {
+        let data = take(&rel).ok_or_else(|| bad(format!("has no {rel}")))?;
+        if data.is_empty() || want_sha(&rel).as_deref() != Some(sha256_hex(&data).as_str()) {
             return Err(bad(format!("does not match its manifest checksum ({rel})")));
         }
-        bins.push((name.to_string(), data.to_vec()));
+        bins.push((name.to_string(), data));
     }
 
     let mut plugin = Vec::with_capacity(AA_PLUGIN_FILES.len());
     for name in AA_PLUGIN_FILES {
         let rel = format!("payload/plugin/{name}");
-        let data = find(&rel).ok_or_else(|| bad(format!("has no {rel}")))?;
-        if data.is_empty() || want_sha(&rel).as_deref() != Some(sha256_hex(data).as_str()) {
+        let data = take(&rel).ok_or_else(|| bad(format!("has no {rel}")))?;
+        if data.is_empty() || want_sha(&rel).as_deref() != Some(sha256_hex(&data).as_str()) {
             return Err(bad(format!("does not match its manifest checksum ({rel})")));
         }
-        plugin.push((name.to_string(), data.to_vec()));
+        plugin.push((name.to_string(), data));
     }
 
     Ok(AaRelease { bins, plugin })
 }
 
 fn validate_nbtevo_archive(package_id: &str, archive_path: &Path) -> Result<ValidatedArchive, String> {
-    let entries = extract_entries_from_path(archive_path)?;
+    let entries = extract_archive_from_path(archive_path)?;
     match package_id {
         "nbtevo_carplay_adv" => Ok(ValidatedArchive::CarPlayAdv(parse_carplay_adv_entries(entries)?)),
         "nbtevo_aa" => Ok(ValidatedArchive::Aa(parse_aa_entries(entries)?)),
@@ -408,16 +378,6 @@ enum ValidatedArchive {
     Aa(AaRelease),
 }
 
-fn ssh_auth_from_params(params: &SshConnectionParams) -> SshAuth {
-    SshAuth {
-        host: params.host.clone(),
-        port: params.port,
-        user: params.user.clone(),
-        password: params.password.clone(),
-        expected_host_key: params.expected_host_key.clone(),
-    }
-}
-
 async fn connect_and_probe_nbtevo(
     params: &SshConnectionParams,
     logger: &Logger,
@@ -426,7 +386,7 @@ async fn connect_and_probe_nbtevo(
         LOG_SRC,
         format!("Connecting to NBT EVO at {}:{}...", params.host, params.port),
     );
-    let session = SshSession::connect(&ssh_auth_from_params(params)).await?;
+    let session = SshSession::connect(&SshAuth::from(params)).await?;
     logger.info(
         LOG_SRC,
         format!(
@@ -567,7 +527,7 @@ async fn backup_cpa_files_locally(
         .stdout
         .lines()
         .map(str::trim)
-        .filter(|p| p.starts_with('/') && p[1..].split('/').all(safe_name))
+        .filter(|p| p.starts_with('/') && p[1..].split('/').all(safe_segment))
         .map(String::from)
         .collect();
 
@@ -578,24 +538,7 @@ async fn backup_cpa_files_locally(
         );
     }
 
-    let backup_dir = dirs::data_local_dir()
-        .unwrap_or_else(std::env::temp_dir)
-        .join("idrive-installer")
-        .join("backups");
-    std::fs::create_dir_all(&backup_dir)
-        .map_err(|e| format!("Cannot create backup directory {}: {e}", backup_dir.display()))?;
-    let backup_path = backup_dir.join(format!("nbtevo-backup-{}.zip", now_secs()));
-
-    let file = std::fs::File::create(&backup_path).map_err(|e| {
-        format!(
-            "Cannot create backup file {}: {e}. Nothing was written.",
-            backup_path.display()
-        )
-    })?;
-    let mut zip = zip::ZipWriter::new(file);
-    let opt = zip::write::SimpleFileOptions::default()
-        .compression_method(zip::CompressionMethod::Deflated);
-
+    let mut downloaded: Vec<(String, Vec<u8>)> = Vec::with_capacity(paths.len());
     for p in &paths {
         let data = session
             .download_bytes(&omap.remote_fs_path(p), Duration::from_secs(300))
@@ -603,25 +546,52 @@ async fn backup_cpa_files_locally(
             .map_err(|e| {
                 format!("Could not back up {p} from the head unit ({e}). Nothing was written.")
             })?;
-        zip.start_file(&p[1..], opt).map_err(|e| e.to_string())?;
-        zip.write_all(&data).map_err(|e| e.to_string())?;
+        downloaded.push((p[1..].to_string(), data));
     }
-    zip.finish().map_err(|e| {
-        format!(
-            "Cannot finalize backup {}: {e}. Nothing was written.",
-            backup_path.display()
-        )
-    })?;
+
+    let file_count = downloaded.len();
+    let backup_path = tokio::task::spawn_blocking(move || -> Result<PathBuf, String> {
+        let backup_dir = dirs::data_local_dir()
+            .unwrap_or_else(std::env::temp_dir)
+            .join("idrive-installer")
+            .join("backups");
+        std::fs::create_dir_all(&backup_dir)
+            .map_err(|e| format!("Cannot create backup directory {}: {e}", backup_dir.display()))?;
+        let backup_path = backup_dir.join(format!("nbtevo-backup-{}.zip", now_secs()));
+
+        let file = std::fs::File::create(&backup_path).map_err(|e| {
+            format!(
+                "Cannot create backup file {}: {e}. Nothing was written.",
+                backup_path.display()
+            )
+        })?;
+        let mut zip = zip::ZipWriter::new(file);
+        let opt = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+
+        for (rel, data) in downloaded {
+            zip.start_file(&rel, opt).map_err(|e| e.to_string())?;
+            zip.write_all(&data).map_err(|e| e.to_string())?;
+        }
+        zip.finish().map_err(|e| {
+            format!(
+                "Cannot finalize backup {}: {e}. Nothing was written.",
+                backup_path.display()
+            )
+        })?;
+        Ok(backup_path)
+    })
+    .await
+    .map_err(|e| format!("Backup zip task failed: {e}"))??;
 
     logger.info(
         LOG_SRC,
         format!(
-            "Saved local pre-install backup of {} head unit files to {}",
-            paths.len(),
+            "Saved local pre-install backup of {file_count} head unit files to {}",
             backup_path.display()
         ),
     );
-    Ok((backup_path, paths.len()))
+    Ok((backup_path, file_count))
 }
 
 async fn unstage_dir(session: &SshSession, omap: &OmapTarget, dir: &str) {
@@ -994,7 +964,7 @@ say "UNINSTALL_DONE"
 async fn read_aa_state(
     session: &SshSession,
     omap: &OmapTarget,
-    expected_files: Option<&[(String, Vec<u8>)]>,
+    expected_files: Option<&[(&str, &[u8])]>,
 ) -> Result<AaUnitState, String> {
     let cmd = omap.ksh_cmd(&format!(
         "[ -f {AA_APP}/nbt-aad ] && echo AA_BIN; \
@@ -1022,7 +992,7 @@ async fn read_aa_state(
     let files_match = expected_files.is_some_and(|files| {
         files.iter().all(|(name, data)| {
             sums.iter()
-                .any(|(crc, len, m)| m == name && *len == data.len() && *crc == posix_cksum(data))
+                .any(|(crc, len, m)| m == *name && *len == data.len() && *crc == posix_cksum(data))
         })
     });
     let same = has("AA_PF") && files_match;
@@ -1052,11 +1022,11 @@ async fn install_aa(
     logger: &Logger,
 ) -> Result<OperationResult, String> {
     let mut details = Vec::new();
-    let all_files: Vec<(String, Vec<u8>)> = rel
+    let all_files: Vec<(&str, &[u8])> = rel
         .bins
         .iter()
         .chain(rel.plugin.iter())
-        .cloned()
+        .map(|(name, data)| (name.as_str(), data.as_slice()))
         .collect();
 
     let state = read_aa_state(session, omap, Some(&all_files)).await?;
@@ -1239,7 +1209,11 @@ pub async fn install_nbtevo(
             archive_path.display()
         ),
     );
-    let validated = validate_nbtevo_archive(package_id, archive_path)?;
+    let pkg_owned = package_id.to_string();
+    let path_owned = archive_path.to_path_buf();
+    let validated = tokio::task::spawn_blocking(move || validate_nbtevo_archive(&pkg_owned, &path_owned))
+        .await
+        .map_err(|e| format!("Archive validation task failed: {e}"))??;
     logger.info(LOG_SRC, "Archive structure and integrity validated.");
 
     let (session, omap) = connect_and_probe_nbtevo(params, logger).await?;
@@ -1434,6 +1408,16 @@ async fn uninstall_carplay_adv(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::archive::{extract_archive_by_name, extract_zip_bytes};
+
+    fn extract_entries_from_bytes(filename: &str, bytes: &[u8]) -> Result<Vec<ArchiveEntry>, String> {
+        let lower = filename.to_ascii_lowercase();
+        if lower.ends_with(".nbtpkg") {
+            extract_zip_bytes(bytes)
+        } else {
+            extract_archive_by_name(filename, bytes)
+        }
+    }
 
     fn build_zip(files: &[(&str, &[u8])]) -> Vec<u8> {
         let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));

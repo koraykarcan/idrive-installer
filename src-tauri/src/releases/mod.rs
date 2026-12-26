@@ -1,10 +1,16 @@
 pub mod catalog;
 
-use crate::core::http::{build_http_client, download_verified, sha256_file};
+use crate::core::http::{build_http_client, download_verified_with_client, sha256_file};
 use catalog::{find_package, PackageCatalogItem};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tokio::sync::RwLock;
+
+const RELEASE_CACHE_TTL: Duration = Duration::from_secs(300);
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -37,7 +43,7 @@ pub struct ReleaseInfo {
     pub cached_path: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 struct GhRelease {
     tag_name: String,
     name: Option<String>,
@@ -49,12 +55,24 @@ struct GhRelease {
     assets: Vec<GhAsset>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 struct GhAsset {
     name: String,
     browser_download_url: String,
     size: u64,
     digest: Option<String>,
+}
+
+#[derive(Clone)]
+struct CachedRepoReleases {
+    etag: Option<String>,
+    fetched_at: Instant,
+    releases: Vec<GhRelease>,
+}
+
+#[derive(Clone, Default)]
+pub struct ReleaseCache {
+    inner: Arc<RwLock<HashMap<String, CachedRepoReleases>>>,
 }
 
 pub fn classify_channel(tag: &str, name: &str, prerelease: bool) -> ReleaseChannel {
@@ -130,8 +148,78 @@ pub fn cache_path_for(
     Ok(cache_root.join(pkg.id).join(safe_tag).join(safe_name))
 }
 
-/// Fetches releases from GitHub API (filtering by channel if requested) and merges offline cached releases.
-pub async fn list_releases(
+fn filter_gh_releases(
+    gh_releases: &[GhRelease],
+    pkg: &PackageCatalogItem,
+    cache_root: &Path,
+    package_id: &str,
+    include_stable: bool,
+    include_beta: bool,
+    include_prerelease: bool,
+) -> Result<Vec<ReleaseInfo>, String> {
+    let mut out = Vec::new();
+    for rel in gh_releases {
+        if rel.draft {
+            continue;
+        }
+        let display_name = rel
+            .name
+            .clone()
+            .unwrap_or_else(|| rel.tag_name.clone());
+        let channel = classify_channel(&rel.tag_name, &display_name, rel.prerelease);
+        let allowed = match channel {
+            ReleaseChannel::Stable => include_stable,
+            ReleaseChannel::Beta => include_beta,
+            ReleaseChannel::Prerelease => include_prerelease,
+        };
+        if !allowed {
+            continue;
+        }
+        let Some(asset) = pick_best_asset(pkg, &rel.assets) else {
+            continue;
+        };
+        let sha256 = asset
+            .digest
+            .as_deref()
+            .map(|d| d.trim().trim_start_matches("sha256:").to_ascii_lowercase())
+            .filter(|s| s.len() == 64);
+
+        let local = cache_path_for(cache_root, package_id, &rel.tag_name, &asset.name)?;
+        let cached = local.is_file();
+
+        out.push(ReleaseInfo {
+            package_id: package_id.to_string(),
+            repo: pkg.repo.to_string(),
+            tag_name: rel.tag_name.clone(),
+            name: display_name,
+            published_at: rel.published_at.clone().unwrap_or_default(),
+            channel,
+            html_url: rel.html_url.clone(),
+            notes: rel
+                .body
+                .as_deref()
+                .unwrap_or_default()
+                .chars()
+                .take(1200)
+                .collect(),
+            asset: ReleaseAssetInfo {
+                name: asset.name.clone(),
+                download_url: asset.browser_download_url.clone(),
+                size: asset.size,
+                sha256,
+            },
+            cached_locally: cached,
+            cached_path: cached.then(|| local.to_string_lossy().into_owned()),
+        });
+    }
+    Ok(out)
+}
+
+/// Fetches releases from GitHub API using a shared `reqwest::Client` and in-memory ETag/TTL cache,
+/// falling back to `scan_offline_cache` (via `spawn_blocking`) when offline.
+pub async fn list_releases_cached(
+    client: &reqwest::Client,
+    cache: &ReleaseCache,
     cache_root: &Path,
     package_id: &str,
     include_stable: bool,
@@ -141,77 +229,146 @@ pub async fn list_releases(
     let pkg = find_package(package_id)
         .ok_or_else(|| format!("Unknown package id: {package_id}"))?;
 
+    let (prev_etag, prev_releases) = {
+        let guard = cache.inner.read().await;
+        if let Some(entry) = guard.get(pkg.repo) {
+            if entry.fetched_at.elapsed() < RELEASE_CACHE_TTL {
+                let out = filter_gh_releases(
+                    &entry.releases,
+                    pkg,
+                    cache_root,
+                    package_id,
+                    include_stable,
+                    include_beta,
+                    include_prerelease,
+                )?;
+                return Ok((out, false));
+            }
+            (entry.etag.clone(), Some(entry.releases.clone()))
+        } else {
+            (None, None)
+        }
+    };
+
     let url = format!("https://api.github.com/repos/{}/releases?per_page=40", pkg.repo);
-    let client = build_http_client()?;
-    let online_result = client
+    let mut req = client
         .get(&url)
-        .header("Accept", "application/vnd.github+json")
-        .send()
-        .await;
+        .header("Accept", "application/vnd.github+json");
+    if let Some(etag) = prev_etag.as_deref() {
+        req = req.header("If-None-Match", etag);
+    }
 
-    let mut out = Vec::new();
-    let mut offline_mode = false;
-
-    match online_result {
+    match req.send().await {
+        Ok(resp) if resp.status() == reqwest::StatusCode::NOT_MODIFIED => {
+            if let Some(releases) = prev_releases {
+                let mut guard = cache.inner.write().await;
+                if let Some(entry) = guard.get_mut(pkg.repo) {
+                    entry.fetched_at = Instant::now();
+                }
+                drop(guard);
+                let out = filter_gh_releases(
+                    &releases,
+                    pkg,
+                    cache_root,
+                    package_id,
+                    include_stable,
+                    include_beta,
+                    include_prerelease,
+                )?;
+                return Ok((out, false));
+            }
+            // Fallback if cache entry disappeared concurrently
+            let cache_root_owned = cache_root.to_path_buf();
+            let out = tokio::task::spawn_blocking(move || scan_offline_cache(&cache_root_owned, pkg))
+                .await
+                .map_err(|e| format!("Offline cache scan failed: {e}"))?;
+            Ok((out, true))
+        }
         Ok(resp) if resp.status().is_success() => {
+            let etag = resp
+                .headers()
+                .get(reqwest::header::ETAG)
+                .and_then(|v| v.to_str().ok())
+                .map(|s| s.to_string());
             let gh_releases: Vec<GhRelease> = resp
                 .json()
                 .await
                 .map_err(|e| format!("Invalid GitHub API response for {}: {e}", pkg.repo))?;
 
-            for rel in gh_releases {
-                if rel.draft {
-                    continue;
-                }
-                let display_name = rel.name.unwrap_or_else(|| rel.tag_name.clone());
-                let channel = classify_channel(&rel.tag_name, &display_name, rel.prerelease);
-                let allowed = match channel {
-                    ReleaseChannel::Stable => include_stable,
-                    ReleaseChannel::Beta => include_beta,
-                    ReleaseChannel::Prerelease => include_prerelease,
-                };
-                if !allowed {
-                    continue;
-                }
-                let Some(asset) = pick_best_asset(pkg, &rel.assets) else {
-                    continue;
-                };
-                let sha256 = asset
-                    .digest
-                    .as_deref()
-                    .map(|d| d.trim().trim_start_matches("sha256:").to_ascii_lowercase())
-                    .filter(|s| s.len() == 64);
+            let out = filter_gh_releases(
+                &gh_releases,
+                pkg,
+                cache_root,
+                package_id,
+                include_stable,
+                include_beta,
+                include_prerelease,
+            )?;
 
-                let local = cache_path_for(cache_root, package_id, &rel.tag_name, &asset.name)?;
-                let cached = local.is_file();
-
-                out.push(ReleaseInfo {
-                    package_id: package_id.to_string(),
-                    repo: pkg.repo.to_string(),
-                    tag_name: rel.tag_name,
-                    name: display_name,
-                    published_at: rel.published_at.unwrap_or_default(),
-                    channel,
-                    html_url: rel.html_url,
-                    notes: rel.body.unwrap_or_default().chars().take(1200).collect(),
-                    asset: ReleaseAssetInfo {
-                        name: asset.name.clone(),
-                        download_url: asset.browser_download_url.clone(),
-                        size: asset.size,
-                        sha256,
-                    },
-                    cached_locally: cached,
-                    cached_path: cached.then(|| local.to_string_lossy().into_owned()),
-                });
+            let mut guard = cache.inner.write().await;
+            guard.insert(
+                pkg.repo.to_string(),
+                CachedRepoReleases {
+                    etag,
+                    fetched_at: Instant::now(),
+                    releases: gh_releases,
+                },
+            );
+            Ok((out, false))
+        }
+        Ok(resp)
+            if resp.status() == reqwest::StatusCode::FORBIDDEN
+                || resp.status() == reqwest::StatusCode::TOO_MANY_REQUESTS =>
+        {
+            let remaining = resp
+                .headers()
+                .get("x-ratelimit-remaining")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("");
+            if remaining == "0" || resp.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
+                Err(format!(
+                    "GitHub API rate limit exceeded (HTTP {}) for {}. Wait a few minutes or use previously cached offline packages.",
+                    resp.status().as_u16(),
+                    pkg.repo
+                ))
+            } else {
+                Err(format!(
+                    "GitHub API returned HTTP {} (rate limit or access denied) for {}.",
+                    resp.status().as_u16(),
+                    pkg.repo
+                ))
             }
         }
         _ => {
-            offline_mode = true;
-            out = scan_offline_cache(cache_root, pkg);
+            let cache_root_owned = cache_root.to_path_buf();
+            let out = tokio::task::spawn_blocking(move || scan_offline_cache(&cache_root_owned, pkg))
+                .await
+                .map_err(|e| format!("Offline cache scan failed: {e}"))?;
+            Ok((out, true))
         }
     }
+}
 
-    Ok((out, offline_mode))
+/// Fetches releases from GitHub API (filtering by channel if requested) and merges offline cached releases.
+pub async fn list_releases(
+    cache_root: &Path,
+    package_id: &str,
+    include_stable: bool,
+    include_beta: bool,
+    include_prerelease: bool,
+) -> Result<(Vec<ReleaseInfo>, bool), String> {
+    let client = build_http_client()?;
+    let cache = ReleaseCache::default();
+    list_releases_cached(
+        &client,
+        &cache,
+        cache_root,
+        package_id,
+        include_stable,
+        include_beta,
+        include_prerelease,
+    )
+    .await
 }
 
 fn scan_offline_cache(cache_root: &Path, pkg: &PackageCatalogItem) -> Vec<ReleaseInfo> {
@@ -263,9 +420,10 @@ fn scan_offline_cache(cache_root: &Path, pkg: &PackageCatalogItem) -> Vec<Releas
     found
 }
 
-/// Ensures a release asset is downloaded and SHA-256 verified in the local cache.
+/// Ensures a release asset is downloaded and SHA-256 verified in the local cache using a shared client.
 /// Returns `(path, actual_sha256, from_cache, digest_verified)`.
-pub async fn ensure_release_cached(
+pub async fn ensure_release_cached_with_client(
+    client: &reqwest::Client,
     cache_root: &Path,
     release: &ReleaseInfo,
 ) -> Result<(PathBuf, String, bool, bool), String> {
@@ -273,8 +431,15 @@ pub async fn ensure_release_cached(
         .ok_or_else(|| format!("Unknown package id: {}", release.package_id))?;
     let dest = cache_path_for(cache_root, &release.package_id, &release.tag_name, &release.asset.name)?;
     if release.asset.download_url.is_empty() {
-        if dest.is_file() {
-            let hash = sha256_file(&dest)?;
+        if tokio::fs::metadata(&dest)
+            .await
+            .map(|m| m.is_file())
+            .unwrap_or(false)
+        {
+            let dest_clone = dest.clone();
+            let hash = tokio::task::spawn_blocking(move || sha256_file(&dest_clone))
+                .await
+                .map_err(|e| format!("SHA-256 verification task failed: {e}"))??;
             return Ok((dest, hash, true, release.asset.sha256.is_some()));
         }
         return Err("Offline mode: package is not cached locally.".into());
@@ -287,9 +452,24 @@ pub async fn ensure_release_cached(
         ));
     }
     let has_expected_digest = release.asset.sha256.is_some();
-    let (path, sha, from_cache) =
-        download_verified(&release.asset.download_url, &dest, release.asset.sha256.as_deref()).await?;
+    let (path, sha, from_cache) = download_verified_with_client(
+        client,
+        &release.asset.download_url,
+        &dest,
+        release.asset.sha256.as_deref(),
+    )
+    .await?;
     Ok((path, sha, from_cache, has_expected_digest))
+}
+
+/// Ensures a release asset is downloaded and SHA-256 verified in the local cache.
+/// Returns `(path, actual_sha256, from_cache, digest_verified)`.
+pub async fn ensure_release_cached(
+    cache_root: &Path,
+    release: &ReleaseInfo,
+) -> Result<(PathBuf, String, bool, bool), String> {
+    let client = build_http_client()?;
+    ensure_release_cached_with_client(&client, cache_root, release).await
 }
 
 #[cfg(test)]

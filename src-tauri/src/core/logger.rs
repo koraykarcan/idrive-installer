@@ -1,22 +1,33 @@
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
-use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::fmt::Write as FmtWrite;
+use std::fs::{self, File, OpenOptions};
+use std::io::Write as IoWrite;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter};
 
 const MAX_LOG_ENTRIES: usize = 5000;
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum LogLevel {
     Info,
     Warn,
     Error,
     Success,
-    Debug,
+}
+
+impl LogLevel {
+    fn as_upper_str(self) -> &'static str {
+        match self {
+            LogLevel::Info => "INFO",
+            LogLevel::Warn => "WARN",
+            LogLevel::Error => "ERROR",
+            LogLevel::Success => "SUCCESS",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -27,9 +38,14 @@ pub struct LogEntry {
     pub message: String,
 }
 
+struct LoggerInner {
+    entries: VecDeque<LogEntry>,
+    file: Option<File>,
+}
+
 #[derive(Clone)]
 pub struct Logger {
-    entries: Arc<Mutex<VecDeque<LogEntry>>>,
+    inner: Arc<Mutex<LoggerInner>>,
     file_path: Arc<PathBuf>,
     app: Arc<Mutex<Option<AppHandle>>>,
 }
@@ -39,8 +55,16 @@ impl Logger {
         let _ = fs::create_dir_all(&log_dir);
         let stamp = Utc::now().format("%Y%m%d-%H%M%S");
         let file_path = log_dir.join(format!("idrive-installer-{stamp}.log"));
+        let file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&file_path)
+            .ok();
         Self {
-            entries: Arc::new(Mutex::new(VecDeque::with_capacity(512))),
+            inner: Arc::new(Mutex::new(LoggerInner {
+                entries: VecDeque::with_capacity(512),
+                file,
+            })),
             file_path: Arc::new(file_path),
             app: Arc::new(Mutex::new(None)),
         }
@@ -60,20 +84,21 @@ impl Logger {
             message: message.into(),
         };
 
-        if let Ok(mut f) = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&*self.file_path)
-        {
-            let lvl = format!("{:?}", entry.level).to_uppercase();
-            let _ = writeln!(f, "[{}] [{}] [{}] {}", entry.timestamp, lvl, entry.source, entry.message);
-        }
-
-        if let Ok(mut guard) = self.entries.lock() {
-            if guard.len() >= MAX_LOG_ENTRIES {
-                guard.pop_front();
+        if let Ok(mut guard) = self.inner.lock() {
+            if let Some(f) = guard.file.as_mut() {
+                let _ = writeln!(
+                    f,
+                    "[{}] [{}] [{}] {}",
+                    entry.timestamp,
+                    entry.level.as_upper_str(),
+                    entry.source,
+                    entry.message
+                );
             }
-            guard.push_back(entry.clone());
+            if guard.entries.len() >= MAX_LOG_ENTRIES {
+                guard.entries.pop_front();
+            }
+            guard.entries.push_back(entry.clone());
         }
 
         if let Ok(guard) = self.app.lock() {
@@ -100,15 +125,15 @@ impl Logger {
     }
 
     pub fn snapshot(&self) -> Vec<LogEntry> {
-        self.entries
+        self.inner
             .lock()
-            .map(|g| g.iter().cloned().collect())
+            .map(|g| g.entries.iter().cloned().collect())
             .unwrap_or_default()
     }
 
     pub fn clear(&self) {
-        if let Ok(mut g) = self.entries.lock() {
-            g.clear();
+        if let Ok(mut g) = self.inner.lock() {
+            g.entries.clear();
         }
     }
 
@@ -117,10 +142,19 @@ impl Logger {
     }
 
     pub fn export_text(&self) -> String {
-        let mut out = String::new();
-        for e in self.snapshot() {
-            let lvl = format!("{:?}", e.level).to_uppercase();
-            out.push_str(&format!("[{}] [{}] [{}] {}\n", e.timestamp, lvl, e.source, e.message));
+        let Ok(guard) = self.inner.lock() else {
+            return String::new();
+        };
+        let mut out = String::with_capacity(guard.entries.len().saturating_mul(96));
+        for e in &guard.entries {
+            let _ = writeln!(
+                out,
+                "[{}] [{}] [{}] {}",
+                e.timestamp,
+                e.level.as_upper_str(),
+                e.source,
+                e.message
+            );
         }
         out
     }

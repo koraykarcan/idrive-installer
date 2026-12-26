@@ -1,15 +1,9 @@
 import {
   clearEl,
   discoverUnits,
-  downloadRelease,
-  ejectUsbDrive,
   el,
-  fetchReleases,
-  formatBytes,
   formatError,
   installSshPackage,
-  listUsbDrives,
-  openExternalUrl,
   prepareNbtUsb,
   probeUnit,
   rebootUnit,
@@ -17,18 +11,28 @@ import {
   type DiscoveredUnit,
   type OperationResult,
   type PackageCatalogItem,
-  type ReleaseChannel,
-  type ReleaseInfo,
   type SshConnectionParams,
   type UnitFamily,
   type UnitProbeResult,
-  type UsbDrive,
 } from "../api";
+import { renderOperationBanner, renderSafetyBanner } from "../components/banners";
+import {
+  createReleasePickerState,
+  loadReleasesForState,
+  renderReleasePickerCard,
+  type ReleasePickerState,
+} from "../components/releasePicker";
+import {
+  appendUsbPicker,
+  createUsbPickerState,
+  loadUsbDrivesForState,
+  type UsbPickerState,
+} from "../components/usbPicker";
 import { t } from "../i18n";
 
 export type SshUnitFamily = Exclude<UnitFamily, "cic">;
 
-export interface UnitViewState {
+export interface UnitViewState extends ReleasePickerState, UsbPickerState {
   unit: SshUnitFamily;
 
   // Step 1: Discover & Connect (password kept in memory only, never stored/logged)
@@ -49,29 +53,11 @@ export interface UnitViewState {
   probeResult: UnitProbeResult | null;
   probeError: string | null;
 
-  // Step 3: Package & Release
-  selectedPackageId: string;
+  // Step 3: Transport mode (nbt_valinet)
   transportMode: "ssh" | "usb";
-  includeStable: boolean;
-  includeBeta: boolean;
-  includePrerelease: boolean;
-  loadingReleases: boolean;
-  releasesLoadedForPkg: string | null;
-  releasesOffline: boolean;
-  releases: ReleaseInfo[];
-  releasesError: string | null;
-  selectedReleaseTag: string | null;
-  downloadingTag: string | null;
-  downloadMessage: string | null;
-  downloadError: string | null;
 
-  // Step 4: Actions + USB (for nbt_valinet)
+  // Step 4: Actions
   riskAccepted: boolean;
-  usbDrives: UsbDrive[];
-  usbLoading: boolean;
-  usbLoadedOnce: boolean;
-  selectedUsbMount: string | null;
-  usbEjecting: boolean;
   busyAction: "install" | "uninstall" | "reboot" | "usb" | null;
   opResult: OperationResult | null;
   opError: string | null;
@@ -82,12 +68,14 @@ export function createUnitViewState(
   defaultPackageId: string
 ): UnitViewState {
   return {
+    ...createReleasePickerState(defaultPackageId),
+    ...createUsbPickerState(),
     unit,
     discovering: false,
     discoveredUnits: [],
     discoverError: null,
     host: "169.254.199.99",
-    port: unit === "entrynav2" ? 22 : 22,
+    port: 22,
     user: "root",
     password: "",
     expectedHostKey: "",
@@ -99,53 +87,13 @@ export function createUnitViewState(
     probeResult: null,
     probeError: null,
 
-    selectedPackageId: defaultPackageId,
     transportMode: "ssh",
-    includeStable: true,
-    includeBeta: true,
-    includePrerelease: false,
-    loadingReleases: false,
-    releasesLoadedForPkg: null,
-    releasesOffline: false,
-    releases: [],
-    releasesError: null,
-    selectedReleaseTag: null,
-    downloadingTag: null,
-    downloadMessage: null,
-    downloadError: null,
 
     riskAccepted: false,
-    usbDrives: [],
-    usbLoading: false,
-    usbLoadedOnce: false,
-    selectedUsbMount: null,
-    usbEjecting: false,
     busyAction: null,
     opResult: null,
     opError: null,
   };
-}
-
-function channelLabel(ch: ReleaseChannel): string {
-  switch (ch) {
-    case "stable":
-      return t("badgeStable");
-    case "beta":
-      return t("badgeBeta");
-    case "prerelease":
-      return t("badgePrerelease");
-  }
-}
-
-function channelBadgeClass(ch: ReleaseChannel): string {
-  switch (ch) {
-    case "stable":
-      return "badge badge-success";
-    case "beta":
-      return "badge badge-beta";
-    case "prerelease":
-      return "badge badge-warn";
-  }
 }
 
 function extractHostKeyFingerprint(errMsg: string): string | null {
@@ -210,76 +158,31 @@ export function renderUnitView(
   const supportsUsb = activePkg?.transport === "ssh_or_usb";
   const useUsbMode = supportsUsb && state.transportMode === "usb";
 
-  const loadReleasesForCurrent = async (): Promise<void> => {
-    if (!state.selectedPackageId) return;
-    state.loadingReleases = true;
-    state.releasesError = null;
-    state.downloadMessage = null;
-    state.downloadError = null;
-    rerender();
-    try {
-      const resp = await fetchReleases(
-        state.selectedPackageId,
-        state.includeStable,
-        state.includeBeta,
-        state.includePrerelease
-      );
-      state.releases = resp.releases;
-      state.releasesOffline = resp.offline;
-      state.releasesLoadedForPkg = state.selectedPackageId;
-      if (
-        !state.selectedReleaseTag ||
-        !state.releases.some((r) => r.tag_name === state.selectedReleaseTag)
-      ) {
-        state.selectedReleaseTag = state.releases[0]?.tag_name ?? null;
-      }
-    } catch (err) {
-      state.releasesError = formatError(err);
-    } finally {
-      state.loadingReleases = false;
-      rerender();
-    }
-  };
-
-  const loadUsbDrives = async (): Promise<void> => {
-    state.usbLoading = true;
-    rerender();
-    try {
-      state.usbDrives = await listUsbDrives();
-      state.usbLoadedOnce = true;
-      if (
-        state.selectedUsbMount &&
-        !state.usbDrives.some((d) => d.mount_point === state.selectedUsbMount)
-      ) {
-        state.selectedUsbMount = null;
-      }
-      if (!state.selectedUsbMount) {
-        const fat = state.usbDrives.find((d) => d.is_fat32);
-        if (fat) state.selectedUsbMount = fat.mount_point;
-      }
-    } catch (err) {
-      state.opError = formatError(err);
-    } finally {
-      state.usbLoading = false;
-      rerender();
-    }
-  };
-
   if (
     state.selectedPackageId &&
-    state.releasesLoadedForPkg !== state.selectedPackageId &&
-    !state.loadingReleases
+    state.releasesLoadedForPkg !== state.selectedPackageId
   ) {
     state.releasesLoadedForPkg = state.selectedPackageId;
-    void loadReleasesForCurrent();
+    void loadReleasesForState(state, { rerender });
   }
 
   if (useUsbMode && !state.usbLoadedOnce && !state.usbLoading) {
     state.usbLoadedOnce = true;
-    void loadUsbDrives();
+    void loadUsbDrivesForState(state, {
+      onError: (msg) => {
+        state.opError = msg;
+      },
+      rerender,
+    });
   }
 
   const root = el("div", { className: "view-container" });
+
+  // Callbacks registered by Step 2 and Step 4 so host/port edits sync UI in place
+  const syncProbeListeners: Array<() => void> = [];
+  const notifyProbeStateChanged = (): void => {
+    for (const fn of syncProbeListeners) fn();
+  };
 
   // View Header
   const hdr = unitHeaderTexts(state.unit);
@@ -296,13 +199,7 @@ export function renderUnitView(
     ])
   );
 
-  // Car Safety Banner
-  root.appendChild(
-    el("div", { className: "banner banner-warn" }, [
-      el("div", { className: "banner-title", text: t("safetyTitle") }),
-      el("div", { text: t("safetyBody") }),
-    ])
-  );
+  root.appendChild(renderSafetyBanner());
 
   // =========================================================================
   // STEP 1: Find & Connect
@@ -408,6 +305,7 @@ export function renderUnitView(
   hostInput.addEventListener("input", () => {
     state.host = hostInput.value;
     state.probeResult = null;
+    notifyProbeStateChanged();
   });
   formGrid.appendChild(
     el("div", { className: "field" }, [
@@ -426,27 +324,32 @@ export function renderUnitView(
       value: String(state.port),
     },
   });
-  portInput.addEventListener("input", () => {
-    const parsed = Number.parseInt(portInput.value, 10);
-    if (!Number.isNaN(parsed) && parsed > 0 && parsed <= 65535) {
-      state.port = parsed;
-      state.probeResult = null;
-    }
-  });
   const port22Btn = el("button", {
     className: state.port === 22 ? "btn btn-sm btn-primary" : "btn btn-sm",
     text: "22",
     attrs: { type: "button" },
   });
-  port22Btn.addEventListener("click", () => {
-    state.port = 22;
-    state.probeResult = null;
-    rerender();
-  });
   const port31Btn = el("button", {
     className: state.port === 31 ? "btn btn-sm btn-primary" : "btn btn-sm",
     text: "31",
     attrs: { type: "button" },
+  });
+  portInput.addEventListener("input", () => {
+    const parsed = Number.parseInt(portInput.value, 10);
+    if (!Number.isNaN(parsed) && parsed > 0 && parsed <= 65535) {
+      state.port = parsed;
+      state.probeResult = null;
+      port22Btn.className =
+        state.port === 22 ? "btn btn-sm btn-primary" : "btn btn-sm";
+      port31Btn.className =
+        state.port === 31 ? "btn btn-sm btn-primary" : "btn btn-sm";
+      notifyProbeStateChanged();
+    }
+  });
+  port22Btn.addEventListener("click", () => {
+    state.port = 22;
+    state.probeResult = null;
+    rerender();
   });
   port31Btn.addEventListener("click", () => {
     state.port = 31;
@@ -544,7 +447,10 @@ export function renderUnitView(
     const acceptBtn = el("button", {
       className: "btn btn-sm btn-primary",
       text: t("tofuAcceptBtn"),
-      attrs: { type: "button", style: "align-self: flex-start; margin-top: 6px;" },
+      attrs: {
+        type: "button",
+        style: "align-self: flex-start; margin-top: 6px;",
+      },
     });
     acceptBtn.addEventListener("click", () => {
       state.expectedHostKey = state.tofuCandidateKey ?? "";
@@ -595,25 +501,26 @@ export function renderUnitView(
     }
   });
 
-  const probeBadge = state.probeResult
-    ? el("span", {
-        className: state.probeResult.matches_expected
-          ? "badge badge-success"
-          : "badge badge-danger",
-        text: state.probeResult.matches_expected
-          ? t("badgeMatch")
-          : t("badgeMismatch"),
-      })
-    : null;
+  const probeTitleRow = el("div", { className: "btn-row" }, [
+    el("h2", { className: "card-title", text: t("step2Title") }),
+  ]);
+  const probeBadgeSlot = el("span", {
+    className: state.probeResult?.matches_expected
+      ? "badge badge-success"
+      : "badge badge-danger",
+    text: state.probeResult
+      ? state.probeResult.matches_expected
+        ? t("badgeMatch")
+        : t("badgeMismatch")
+      : "",
+  });
+  if (!state.probeResult) {
+    probeBadgeSlot.style.display = "none";
+  }
+  probeTitleRow.appendChild(probeBadgeSlot);
 
   step2.appendChild(
-    el("div", { className: "card-header" }, [
-      el("div", { className: "btn-row" }, [
-        el("h2", { className: "card-title", text: t("step2Title") }),
-        probeBadge,
-      ]),
-      probeBtn,
-    ])
+    el("div", { className: "card-header" }, [probeTitleRow, probeBtn])
   );
 
   if (state.probeError) {
@@ -622,14 +529,31 @@ export function renderUnitView(
     );
   }
 
-  if (!state.probeResult) {
-    step2.appendChild(
-      el("div", { className: "field-hint", text: t("probeNotRun") })
-    );
-  } else {
+  const probeBody = el("div", {
+    attrs: { style: "display: flex; flex-direction: column; gap: 14px;" },
+  });
+
+  const renderProbeBody = (): void => {
+    clearEl(probeBody);
+    if (!state.probeResult) {
+      probeBadgeSlot.style.display = "none";
+      probeBody.appendChild(
+        el("div", { className: "field-hint", text: t("probeNotRun") })
+      );
+      return;
+    }
+
     const p = state.probeResult;
+    probeBadgeSlot.style.display = "";
+    probeBadgeSlot.className = p.matches_expected
+      ? "badge badge-success"
+      : "badge badge-danger";
+    probeBadgeSlot.textContent = p.matches_expected
+      ? t("badgeMatch")
+      : t("badgeMismatch");
+
     if (!p.matches_expected) {
-      step2.appendChild(
+      probeBody.appendChild(
         el("div", {
           className: "banner banner-danger",
           text: t("probeMismatchBlock"),
@@ -637,7 +561,7 @@ export function renderUnitView(
       );
     }
 
-    step2.appendChild(
+    probeBody.appendChild(
       el("div", { className: "kv-grid" }, [
         el("div", { className: "kv-item" }, [
           el("span", { className: "kv-label", text: t("probeDetected") }),
@@ -682,95 +606,58 @@ export function renderUnitView(
     );
 
     if (p.warnings.length > 0) {
-      step2.appendChild(
+      probeBody.appendChild(
         el("div", {
           className: "banner banner-warn",
           text: p.warnings.join("\n"),
         })
       );
     }
-  }
+  };
+
+  renderProbeBody();
+  step2.appendChild(probeBody);
+
+  syncProbeListeners.push(() => {
+    probeBtn.disabled = state.probing || !state.host.trim();
+    renderProbeBody();
+  });
 
   root.appendChild(step2);
 
   // =========================================================================
   // STEP 3: Package & Release Selection
   // =========================================================================
-  const step3 = el("section", { className: "card" });
-  const refreshRelBtn = el("button", {
-    className: "btn btn-sm",
-    text: state.loadingReleases
-      ? t("loadingReleases")
-      : t("refreshReleasesBtn"),
-    attrs: { type: "button" },
-  });
-  refreshRelBtn.disabled = state.loadingReleases;
-  refreshRelBtn.addEventListener("click", () => void loadReleasesForCurrent());
-
-  step3.appendChild(
-    el("div", { className: "card-header" }, [
-      el("h2", { className: "card-title", text: t("step3Title") }),
-      refreshRelBtn,
-    ])
-  );
-
-  // Package selector cards
-  if (unitPackages.length > 0) {
-    const pkgGrid = el("div", { className: "pkg-tabs" });
-    for (const pkg of unitPackages) {
-      const isSelected = pkg.id === state.selectedPackageId;
-      const btn = el(
-        "button",
-        {
-          className: `pkg-tab${isSelected ? " active" : ""}`,
-          attrs: { type: "button", "aria-pressed": String(isSelected) },
-        },
-        [
-          el("span", { className: "pkg-tab-name", text: pkg.name }),
-          el("span", {
-            className: "pkg-tab-meta mono",
-            text: `${pkg.repo} • ${pkg.license}`,
-          }),
-        ]
-      );
-      btn.addEventListener("click", () => {
-        if (state.selectedPackageId === pkg.id) return;
-        state.selectedPackageId = pkg.id;
-        state.releasesLoadedForPkg = null;
-        state.releases = [];
-        state.selectedReleaseTag = null;
-        if (pkg.transport !== "ssh_or_usb") {
-          state.transportMode = "ssh";
-        }
+  const { card: step3, selectedRelease } = renderReleasePickerCard(state, {
+    title: t("step3Title"),
+    packages: unitPackages,
+    showPublishedDate: true,
+    onPackageSelected: (pkg) => {
+      if (pkg.transport !== "ssh_or_usb") {
+        state.transportMode = "ssh";
+      }
+    },
+    extraControlsAfterPackages: () => {
+      if (!supportsUsb) return null;
+      const sshRadio = el("input", {
+        attrs: { type: "radio", name: `transport-${state.unit}`, value: "ssh" },
+      });
+      sshRadio.checked = state.transportMode === "ssh";
+      sshRadio.addEventListener("change", () => {
+        state.transportMode = "ssh";
         rerender();
       });
-      pkgGrid.appendChild(btn);
-    }
-    step3.appendChild(pkgGrid);
-  }
 
-  // Transport mode toggle for nbt_valinet (SSH vs USB)
-  if (supportsUsb) {
-    const sshRadio = el("input", {
-      attrs: { type: "radio", name: `transport-${state.unit}`, value: "ssh" },
-    });
-    sshRadio.checked = state.transportMode === "ssh";
-    sshRadio.addEventListener("change", () => {
-      state.transportMode = "ssh";
-      rerender();
-    });
+      const usbRadio = el("input", {
+        attrs: { type: "radio", name: `transport-${state.unit}`, value: "usb" },
+      });
+      usbRadio.checked = state.transportMode === "usb";
+      usbRadio.addEventListener("change", () => {
+        state.transportMode = "usb";
+        rerender();
+      });
 
-    const usbRadio = el("input", {
-      attrs: { type: "radio", name: `transport-${state.unit}`, value: "usb" },
-    });
-    usbRadio.checked = state.transportMode === "usb";
-    usbRadio.addEventListener("change", () => {
-      state.transportMode = "usb";
-      rerender();
-    });
-
-    step3.appendChild(
-      el("div", { className: "field" }, [
+      return el("div", { className: "field" }, [
         el("label", { text: t("transportLabel") }),
         el("div", { className: "checkbox-row" }, [
           el("label", { className: "checkbox-label" }, [
@@ -782,209 +669,10 @@ export function renderUnitView(
             t("transportUsb"),
           ]),
         ]),
-      ])
-    );
-  }
-
-  // Channel filters
-  const mkChannelCheck = (
-    label: string,
-    checked: boolean,
-    onChange: (val: boolean) => void
-  ): HTMLElement => {
-    const input = el("input", { attrs: { type: "checkbox" } });
-    input.checked = checked;
-    input.addEventListener("change", () => {
-      onChange(input.checked);
-      void loadReleasesForCurrent();
-    });
-    return el("label", { className: "checkbox-label" }, [input, label]);
-  };
-
-  step3.appendChild(
-    el("div", { className: "field" }, [
-      el("label", { text: t("channelsLabel") }),
-      el("div", { className: "checkbox-row" }, [
-        mkChannelCheck(t("channelStable"), state.includeStable, (v) => {
-          state.includeStable = v;
-        }),
-        mkChannelCheck(t("channelBeta"), state.includeBeta, (v) => {
-          state.includeBeta = v;
-        }),
-        mkChannelCheck(t("channelPrerelease"), state.includePrerelease, (v) => {
-          state.includePrerelease = v;
-        }),
-      ]),
-    ])
-  );
-
-  if (state.releasesOffline) {
-    step3.appendChild(
-      el("div", { className: "banner banner-info", text: t("offlineNotice") })
-    );
-  }
-
-  if (state.releasesError) {
-    step3.appendChild(
-      el("div", { className: "banner banner-danger", text: state.releasesError })
-    );
-  }
-
-  if (state.downloadMessage) {
-    step3.appendChild(
-      el("div", {
-        className: "banner banner-success",
-        text: state.downloadMessage,
-      })
-    );
-  }
-  if (state.downloadError) {
-    step3.appendChild(
-      el("div", {
-        className: "banner banner-danger",
-        text: state.downloadError,
-      })
-    );
-  }
-
-  // Release list
-  const selectedRelease =
-    state.releases.find((r) => r.tag_name === state.selectedReleaseTag) ?? null;
-
-  if (state.loadingReleases) {
-    step3.appendChild(
-      el("div", { className: "field-hint", text: t("loadingReleases") })
-    );
-  } else if (state.releases.length === 0) {
-    step3.appendChild(
-      el("div", { className: "field-hint", text: t("noReleasesFound") })
-    );
-  } else {
-    const relList = el("div", { className: "item-list" });
-    for (const rel of state.releases) {
-      const isSelected = rel.tag_name === state.selectedReleaseTag;
-      const row = el("div", {
-        className: `list-row${isSelected ? " selected" : ""}`,
-      });
-
-      const titleLine = el("div", { className: "list-row-title" }, [
-        el("span", { text: `${rel.name || rel.tag_name} (${rel.tag_name})` }),
-        el("span", {
-          className: channelBadgeClass(rel.channel),
-          text: channelLabel(rel.channel),
-        }),
-        rel.cached_locally
-          ? el("span", {
-              className: "badge badge-success",
-              text: t("badgeCached"),
-            })
-          : null,
       ]);
-
-      const metaLine = el("div", {
-        className: "list-row-meta mono",
-        text: `${rel.asset.name} • ${formatBytes(rel.asset.size)}${
-          rel.published_at ? ` • ${rel.published_at.slice(0, 10)}` : ""
-        }`,
-      });
-
-      const actions = el("div", { className: "btn-row" });
-      const selectBtn = el("button", {
-        className: isSelected ? "btn btn-sm btn-primary" : "btn btn-sm",
-        text: t("useCandidate"),
-        attrs: { type: "button" },
-      });
-      selectBtn.addEventListener("click", () => {
-        state.selectedReleaseTag = rel.tag_name;
-        rerender();
-      });
-
-      const preDlBtn = el("button", {
-        className: "btn btn-sm",
-        text:
-          state.downloadingTag === rel.tag_name
-            ? t("downloading")
-            : t("preDownloadBtn"),
-        attrs: { type: "button" },
-      });
-      preDlBtn.disabled =
-        state.downloadingTag !== null ||
-        (rel.cached_locally && !rel.asset.download_url);
-      preDlBtn.addEventListener("click", async () => {
-        state.downloadingTag = rel.tag_name;
-        state.downloadMessage = null;
-        state.downloadError = null;
-        rerender();
-        try {
-          await downloadRelease(rel);
-          rel.cached_locally = true;
-          state.downloadMessage = `${t("downloadedOk")} (${rel.tag_name})`;
-        } catch (err) {
-          state.downloadError = formatError(err);
-        } finally {
-          state.downloadingTag = null;
-          rerender();
-        }
-      });
-
-      actions.appendChild(selectBtn);
-      actions.appendChild(preDlBtn);
-
-      row.appendChild(
-        el("div", { className: "list-row-main" }, [titleLine, metaLine])
-      );
-      row.appendChild(actions);
-      relList.appendChild(row);
-    }
-    step3.appendChild(relList);
-  }
-
-  // Selected Release Details (SHA-256 + plain-text notes)
-  if (selectedRelease) {
-    const detailsBox = el("div", { className: "kv-grid" }, [
-      el("div", { className: "kv-item field-full" }, [
-        el("span", { className: "kv-label", text: t("releaseSha") }),
-        el("span", {
-          className: "kv-value mono",
-          text: selectedRelease.asset.sha256 ?? "—",
-        }),
-      ]),
-      el("div", { className: "kv-item" }, [
-        el("span", { className: "kv-label", text: t("releaseSize") }),
-        el("span", {
-          className: "kv-value mono",
-          text: formatBytes(selectedRelease.asset.size),
-        }),
-      ]),
-      el("div", { className: "kv-item" }, [
-        el("span", { className: "kv-label", text: t("aboutRepo") }),
-        (() => {
-          const ghBtn = el("button", {
-            className: "btn btn-sm",
-            text: t("openOnGithub"),
-            attrs: { type: "button", style: "align-self: flex-start;" },
-          });
-          ghBtn.addEventListener("click", () => {
-            if (selectedRelease.html_url) {
-              void openExternalUrl(selectedRelease.html_url);
-            }
-          });
-          return ghBtn;
-        })(),
-      ]),
-    ]);
-    step3.appendChild(detailsBox);
-
-    step3.appendChild(
-      el("div", { className: "field" }, [
-        el("label", { text: t("releaseNotesTitle") }),
-        el("div", {
-          className: "notes-box",
-          text: selectedRelease.notes.trim() || t("noReleaseNotes"),
-        }),
-      ])
-    );
-  }
+    },
+    rerender,
+  });
 
   root.appendChild(step3);
 
@@ -1020,108 +708,18 @@ export function renderUnitView(
 
   if (useUsbMode) {
     // USB Stick Mode for valinet/nbt-aacp
-    const usbRefreshBtn = el("button", {
-      className: "btn btn-sm",
-      text: state.usbLoading ? t("usbScanning") : t("usbRefreshBtn"),
-      attrs: { type: "button" },
+    const selDrive = appendUsbPicker(step4, state, {
+      onResult: (res) => {
+        state.opResult = res;
+      },
+      onError: (msg) => {
+        state.opError = msg;
+      },
+      onClearError: () => {
+        state.opError = null;
+      },
+      rerender,
     });
-    usbRefreshBtn.disabled = state.usbLoading;
-    usbRefreshBtn.addEventListener("click", () => void loadUsbDrives());
-
-    step4.appendChild(
-      el("div", { className: "card-header" }, [
-        el("span", { className: "kv-label", text: t("usbTitle") }),
-        usbRefreshBtn,
-      ])
-    );
-
-    if (state.usbDrives.length === 0) {
-      step4.appendChild(
-        el("div", { className: "field-hint", text: t("usbEmpty") })
-      );
-    } else {
-      const usbList = el("div", { className: "item-list" });
-      for (const d of state.usbDrives) {
-        const isSel = state.selectedUsbMount === d.mount_point;
-        const row = el("div", {
-          className: `list-row${isSel ? " selected" : ""}`,
-        });
-        row.appendChild(
-          el("div", { className: "list-row-main" }, [
-            el("div", { className: "list-row-title" }, [
-              el("span", { text: d.label || d.mount_point }),
-              el("span", {
-                className: d.is_fat32
-                  ? "badge badge-success"
-                  : "badge badge-danger",
-                text: d.is_fat32
-                  ? t("badgeFat32")
-                  : `${t("badgeNotFat32")} (${d.filesystem})`,
-              }),
-            ]),
-            el("div", {
-              className: "list-row-meta mono",
-              text: `${d.mount_point} • ${formatBytes(d.size_bytes)}`,
-            }),
-          ])
-        );
-
-        const actions = el("div", { className: "btn-row" });
-        const selBtn = el("button", {
-          className: isSel ? "btn btn-sm btn-primary" : "btn btn-sm",
-          text: t("useCandidate"),
-          attrs: { type: "button" },
-        });
-        selBtn.addEventListener("click", () => {
-          state.selectedUsbMount = d.mount_point;
-          rerender();
-        });
-
-        const ejectBtn = el("button", {
-          className: "btn btn-sm",
-          text: state.usbEjecting ? t("usbEjecting") : t("usbEjectBtn"),
-          attrs: { type: "button" },
-        });
-        ejectBtn.disabled = state.usbEjecting;
-        ejectBtn.addEventListener("click", async () => {
-          state.usbEjecting = true;
-          state.opError = null;
-          rerender();
-          try {
-            const msg = await ejectUsbDrive(d.mount_point || d.id);
-            state.opResult = {
-              success: true,
-              message: msg,
-              verified: true,
-              requires_reboot: false,
-              host_key_fingerprint: null,
-              details: [],
-            };
-            await loadUsbDrives();
-          } catch (err) {
-            state.opError = formatError(err);
-          } finally {
-            state.usbEjecting = false;
-            rerender();
-          }
-        });
-
-        actions.appendChild(selBtn);
-        actions.appendChild(ejectBtn);
-        row.appendChild(actions);
-        usbList.appendChild(row);
-      }
-      step4.appendChild(usbList);
-    }
-
-    const selDrive = state.usbDrives.find(
-      (d) => d.mount_point === state.selectedUsbMount
-    );
-    if (selDrive && !selDrive.is_fat32) {
-      step4.appendChild(
-        el("div", { className: "banner banner-danger", text: t("usbFat32Warn") })
-      );
-    }
 
     const prepUsbBtn = el("button", {
       className: "btn btn-primary",
@@ -1159,32 +757,7 @@ export function renderUnitView(
     step4.appendChild(el("div", { className: "btn-row" }, [prepUsbBtn]));
   } else {
     // SSH Mode: Install, Uninstall, and Explicit Separate Reboot
-    const probeMatched = Boolean(state.probeResult?.matches_expected);
-    const canInstall =
-      state.busyAction === null &&
-      probeMatched &&
-      riskOk &&
-      selectedRelease !== null &&
-      state.host.trim().length > 0;
-    const canUninstall =
-      state.busyAction === null &&
-      probeMatched &&
-      riskOk &&
-      state.host.trim().length > 0;
-
-    if (!probeMatched) {
-      step4.appendChild(
-        el("div", { className: "field-hint", text: t("probeRequiredHint") })
-      );
-    } else if (!selectedRelease) {
-      step4.appendChild(
-        el("div", { className: "field-hint", text: t("releaseRequiredHint") })
-      );
-    } else if (!riskOk) {
-      step4.appendChild(
-        el("div", { className: "field-hint", text: t("riskCheckRequiredHint") })
-      );
-    }
+    const hintEl = el("div", { className: "field-hint" });
 
     const installBtn = el("button", {
       className: "btn btn-primary",
@@ -1192,7 +765,6 @@ export function renderUnitView(
         state.busyAction === "install" ? t("installing") : t("installBtn"),
       attrs: { type: "button" },
     });
-    installBtn.disabled = !canInstall;
     installBtn.addEventListener("click", async () => {
       if (!selectedRelease) return;
       state.busyAction = "install";
@@ -1227,7 +799,6 @@ export function renderUnitView(
           : t("uninstallBtn"),
       attrs: { type: "button" },
     });
-    uninstallBtn.disabled = !canUninstall;
     uninstallBtn.addEventListener("click", async () => {
       state.busyAction = "uninstall";
       state.opError = null;
@@ -1269,6 +840,42 @@ export function renderUnitView(
       }
     });
 
+    const syncStep4SshControls = (): void => {
+      const probeMatched = Boolean(state.probeResult?.matches_expected);
+      const hasHost = state.host.trim().length > 0;
+      installBtn.disabled = !(
+        state.busyAction === null &&
+        probeMatched &&
+        riskOk &&
+        selectedRelease !== null &&
+        hasHost
+      );
+      uninstallBtn.disabled = !(
+        state.busyAction === null &&
+        probeMatched &&
+        riskOk &&
+        hasHost
+      );
+
+      if (!probeMatched) {
+        hintEl.textContent = t("probeRequiredHint");
+        hintEl.style.display = "";
+      } else if (!selectedRelease) {
+        hintEl.textContent = t("releaseRequiredHint");
+        hintEl.style.display = "";
+      } else if (!riskOk) {
+        hintEl.textContent = t("riskCheckRequiredHint");
+        hintEl.style.display = "";
+      } else {
+        hintEl.textContent = "";
+        hintEl.style.display = "none";
+      }
+    };
+
+    syncStep4SshControls();
+    syncProbeListeners.push(syncStep4SshControls);
+
+    step4.appendChild(hintEl);
     step4.appendChild(
       el("div", { className: "btn-row" }, [installBtn, uninstallBtn, rebootBtn])
     );
@@ -1278,27 +885,8 @@ export function renderUnitView(
   }
 
   // Operation Result / Error
-  if (state.opError) {
-    step4.appendChild(
-      el("div", { className: "banner banner-danger", text: state.opError })
-    );
-  }
-  if (state.opResult) {
-    const r = state.opResult;
-    const banner = el(
-      "div",
-      {
-        className: r.success ? "banner banner-success" : "banner banner-danger",
-      },
-      [el("div", { className: "banner-title", text: r.message })]
-    );
-    if (r.details.length > 0) {
-      banner.appendChild(
-        el("div", { className: "notes-box", text: r.details.join("\n") })
-      );
-    }
-    step4.appendChild(banner);
-  }
+  const opBanner = renderOperationBanner(state.opResult, state.opError);
+  if (opBanner) step4.appendChild(opBanner);
 
   root.appendChild(step4);
   container.appendChild(root);

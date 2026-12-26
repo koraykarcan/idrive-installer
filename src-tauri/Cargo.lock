@@ -2218,7 +2218,6 @@ dependencies = [
  "tauri-plugin-opener",
  "tauri-plugin-process",
  "tauri-plugin-updater",
- "thiserror 2.0.24",
  "tokio",
  "zip",
 ]

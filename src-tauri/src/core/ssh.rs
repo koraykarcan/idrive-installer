@@ -8,6 +8,12 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 const SSH_PROFILES: usize = 3;
+const MAX_EXEC_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
+const MAX_DOWNLOAD_BYTES: usize = 256 * 1024 * 1024;
+const UPLOAD_CHUNK_BYTES: usize = 32 * 1024;
+const UPLOAD_STREAM_TIMEOUT: Duration = Duration::from_secs(120);
+
+static SSH_CONFIGS: OnceLock<[Arc<client::Config>; 3]> = OnceLock::new();
 
 #[derive(Clone)]
 pub struct SshAuth {
@@ -50,7 +56,10 @@ impl client::Handler for HostKeyHandler {
         &mut self,
         server_public_key: &PublicKeyOrCertificate,
     ) -> Result<bool, Self::Error> {
-        let fp = server_public_key.public_key().fingerprint(HashAlg::Sha256).to_string();
+        let fp = server_public_key
+            .public_key()
+            .fingerprint(HashAlg::Sha256)
+            .to_string();
         let _ = self.seen.set(fp.clone());
         if let Some(want) = &self.expected {
             let want = want.trim();
@@ -65,7 +74,7 @@ impl client::Handler for HostKeyHandler {
     }
 }
 
-fn ssh_config(profile: usize) -> client::Config {
+fn build_ssh_config(profile: usize) -> client::Config {
     let d = Preferred::default();
     fn plus<T: Clone + PartialEq>(base: &[T], old: &[T]) -> Vec<T> {
         let mut v = base.to_vec();
@@ -125,6 +134,17 @@ fn ssh_config(profile: usize) -> client::Config {
     }
 }
 
+fn ssh_config(profile: usize) -> Arc<client::Config> {
+    let configs = SSH_CONFIGS.get_or_init(|| {
+        [
+            Arc::new(build_ssh_config(0)),
+            Arc::new(build_ssh_config(1)),
+            Arc::new(build_ssh_config(2)),
+        ]
+    });
+    configs[profile.min(SSH_PROFILES - 1)].clone()
+}
+
 pub struct SshSession {
     handle: client::Handle<HostKeyHandler>,
     pub host_key_fingerprint: String,
@@ -132,23 +152,34 @@ pub struct SshSession {
 
 impl SshSession {
     pub async fn connect(auth: &SshAuth) -> Result<Self, String> {
-        let addr = (auth.host.as_str(), auth.port)
-            .to_socket_addrs()
-            .map_err(|e| format!("Invalid address {}:{}: {e}", auth.host, auth.port))?
-            .next()
-            .ok_or_else(|| format!("Could not resolve {}:{}", auth.host, auth.port))?;
+        let host_owned = auth.host.clone();
+        let port = auth.port;
+        let addr = tokio::task::spawn_blocking(move || {
+            (host_owned.as_str(), port)
+                .to_socket_addrs()
+                .map_err(|e| format!("Invalid address {host_owned}:{port}: {e}"))?
+                .next()
+                .ok_or_else(|| format!("Could not resolve {host_owned}:{port}"))
+        })
+        .await
+        .map_err(|e| format!("DNS resolution task failed: {e}"))??;
 
         let mut last_err = String::new();
         let mut connected = None;
         let mut fingerprint = String::new();
 
         for profile in 0..SSH_PROFILES {
-            let tcp = tcp_connect_car(&addr, Duration::from_secs(15)).map_err(|e| {
-                format!(
-                    "Cannot connect to {}:{} ({e}). Check ENET cable, IP address, and ignition.",
-                    auth.host, auth.port
-                )
-            })?;
+            let host_err = auth.host.clone();
+            let port_err = auth.port;
+            let tcp = tokio::task::spawn_blocking(move || {
+                tcp_connect_car(&addr, Duration::from_secs(15)).map_err(|e| {
+                    format!(
+                        "Cannot connect to {host_err}:{port_err} ({e}). Check ENET cable, IP address, and ignition."
+                    )
+                })
+            })
+            .await
+            .map_err(|e| format!("TCP connect task failed: {e}"))??;
             let _ = tcp.set_nodelay(true);
             tcp.set_nonblocking(true).map_err(|e| e.to_string())?;
             let tokio_tcp = tokio::net::TcpStream::from_std(tcp).map_err(|e| e.to_string())?;
@@ -163,7 +194,7 @@ impl SshSession {
 
             let res = tokio::time::timeout(
                 Duration::from_secs(30),
-                client::connect_stream(Arc::new(ssh_config(profile)), tokio_tcp, handler),
+                client::connect_stream(ssh_config(profile), tokio_tcp, handler),
             )
             .await
             .map_err(|_| "SSH handshake timed out".to_string())?;
@@ -248,12 +279,31 @@ impl SshSession {
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
         let mut exit_code: Option<i32> = None;
+        let mut overflow_err: Option<String> = None;
 
         let res = tokio::time::timeout(timeout, async {
             while let Some(msg) = ch.wait().await {
                 match msg {
-                    ChannelMsg::Data { data } => stdout.extend_from_slice(&data),
-                    ChannelMsg::ExtendedData { data, .. } => stderr.extend_from_slice(&data),
+                    ChannelMsg::Data { data } => {
+                        if stdout.len().saturating_add(data.len()) > MAX_EXEC_OUTPUT_BYTES {
+                            overflow_err = Some(format!(
+                                "SSH command stdout exceeded {} MB safety limit",
+                                MAX_EXEC_OUTPUT_BYTES / (1024 * 1024)
+                            ));
+                            break;
+                        }
+                        stdout.extend_from_slice(&data);
+                    }
+                    ChannelMsg::ExtendedData { data, .. } => {
+                        if stderr.len().saturating_add(data.len()) > MAX_EXEC_OUTPUT_BYTES {
+                            overflow_err = Some(format!(
+                                "SSH command stderr exceeded {} MB safety limit",
+                                MAX_EXEC_OUTPUT_BYTES / (1024 * 1024)
+                            ));
+                            break;
+                        }
+                        stderr.extend_from_slice(&data);
+                    }
                     ChannelMsg::ExitStatus { exit_status } => exit_code = Some(exit_status as i32),
                     ChannelMsg::Eof | ChannelMsg::Close => break,
                     _ => {}
@@ -265,6 +315,9 @@ impl SshSession {
         if res.is_err() {
             return Err(format!("SSH command timed out after {}s", timeout.as_secs()));
         }
+        if let Some(err) = overflow_err {
+            return Err(err);
+        }
 
         Ok(ExecOutput {
             exit_code: exit_code.unwrap_or(0),
@@ -274,43 +327,80 @@ impl SshSession {
     }
 
     /// Uploads `data` to `remote_path` safely via `.tmp`, verifies with POSIX `cksum`, then atomically renames.
-    pub async fn upload_verified(&self, remote_path: &str, data: &[u8], executable: bool) -> Result<(), String> {
+    pub async fn upload_verified(
+        &self,
+        remote_path: &str,
+        data: &[u8],
+        executable: bool,
+    ) -> Result<(), String> {
+        self.upload_verified_mode(remote_path, data, executable.then_some("755"))
+            .await
+    }
+
+    /// Uploads `data` to `remote_path` safely via `.tmp`, verifies with POSIX `cksum`, optionally
+    /// sets an octal file `mode` (e.g. `"755"` or `"644"`), then atomically renames.
+    pub async fn upload_verified_mode(
+        &self,
+        remote_path: &str,
+        data: &[u8],
+        mode: Option<&str>,
+    ) -> Result<(), String> {
         validate_remote_path(remote_path)?;
+        if let Some(m) = mode {
+            if m.len() < 3 || m.len() > 4 || !m.bytes().all(|b| matches!(b, b'0'..=b'7')) {
+                return Err(format!("Refused invalid octal file mode: {m}"));
+            }
+        }
+
         let tmp_path = format!("{remote_path}.tmp");
         let parent = remote_path.rsplit_once('/').map(|(p, _)| p).unwrap_or("/");
-        let mkdir = self
-            .exec(&format!("mkdir -p '{parent}'"), Duration::from_secs(15))
-            .await?;
-        if mkdir.exit_code != 0 {
-            return Err(format!("mkdir -p {parent} failed: {}", mkdir.stderr));
-        }
 
         let mut ch = self
             .handle
             .channel_open_session()
             .await
             .map_err(|e| format!("Failed to open upload channel: {e}"))?;
-        ch.exec(true, format!("cat > '{tmp_path}'"))
+        ch.exec(true, format!("mkdir -p '{parent}' && cat > '{tmp_path}'"))
             .await
             .map_err(|e| format!("Failed to start upload to {tmp_path}: {e}"))?;
 
-        for chunk in data.chunks(16384) {
-            ch.data(chunk)
-                .await
-                .map_err(|e| format!("Upload stream error on {remote_path}: {e}"))?;
-        }
-        ch.eof().await.map_err(|e| format!("Upload EOF error: {e}"))?;
-
         let mut upload_code = 0i32;
-        while let Some(msg) = ch.wait().await {
-            match msg {
-                ChannelMsg::ExitStatus { exit_status } => upload_code = exit_status as i32,
-                ChannelMsg::Close => break,
-                _ => {}
+        let stream_res = tokio::time::timeout(UPLOAD_STREAM_TIMEOUT, async {
+            for chunk in data.chunks(UPLOAD_CHUNK_BYTES) {
+                ch.data(chunk)
+                    .await
+                    .map_err(|e| format!("Upload stream error on {remote_path}: {e}"))?;
+            }
+            ch.eof()
+                .await
+                .map_err(|e| format!("Upload EOF error: {e}"))?;
+
+            while let Some(msg) = ch.wait().await {
+                match msg {
+                    ChannelMsg::ExitStatus { exit_status } => upload_code = exit_status as i32,
+                    ChannelMsg::Close => break,
+                    _ => {}
+                }
+            }
+            Ok::<(), String>(())
+        })
+        .await;
+
+        match stream_res {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => return Err(e),
+            Err(_) => {
+                return Err(format!(
+                    "Upload to {remote_path} timed out after {}s",
+                    UPLOAD_STREAM_TIMEOUT.as_secs()
+                ));
             }
         }
+
         if upload_code != 0 {
-            return Err(format!("Remote cat failed (exit {upload_code}) for {remote_path}"));
+            return Err(format!(
+                "Remote mkdir/cat failed (exit {upload_code}) for {remote_path}"
+            ));
         }
 
         // Verify with POSIX cksum
@@ -333,10 +423,9 @@ impl SshSession {
             ));
         }
 
-        let chmod_part = if executable {
-            format!("chmod 755 '{tmp_path}' && ")
-        } else {
-            String::new()
+        let chmod_part = match mode {
+            Some(m) => format!("chmod {m} '{tmp_path}' && "),
+            None => String::new(),
         };
         let mv = self
             .exec(
@@ -350,7 +439,11 @@ impl SshSession {
         Ok(())
     }
 
-    pub async fn download_bytes(&self, remote_path: &str, timeout: Duration) -> Result<Vec<u8>, String> {
+    pub async fn download_bytes(
+        &self,
+        remote_path: &str,
+        timeout: Duration,
+    ) -> Result<Vec<u8>, String> {
         validate_remote_path(remote_path)?;
         let mut ch = self
             .handle
@@ -363,10 +456,21 @@ impl SshSession {
 
         let mut buf = Vec::new();
         let mut code = 0i32;
+        let mut overflow_err: Option<String> = None;
+
         let res = tokio::time::timeout(timeout, async {
             while let Some(msg) = ch.wait().await {
                 match msg {
-                    ChannelMsg::Data { data } => buf.extend_from_slice(&data),
+                    ChannelMsg::Data { data } => {
+                        if buf.len().saturating_add(data.len()) > MAX_DOWNLOAD_BYTES {
+                            overflow_err = Some(format!(
+                                "Download of {remote_path} exceeded {} MB safety limit",
+                                MAX_DOWNLOAD_BYTES / (1024 * 1024)
+                            ));
+                            break;
+                        }
+                        buf.extend_from_slice(&data);
+                    }
                     ChannelMsg::ExitStatus { exit_status } => code = exit_status as i32,
                     ChannelMsg::Eof | ChannelMsg::Close => break,
                     _ => {}
@@ -376,6 +480,9 @@ impl SshSession {
         .await;
         if res.is_err() {
             return Err(format!("Timed out downloading {remote_path}"));
+        }
+        if let Some(err) = overflow_err {
+            return Err(err);
         }
         if code != 0 {
             return Err(format!("Cannot read {remote_path} (exit {code})"));
@@ -397,25 +504,36 @@ fn validate_remote_path(remote_path: &str) -> Result<(), String> {
     Ok(())
 }
 
+const POSIX_CRC_TABLE: [u32; 256] = {
+    let mut table = [0u32; 256];
+    let mut i = 0;
+    while i < 256 {
+        let mut crc = (i as u32) << 24;
+        let mut b = 0;
+        while b < 8 {
+            crc = if (crc & 0x8000_0000) != 0 {
+                (crc << 1) ^ 0x04C1_1DB7
+            } else {
+                crc << 1
+            };
+            b += 1;
+        }
+        table[i] = crc;
+        i += 1;
+    }
+    table
+};
+
 /// POSIX `cksum` (CRC-32 with polynomial 0x04C11DB7, MSB-first, length appended in little-endian octets).
 pub fn posix_cksum(data: &[u8]) -> u32 {
     let mut crc: u32 = 0;
-    let update = |crc: &mut u32, byte: u8| {
-        *crc ^= (byte as u32) << 24;
-        for _ in 0..8 {
-            if (*crc & 0x8000_0000) != 0 {
-                *crc = (*crc << 1) ^ 0x04C1_1DB7;
-            } else {
-                *crc <<= 1;
-            }
-        }
-    };
     for &b in data {
-        update(&mut crc, b);
+        crc = (crc << 8) ^ POSIX_CRC_TABLE[((crc >> 24) as u8 ^ b) as usize];
     }
     let mut n = data.len();
     while n > 0 {
-        update(&mut crc, (n & 0xFF) as u8);
+        let b = (n & 0xFF) as u8;
+        crc = (crc << 8) ^ POSIX_CRC_TABLE[((crc >> 24) as u8 ^ b) as usize];
         n >>= 8;
     }
     !crc

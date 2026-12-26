@@ -150,7 +150,7 @@ export function renderAboutView(
       el("span", { className: "kv-label", text: t("aboutVersion") }),
       el("span", {
         className: "kv-value mono",
-        text: appInfo?.version ?? "0.1.0-beta.1",
+        text: appInfo?.version ?? "0.1.0-beta.2",
       }),
     ]),
     el("div", { className: "kv-item" }, [
@@ -208,6 +208,7 @@ export function renderAboutView(
     state.checking = true;
     state.error = null;
     state.upToDate = false;
+    void state.update?.close();
     state.update = null;
     rerender();
     try {
