@@ -106,8 +106,10 @@ pub const CATALOG: &[PackageCatalogItem] = &[
         license: "PolyForm Noncommercial 1.0.0",
         transport: "ssh",
         testing_status: TestingStatus::Beta,
-        asset_extensions: &[".zip", ".tar.gz", ".tar"],
-        asset_include_hints: &["nbt-aad", "android", "idrive6", "release"],
+        // Only the .nbtpkg holds the programs, the plugin and their checksums. Releases.zip in the
+        // same release has the plugin files alone and cannot be installed.
+        asset_extensions: &[".nbtpkg"],
+        asset_include_hints: &["android-auto"],
         asset_exclude_hints: &["sha256", ".apk", ".exe"],
     },
     PackageCatalogItem {
@@ -140,4 +142,34 @@ pub const CATALOG: &[PackageCatalogItem] = &[
 
 pub fn find_package(id: &str) -> Option<&'static PackageCatalogItem> {
     CATALOG.iter().find(|p| p.id == id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::releases::{pick_best_asset, GhAsset};
+
+    #[test]
+    fn nbtevo_android_auto_picks_the_installable_package() {
+        let asset = |name: &str| GhAsset {
+            name: name.into(),
+            browser_download_url: String::new(),
+            size: 1,
+            digest: None,
+        };
+        let pkg = find_package("nbtevo_aa").unwrap();
+        // The assets of Sq00ky/Supra-iDrive6-Android-Auto v1.9.133
+        let assets = [
+            asset("Releases.zip"),
+            asset("com.github.sq00ky.android-auto-1.9.133.nbtpkg"),
+            asset("kombi-player"),
+            asset("nbt-aad"),
+            asset("nbtpkg-record.json"),
+        ];
+        assert_eq!(
+            pick_best_asset(pkg, &assets).map(|a| a.name.as_str()),
+            Some("com.github.sq00ky.android-auto-1.9.133.nbtpkg")
+        );
+        assert!(pick_best_asset(pkg, &assets[..1]).is_none());
+    }
 }
