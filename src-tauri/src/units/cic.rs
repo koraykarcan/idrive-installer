@@ -43,7 +43,10 @@ struct CicPluginSpec {
     crt_rel: &'static str,
     key_rel: &'static str,
     required_install_files: &'static [&'static str],
-    required_uninstall_files: &'static [&'static str],
+    /// File only the installer has: an archive with it would install the plugin again.
+    installer_file: &'static str,
+    /// File that marks an archive able to remove the plugin.
+    uninstall_marker: &'static str,
 }
 
 impl CicPluginSpec {
@@ -55,7 +58,8 @@ impl CicPluginSpec {
                 crt_rel: "AAHU.CRT",
                 key_rel: "AAHU.KEY",
                 required_install_files: &["copie_scr.sh", "AAP/AAPlugin.so"],
-                required_uninstall_files: &["copie_scr.sh"],
+                installer_file: "AAP/AAPlugin.so",
+                uninstall_marker: "AAPUNINST/dspload",
             }),
             "cic_carplay" => Ok(Self {
                 kind: CicPackageKind::CarPlay,
@@ -63,7 +67,9 @@ impl CicPluginSpec {
                 crt_rel: "MFI/certificate.p7b",
                 key_rel: "MFI/identity.pk8",
                 required_install_files: &["copie_scr.sh", "CPL/CPPlugin.so"],
-                required_uninstall_files: &["copie_scr.sh"],
+                installer_file: "CPL/CPPlugin.so",
+                // Since 2026.12.16 the install stick's menu also removes; before, a recovery archive did.
+                uninstall_marker: "INSTMENU/uninstall.sh",
             }),
             other => Err(format!(
                 "Unsupported CIC package_id '{other}'. Expected 'cic_aa' or 'cic_carplay'."
@@ -400,8 +406,31 @@ pub fn prepare_cic_usb(
         }
     }
 
-    let required = if uninstall_mode {
-        spec.required_uninstall_files
+    let has = |path: &str| {
+        payload_entries
+            .iter()
+            .any(|e| e.path.eq_ignore_ascii_case(path))
+    };
+    let has_menu = spec.kind == CicPackageKind::CarPlay && has(spec.uninstall_marker);
+    if uninstall_mode {
+        let removes = has(spec.uninstall_marker)
+            || (spec.kind == CicPackageKind::CarPlay && !has(spec.installer_file));
+        if !removes {
+            return Err(format!(
+                "{archive_name} can only install {}, not remove it. Select a newer release for removal. Nothing was written.",
+                spec.display_name
+            ));
+        }
+        // The removal archives go on an otherwise empty stick (upstream's instruction).
+        let install_dir = spec.installer_file.split('/').next().unwrap_or_default();
+        if !has_menu && usb_root_canon.join(install_dir).exists() {
+            return Err(format!(
+                "This USB stick still has the install files ({install_dir}). Use an empty FAT32 stick for removal. Nothing was written."
+            ));
+        }
+    }
+    let required: &[&str] = if uninstall_mode {
+        &["copie_scr.sh"]
     } else {
         spec.required_install_files
     };
@@ -492,7 +521,12 @@ pub fn prepare_cic_usb(
         );
     }
 
-    let message = if uninstall_mode {
+    let message = if uninstall_mode && has_menu {
+        format!(
+            "CIC CarPlay USB stick is ready at {}. Safely eject it, wait for CIC to fully boot, plug it into the glovebox USB port, choose Uninstall CarPlay with the iDrive knob, and wait for the automatic restart.",
+            usb_mount.display()
+        )
+    } else if uninstall_mode {
         format!(
             "CIC uninstall USB stick is ready at {}. Safely eject it, start the car and wait for CIC to fully boot, then plug it into the glovebox USB port until the CIC restarts.",
             usb_mount.display()
@@ -527,6 +561,7 @@ fn is_root_log_filename(name: &str) -> bool {
         || lower.ends_with(".txt")
         || lower.starts_with("install")
         || lower.starts_with("aainstall")
+        || lower.starts_with("aauninstall")
         || lower.starts_with("cplinstall")
         || lower.starts_with("cplrecovery")
         || lower.starts_with("instmenu")
@@ -630,6 +665,19 @@ fn summarize_cic_reports(
             "Installed, but REMOTE_HMI = aktiv coding appears missing on the CIC.".to_string()
         } else {
             "CIC install menu ran, but Install CarPlay was not completed. Plug the stick into the glovebox USB port and select Install CarPlay.".to_string()
+        }
+    } else if let Some(un) = reports_upper.get("AAUNINSTALL.TXT") {
+        if ["PLUGIN_REMOVE_FAILED", "ALT_REMOVE_FAILED", "HDD_REMOVE_FAILED", "REMOUNT_RW_FAIL"]
+            .iter()
+            .any(|w| has_line(un, w))
+        {
+            "Android Auto was not fully removed. Plug the removal stick in once more.".to_string()
+        } else if has_line(un, "NOTHING_TO_REMOVE") {
+            "Android Auto was not installed on this CIC: nothing to remove.".to_string()
+        } else if has_line(un, "UNINSTALLED_REBOOTING") {
+            "Android Auto removed. The CIC restarted.".to_string()
+        } else {
+            "The Android Auto removal did not finish (ignition off or stick pulled too early?).".to_string()
         }
     } else if let Some(aa) = reports_upper.get("AAINSTALL.TXT") {
         let rollback = if has_line(aa, "ROLLBACK_OK") {
@@ -750,6 +798,18 @@ pub fn read_cic_usb_logs(usb_mount: &Path, logger: &Logger) -> Result<CicStickRe
                 }
             }
         }
+    }
+
+    // A stick used for both: only the later of the two Android Auto reports counts.
+    let modified = |name: &str| {
+        fs::metadata(usb_root_canon.join(name))
+            .and_then(|m| m.modified())
+            .ok()
+    };
+    if reports_upper.contains_key("AAINSTALL.TXT")
+        && modified("AAINSTALL.TXT") > modified("AAUNINSTALL.TXT")
+    {
+        reports_upper.remove("AAUNINSTALL.TXT");
     }
 
     let has_install_log = !collected.is_empty();
@@ -1033,6 +1093,57 @@ mod tests {
         assert_eq!(fs::read(usb.join("MFI/identity.pk8")).unwrap(), key_a);
         assert!(usb.join("CPL/CPPlugin.so").is_file());
 
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn removal_stick_never_carries_the_installer() {
+        let base = temp_dir("removal");
+        let logger = test_logger(&base);
+        let case = |label: &str, package: &str, files: &[(&str, &[u8])], leftover: Option<&str>| {
+            let usb = base.join(format!("usb-{label}"));
+            fs::create_dir_all(&usb).unwrap();
+            if let Some(dir) = leftover {
+                fs::create_dir_all(usb.join(dir)).unwrap();
+            }
+            let zip = base.join(format!("{label}.zip"));
+            fs::write(&zip, make_stored_zip(files)).unwrap();
+            let res = prepare_cic_usb(package, &zip, &usb, None, None, true, &logger);
+            assert_eq!(res.is_ok(), usb.join("copie_scr.sh").exists());
+            res.map(|r| r.message)
+        };
+        let scr: (&str, &[u8]) = ("copie_scr.sh", b"x");
+
+        let installer = [scr, ("AAP/AAPlugin.so", b"x")];
+        assert!(case("aa-installer", "cic_aa", &installer, None).unwrap_err().contains("can only install"));
+        let uninstaller = [scr, ("AAPUNINST/dspload", b"x")];
+        assert!(case("aa-uninstaller", "cic_aa", &uninstaller, None).is_ok());
+        assert!(case("aa-used-stick", "cic_aa", &uninstaller, Some("AAP")).unwrap_err().contains("empty FAT32"));
+
+        let old_installer = [scr, ("CPL/CPPlugin.so", b"x")];
+        assert!(case("cp-installer", "cic_carplay", &old_installer, None).is_err());
+        assert!(case("cp-recovery", "cic_carplay", &[scr], None).is_ok());
+        let menu = [scr, ("CPL/CPPlugin.so", b"x"), ("INSTMENU/uninstall.sh", b"x")];
+        assert!(case("cp-menu", "cic_carplay", &menu, Some("CPL")).unwrap().contains("choose Uninstall CarPlay"));
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn later_android_auto_report_wins() {
+        let base = temp_dir("aa-reports");
+        let logger = test_logger(&base);
+        let at = |name: &str, text: &str, secs: u64| {
+            let path = base.join(name);
+            fs::write(&path, text).unwrap();
+            let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+            File::options().write(true).open(&path).unwrap().set_modified(time).unwrap();
+        };
+        at("AAINSTALL.TXT", "RESULT OK\n", 1_000_000);
+        at("AAUNINSTALL.TXT", "PLUGIN_REMOVED x\nUNINSTALLED_REBOOTING\n", 2_000_000);
+        assert!(read_cic_usb_logs(&base, &logger).unwrap().status_summary.contains("removed"));
+        at("AAINSTALL.TXT", "RESULT OK\n", 3_000_000);
+        assert!(read_cic_usb_logs(&base, &logger).unwrap().status_summary.contains("is installed"));
         let _ = fs::remove_dir_all(&base);
     }
 

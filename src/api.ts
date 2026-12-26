@@ -75,6 +75,7 @@ export interface ReleaseInfo {
   html_url: string;
   notes: string;
   asset: ReleaseAssetInfo;
+  uninstall_asset?: ReleaseAssetInfo | null;
   cached_locally: boolean;
   cached_path: string | null;
 }

@@ -332,6 +332,10 @@ pub async fn prepare_cic_usb_cmd(
     uninstall_mode: bool,
     state: State<'_, AppState>,
 ) -> Result<OperationResult, String> {
+    let mut release = release;
+    if let Some(asset) = release.uninstall_asset.take().filter(|_| uninstall_mode) {
+        release.asset = asset;
+    }
     let (archive_path, _, _, _) =
         ensure_release_cached_with_client(&state.http_client, &state.cache_dir, &release).await?;
     let logger = state.logger.clone();

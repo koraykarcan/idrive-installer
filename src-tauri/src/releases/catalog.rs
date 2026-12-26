@@ -29,6 +29,8 @@ pub struct PackageCatalogItem {
     pub asset_extensions: &'static [&'static str],
     pub asset_include_hints: &'static [&'static str],
     pub asset_exclude_hints: &'static [&'static str],
+    /// Name part of a separate removal package in the same release, never offered for installing.
+    pub uninstall_asset_hint: Option<&'static str>,
 }
 
 pub const CATALOG: &[PackageCatalogItem] = &[
@@ -44,6 +46,7 @@ pub const CATALOG: &[PackageCatalogItem] = &[
         asset_extensions: &[".tar.gz", ".tgz", ".tar", ".zip"],
         asset_include_hints: &["entrynav2", "carplay", "armhf"],
         asset_exclude_hints: &["installer", "macos", "windows", "linux", "appimage", ".exe", ".dmg", "sha256", "update.json"],
+        uninstall_asset_hint: None,
     },
     PackageCatalogItem {
         id: "entrynav2_aa",
@@ -57,6 +60,7 @@ pub const CATALOG: &[PackageCatalogItem] = &[
         asset_extensions: &[".tar", ".tar.gz", ".tgz", ".zip"],
         asset_include_hints: &["entrynav2", "android-auto", "armhf"],
         asset_exclude_hints: &["sha256", ".sig", "source"],
+        uninstall_asset_hint: None,
     },
     PackageCatalogItem {
         id: "nbt_jayjay",
@@ -70,6 +74,7 @@ pub const CATALOG: &[PackageCatalogItem] = &[
         asset_extensions: &[".zip", ".tar.gz", ".tar"],
         asset_include_hints: &["python", "nbt-androidauto", "nbt"],
         asset_exclude_hints: &["sha256", ".exe", ".dmg"],
+        uninstall_asset_hint: None,
     },
     PackageCatalogItem {
         id: "nbt_valinet",
@@ -83,6 +88,7 @@ pub const CATALOG: &[PackageCatalogItem] = &[
         asset_extensions: &[".zip"],
         asset_include_hints: &["python", "installer"],
         asset_exclude_hints: &["sha256", ".exe", ".dmg"],
+        uninstall_asset_hint: None,
     },
     PackageCatalogItem {
         id: "nbtevo_carplay_adv",
@@ -96,6 +102,7 @@ pub const CATALOG: &[PackageCatalogItem] = &[
         asset_extensions: &[".zip", ".tar.gz", ".tar"],
         asset_include_hints: &["carplay", "nbtevo", "advanced", "release"],
         asset_exclude_hints: &["sha256", ".sig"],
+        uninstall_asset_hint: None,
     },
     PackageCatalogItem {
         id: "nbtevo_aa",
@@ -111,6 +118,7 @@ pub const CATALOG: &[PackageCatalogItem] = &[
         asset_extensions: &[".nbtpkg"],
         asset_include_hints: &["android-auto"],
         asset_exclude_hints: &["sha256", ".apk", ".exe"],
+        uninstall_asset_hint: None,
     },
     PackageCatalogItem {
         id: "cic_aa",
@@ -124,6 +132,7 @@ pub const CATALOG: &[PackageCatalogItem] = &[
         asset_extensions: &[".zip", ".tar.gz", ".tar"],
         asset_include_hints: &["cic", "aa", "plugin", "usb"],
         asset_exclude_hints: &["sha256", ".sig"],
+        uninstall_asset_hint: Some("aaplugin-uninstaller"),
     },
     PackageCatalogItem {
         id: "cic_carplay",
@@ -136,7 +145,8 @@ pub const CATALOG: &[PackageCatalogItem] = &[
         testing_status: TestingStatus::Beta,
         asset_extensions: &[".zip", ".tar.gz", ".tar"],
         asset_include_hints: &["cic", "cp", "mmi", "carplay"],
-        asset_exclude_hints: &["sha256", ".sig"],
+        asset_exclude_hints: &["sha256", ".sig", "cic_cpl-fs0"],
+        uninstall_asset_hint: Some("cic_cpl-recovery"),
     },
 ];
 

@@ -39,6 +39,9 @@ pub struct ReleaseInfo {
     pub html_url: String,
     pub notes: String,
     pub asset: ReleaseAssetInfo,
+    /// Separate removal package of this release, when upstream ships one.
+    #[serde(default)]
+    pub uninstall_asset: Option<ReleaseAssetInfo>,
     pub cached_locally: bool,
     pub cached_path: Option<String>,
 }
@@ -93,11 +96,31 @@ pub fn classify_channel(tag: &str, name: &str, prerelease: bool) -> ReleaseChann
     }
 }
 
+fn is_uninstall_asset(pkg: &PackageCatalogItem, name: &str) -> bool {
+    pkg.uninstall_asset_hint
+        .is_some_and(|h| name.to_ascii_lowercase().contains(h))
+}
+
+impl From<&GhAsset> for ReleaseAssetInfo {
+    fn from(a: &GhAsset) -> Self {
+        Self {
+            name: a.name.clone(),
+            download_url: a.browser_download_url.clone(),
+            size: a.size,
+            sha256: a
+                .digest
+                .as_deref()
+                .map(|d| d.trim().trim_start_matches("sha256:").to_ascii_lowercase())
+                .filter(|s| s.len() == 64),
+        }
+    }
+}
+
 fn pick_best_asset<'a>(pkg: &PackageCatalogItem, assets: &'a [GhAsset]) -> Option<&'a GhAsset> {
     let mut best: Option<(i32, &GhAsset)> = None;
     for a in assets {
         let lower = a.name.to_ascii_lowercase();
-        if pkg.asset_exclude_hints.iter().any(|h| lower.contains(h)) {
+        if is_uninstall_asset(pkg, &a.name) || pkg.asset_exclude_hints.iter().any(|h| lower.contains(h)) {
             continue;
         }
         if !pkg.asset_extensions.iter().any(|ext| lower.ends_with(ext)) {
@@ -178,12 +201,6 @@ fn filter_gh_releases(
         let Some(asset) = pick_best_asset(pkg, &rel.assets) else {
             continue;
         };
-        let sha256 = asset
-            .digest
-            .as_deref()
-            .map(|d| d.trim().trim_start_matches("sha256:").to_ascii_lowercase())
-            .filter(|s| s.len() == 64);
-
         let local = cache_path_for(cache_root, package_id, &rel.tag_name, &asset.name)?;
         let cached = local.is_file();
 
@@ -202,12 +219,12 @@ fn filter_gh_releases(
                 .chars()
                 .take(1200)
                 .collect(),
-            asset: ReleaseAssetInfo {
-                name: asset.name.clone(),
-                download_url: asset.browser_download_url.clone(),
-                size: asset.size,
-                sha256,
-            },
+            asset: asset.into(),
+            uninstall_asset: rel
+                .assets
+                .iter()
+                .find(|a| is_uninstall_asset(pkg, &a.name))
+                .map(Into::into),
             cached_locally: cached,
             cached_path: cached.then(|| local.to_string_lossy().into_owned()),
         });
@@ -385,6 +402,8 @@ fn scan_offline_cache(cache_root: &Path, pkg: &PackageCatalogItem) -> Vec<Releas
         let Ok(files) = fs::read_dir(tag_entry.path()) else {
             continue;
         };
+        let mut releases = Vec::new();
+        let mut uninstall_asset = None;
         for f in files.flatten() {
             let p = f.path();
             if !p.is_file() {
@@ -396,8 +415,18 @@ fn scan_offline_cache(cache_root: &Path, pkg: &PackageCatalogItem) -> Vec<Releas
             }
             let size = f.metadata().map(|m| m.len()).unwrap_or(0);
             let sha = sha256_file(&p).ok();
+            let asset = ReleaseAssetInfo {
+                name: fname,
+                download_url: String::new(),
+                size,
+                sha256: sha,
+            };
+            if is_uninstall_asset(pkg, &asset.name) {
+                uninstall_asset = Some(asset);
+                continue;
+            }
             let channel = classify_channel(&tag, &tag, false);
-            found.push(ReleaseInfo {
+            releases.push(ReleaseInfo {
                 package_id: pkg.id.to_string(),
                 repo: pkg.repo.to_string(),
                 tag_name: tag.clone(),
@@ -406,16 +435,16 @@ fn scan_offline_cache(cache_root: &Path, pkg: &PackageCatalogItem) -> Vec<Releas
                 channel,
                 html_url: format!("https://github.com/{}/releases/tag/{}", pkg.repo, tag),
                 notes: "Cached locally for offline installation in the car.".into(),
-                asset: ReleaseAssetInfo {
-                    name: fname,
-                    download_url: String::new(),
-                    size,
-                    sha256: sha,
-                },
+                asset,
+                uninstall_asset: None,
                 cached_locally: true,
                 cached_path: Some(p.to_string_lossy().into_owned()),
             });
         }
+        for r in &mut releases {
+            r.uninstall_asset = uninstall_asset.clone();
+        }
+        found.append(&mut releases);
     }
     found
 }
@@ -482,5 +511,44 @@ mod tests {
         assert_eq!(classify_channel("v1.3.0-beta.1", "Beta 1", true), ReleaseChannel::Beta);
         assert_eq!(classify_channel("v1.3.0-rc.1", "RC 1", true), ReleaseChannel::Prerelease);
         assert_eq!(classify_channel("v1.3.0", "Preview", true), ReleaseChannel::Prerelease);
+    }
+
+    #[test]
+    fn removal_package_is_never_offered_for_installing() {
+        let asset = |name: &str| GhAsset {
+            name: name.into(),
+            browser_download_url: String::new(),
+            size: 1,
+            digest: None,
+        };
+        let pick = |id: &str, names: [&str; 3]| {
+            let pkg = find_package(id).unwrap();
+            let assets = names.map(asset);
+            let install = pick_best_asset(pkg, &assets).map(|a| a.name.clone());
+            let remove = assets.iter().find(|a| is_uninstall_asset(pkg, &a.name)).map(|a| a.name.clone());
+            (install.unwrap(), remove.unwrap())
+        };
+        assert_eq!(
+            pick("cic_aa", ["AAPlugin-Uninstaller-1.1.3.zip", "AAPlugin-1.1.3.zip", "x.txt"]),
+            ("AAPlugin-1.1.3.zip".into(), "AAPlugin-Uninstaller-1.1.3.zip".into())
+        );
+        assert_eq!(
+            pick("cic_carplay", ["cic_cpl-recovery.zip", "cic_cpl-fs0.zip", "cic_cpl-2026.12.15.zip"]),
+            ("cic_cpl-2026.12.15.zip".into(), "cic_cpl-recovery.zip".into())
+        );
+    }
+
+    #[test]
+    fn offline_cache_pairs_a_release_with_its_removal_package() {
+        let root = std::env::temp_dir().join(format!("idrive-cache-{}", std::process::id()));
+        let dir = root.join("cic_aa").join("1.1.3");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("AAPlugin-1.1.3.zip"), b"a").unwrap();
+        fs::write(dir.join("AAPlugin-Uninstaller-1.1.3.zip"), b"b").unwrap();
+        let found = scan_offline_cache(&root, find_package("cic_aa").unwrap());
+        let _ = fs::remove_dir_all(&root);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].asset.name, "AAPlugin-1.1.3.zip");
+        assert_eq!(found[0].uninstall_asset.as_ref().unwrap().name, "AAPlugin-Uninstaller-1.1.3.zip");
     }
 }
