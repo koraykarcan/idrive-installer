@@ -3,6 +3,8 @@
 [![Latest Release](https://img.shields.io/github/v/release/koraykarcan/idrive-installer?include_prereleases&label=release&color=0a84ff)](https://github.com/koraykarcan/idrive-installer/releases)
 [![Total Downloads](https://img.shields.io/github/downloads/koraykarcan/idrive-installer/total?label=downloads&color=2ea44f)](https://github.com/koraykarcan/idrive-installer/releases)
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-5b7083)](LICENSE)
+[![GitHub Sponsors](https://img.shields.io/badge/Sponsor-GitHub-ea4aaa?logo=githubsponsors)](https://github.com/sponsors/koraykarcan)
+[![Ko-fi](https://img.shields.io/badge/Support-Ko--fi-ff5e5b?logo=ko-fi&logoColor=white)](https://ko-fi.com/koraykarcan)
 
 Cross-platform (**macOS, Linux, Windows**) desktop installer for BMW head unit CarPlay & Android Auto projects, built with **Tauri 2 + Rust**.
 
@@ -44,6 +46,13 @@ Testler:
 npm run build
 cd src-tauri && cargo test
 ```
+
+## Destek / Support
+
+Bu uygulama tamamen ücretsiz ve açık kaynaklıdır (GPL-3.0); hiçbir özellik ödeme arkasında değildir. Geliştirmeyi gönüllü olarak desteklemek isterseniz:
+
+- **GitHub Sponsors:** https://github.com/sponsors/koraykarcan
+- **Ko-fi:** https://ko-fi.com/koraykarcan
 
 ## Lisans / License
 
