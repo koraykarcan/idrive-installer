@@ -1,0 +1,42 @@
+name: Bug report / Sorun bildirimi
+description: Something doesn't work / Bir şey çalışmıyor
+body:
+  - type: dropdown
+    id: unit
+    attributes:
+      label: Head unit / Ünite
+      description: Not sure? See the table in the README. / Emin değilseniz README'deki tabloya bakın.
+      options:
+        - EntryNav2
+        - NBT
+        - NBT EVO
+        - CIC HIGH
+        - I don't know / Bilmiyorum
+    validations:
+      required: true
+  - type: input
+    id: map
+    attributes:
+      label: Map name on the car's screen / Araç ekranındaki harita adı
+      placeholder: Road Map EUROPE Next 2022-1
+  - type: input
+    id: version
+    attributes:
+      label: App version and computer / Uygulama sürümü ve bilgisayar
+      placeholder: 0.1.0-beta.2, Windows 11
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened? / Ne oldu?
+      description: Which package, which step, and what the screen said. / Hangi paket, hangi adım, ekranda ne yazdı.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs / Kayıtlar
+      description: >-
+        Attach the file from Logs > Save Logs. Remove your VIN and other personal details first. /
+        Kayıtlar > Kayıtları Kaydet ile aldığınız dosyayı ekleyin. Önce şasi numaranızı ve diğer kişisel bilgileri silin.

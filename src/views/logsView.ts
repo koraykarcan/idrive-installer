@@ -254,7 +254,7 @@ export function renderLogsView(
 
   const levelSelect = el("select", {
     className: "select",
-    attrs: { "aria-label": "Log level filter", style: "max-width: 180px;" },
+    attrs: { "aria-label": t("logsLevelAria"), style: "max-width: 180px;" },
   });
   const levels: Array<{ value: "all" | LogLevel; label: string }> = [
     { value: "all", label: t("logsFilterAll") },

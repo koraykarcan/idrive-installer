@@ -9,6 +9,7 @@ import {
   type ReleaseChannel,
   type ReleaseInfo,
 } from "../api";
+import { backendText } from "../backendText";
 import { t } from "../i18n";
 
 export interface ReleasePickerState {
@@ -236,7 +237,7 @@ export function renderReleasePickerCard(
   }
   if (state.releasesError) {
     card.appendChild(
-      el("div", { className: "banner banner-danger", text: state.releasesError })
+      el("div", { className: "banner banner-danger", text: backendText(state.releasesError) })
     );
   }
   if (state.downloadMessage) {
@@ -251,7 +252,7 @@ export function renderReleasePickerCard(
     card.appendChild(
       el("div", {
         className: "banner banner-danger",
-        text: state.downloadError,
+        text: backendText(state.downloadError),
       })
     );
   }

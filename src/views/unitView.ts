@@ -15,6 +15,7 @@ import {
   type UnitFamily,
   type UnitProbeResult,
 } from "../api";
+import { backendText } from "../backendText";
 import { renderOperationBanner, renderSafetyBanner } from "../components/banners";
 import {
   createReleasePickerState,
@@ -234,7 +235,7 @@ export function renderUnitView(
 
   if (state.discoverError) {
     step1.appendChild(
-      el("div", { className: "banner banner-danger", text: state.discoverError })
+      el("div", { className: "banner banner-danger", text: backendText(state.discoverError) })
     );
   }
 
@@ -442,7 +443,7 @@ export function renderUnitView(
   if (state.tofuErrorDetail) {
     const tofuBox = el("div", { className: "banner banner-danger" }, [
       el("div", { className: "banner-title", text: t("tofuWarningTitle") }),
-      el("div", { className: "mono", text: state.tofuErrorDetail }),
+      el("div", { className: "mono", text: backendText(state.tofuErrorDetail) }),
     ]);
     const acceptBtn = el("button", {
       className: "btn btn-sm btn-primary",
@@ -525,7 +526,7 @@ export function renderUnitView(
 
   if (state.probeError) {
     step2.appendChild(
-      el("div", { className: "banner banner-danger", text: state.probeError })
+      el("div", { className: "banner banner-danger", text: backendText(state.probeError) })
     );
   }
 
@@ -609,7 +610,7 @@ export function renderUnitView(
       probeBody.appendChild(
         el("div", {
           className: "banner banner-warn",
-          text: p.warnings.join("\n"),
+          text: p.warnings.map(backendText).join("\n"),
         })
       );
     }

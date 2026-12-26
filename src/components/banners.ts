@@ -1,4 +1,5 @@
 import { el, type OperationResult } from "../api";
+import { backendText } from "../backendText";
 import { t } from "../i18n";
 
 export function renderSafetyBanner(): HTMLElement {
@@ -13,12 +14,12 @@ export function renderOperationBanner(
   err: string | null
 ): HTMLElement | null {
   if (err) {
-    return el("div", { className: "banner banner-danger", text: err });
+    return el("div", { className: "banner banner-danger", text: backendText(err) });
   }
   if (!res) return null;
   const cls = res.success ? "banner banner-success" : "banner banner-danger";
   const box = el("div", { className: cls }, [
-    el("div", { className: "banner-title", text: res.message }),
+    el("div", { className: "banner-title", text: backendText(res.message) }),
   ]);
   if (res.details.length > 0) {
     box.appendChild(

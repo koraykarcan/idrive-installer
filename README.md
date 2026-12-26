@@ -1,78 +1,131 @@
 # iDrive Installer
 
+**English** | [Türkçe](README.tr.md)
+
 [![Latest Release](https://img.shields.io/github/v/release/koraykarcan/idrive-installer?include_prereleases&label=release&color=0a84ff)](https://github.com/koraykarcan/idrive-installer/releases)
 [![Total Downloads](https://img.shields.io/github/downloads/koraykarcan/idrive-installer/total?label=downloads&color=2ea44f)](https://github.com/koraykarcan/idrive-installer/releases)
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-5b7083)](LICENSE)
 [![GitHub Sponsors](https://img.shields.io/badge/Sponsor-GitHub-ea4aaa?logo=githubsponsors)](https://github.com/sponsors/koraykarcan)
 [![Ko-fi](https://img.shields.io/badge/Support-Ko--fi-ff5e5b?logo=ko-fi&logoColor=white)](https://ko-fi.com/koraykarcan)
 
-Cross-platform (**macOS, Linux, Windows**) desktop installer for BMW head unit CarPlay & Android Auto projects, built with **Tauri 2 + Rust**.
+Installs CarPlay and Android Auto on BMW head units from a **macOS, Windows or Linux** computer. The app is in English and Turkish and starts in your system's language.
 
-> **Uyarı / Warning:** Bu uygulama araç ünitesinde değişiklik yapan deneysel yazılımları kurar. Kurulum sırasında araç P konumunda, kontak açık, akü yeterli ve kablo takılı olmalıdır. Kullanım sorumluluğu kullanıcıya aittir.
+> [!WARNING]
+> These packages are experimental and change the software of your head unit. Before you start, put the car in Park, turn the ignition on, and make sure the battery is charged and the cable is firmly connected. You use this at your own risk.
 
-## Ekran Görüntüleri / Screenshots
+## Which head unit do I have?
 
-| Ünite Kurulumu (EntryNav2 / NBT / NBT EVO) | SSH Erişimi Aç |
-|---|---|
-| ![Unit Install](docs/screenshots/entrynav2.png) | ![SSH Open](docs/screenshots/ssh-open.png) |
+Each package fits one head unit only. The quickest way to tell is the name of the car's navigation map:
 
-<details>
-<summary>Canlı Oturum Kayıtları / Live Session Logs</summary>
+1. In the car, press **MENU** and open **Navigation**.
+2. Press **OPTION** and choose **Navigation system version**. In some cars it is under **Settings > Position and version**.
+3. Look for one of these words in the map's name, for example *Road Map EUROPE **Next** 2022-1*:
 
-![Logs](docs/screenshots/logs.png)
-
-</details>
-
-## Desteklenen Üniteler ve Projeler / Supported Head Units & Projects
-
-| Ünite / Head Unit | Paket / Package | Kaynak Repo / Upstream | Durum / Status |
+| Map name | Head unit | Years (approx.) | Supported |
 |---|---|---|---|
-| **EntryNav2** | Apple CarPlay | [`oguzkarcan/EntryNav2-CarPlay`](https://github.com/oguzkarcan/EntryNav2-CarPlay) | Beta |
-| **EntryNav2** | Android Auto | [`Jiraiya43/EntryNav2-Android-Auto`](https://github.com/Jiraiya43/EntryNav2-Android-Auto) | Beta |
-| **NBT (iDrive 4)** | CarPlay & Android Auto | [`JayJay3071/nbt-android-auto`](https://github.com/JayJay3071/nbt-android-auto) | Beta |
-| **NBT (iDrive 4)** | CarPlay & Android Auto (SSH / USB) | [`valinet/nbt-aacp`](https://github.com/valinet/nbt-aacp) | Beta |
-| **NBT EVO (iDrive 5/6)** | CarPlay Advanced Settings | [`st1ng/nbtevo-carplay-advanced`](https://github.com/st1ng/nbtevo-carplay-advanced) | Beta |
-| **NBT EVO (iDrive 5/6)** | Android Auto (NBT-AAD) | [`Sq00ky/Supra-iDrive6-Android-Auto`](https://github.com/Sq00ky/Supra-iDrive6-Android-Auto) | Beta |
-| **CIC HIGH** | Android Auto (AAPlugin, USB) | [`josemalm32/bmw-cic-androidauto`](https://github.com/josemalm32/bmw-cic-androidauto) | Beta |
-| **CIC HIGH** | Apple CarPlay (CPPlugin, USB) | [`wdijahah/bmw-cic-mmi`](https://github.com/wdijahah/bmw-cic-mmi) | Beta |
+| **Next** | NBT (iDrive 4) | 2012–2018 | Yes |
+| **Evo** | NBT EVO (iDrive 4 / 5 / 6) | 2014 and later | Yes |
+| **Way** | EntryNav2 (Entry Evo) | 2016 and later | Yes |
+| **Premium** | CIC HIGH (iDrive 3) | 2008–2016 | Yes |
+| **Route** | EntryNav, first generation | 2013–2017 | No |
+| **Move** | CHAMP2 (Business) | 2010–2014 | No |
+| **Live**, **Joy** | MGU (iDrive 7 and later) | 2018 and later | No |
+| **Professional** | CCC | until 2008 | No |
 
-## Özellikler / Features
+The menu's look is not enough: NBT EVO and EntryNav2 both use the ID5 / ID6 menus.
 
-- **Çapraz Platform:** macOS (`.dmg`), Windows (`.exe` / `.msi`) ve Linux (`.AppImage` / `.deb`).
-- **Sürüm Seçici (Stable / Beta / Pre-release):** Her repo için GitHub Releases üzerinden normal, beta ve pre-release sürümlerini listeler, SHA-256 doğrulaması yapar ve çevrimdışı (araçta internetsiz) kurulum için yerel önbelleğe alır.
-- **Ünite Uyumluluk Kontrolü:** Kurulum öncesi üniteyi salt-okunur sorgular; yanlış ünite seçildiyse dosya gönderimini engeller.
-- **SSH Açma Yardımcıları:**
-  - NBT: Kullanıcının kendi `NBT_SSH.BIN` dosyasını FAT32 USB belleğe yazar (uygulamaya gömülü değildir).
-  - NBT EVO: `bavarian-ssh-client` (Win/macOS/Linux SHA-256 doğrulamalı) ve `Xayanix/nbt-evo-ssh-unlocker` (sadece `007.xxx` SVK doğrulaması geçerse açılır).
-- **Kayıtlar (Logs):** Canlı kurulum kayıtları ve tek tıkla dosyaya kaydetme.
-- **Otomatik Güncelleme:** Tauri 2 imzalı güncelleyici ile yeni sürümleri uygulama içinden indirip kurar.
+<sub>Map names and dates come from BMW service bulletins [SI B65 13 12](https://static.nhtsa.gov/odi/tsbs/2022/MC-10214990-9999.pdf) and [Head Unit Identification](https://static.nhtsa.gov/odi/tsbs/2018/MC-10152674-9999.pdf).</sub>
 
-## Geliştirme / Development
+## Download
+
+Get the file for your computer from the [Releases page](https://github.com/koraykarcan/idrive-installer/releases):
+
+| Computer | File |
+|---|---|
+| macOS (Apple silicon and Intel) | `..._universal.dmg` |
+| Windows | `..._x64-setup.exe` |
+| Linux | `.AppImage`, `.deb` or `.rpm` |
+
+The app is not signed with a paid Apple or Microsoft certificate, so your computer warns you the first time:
+
+- **macOS:** open **System Settings > Privacy & Security** and choose **Open Anyway**.
+- **Windows:** in the SmartScreen window, choose **More info > Run anyway**.
+
+## Install a package
+
+**You need:** an ENET cable and SSH access to the head unit, or a FAT32 USB stick for packages marked USB.
+
+1. At home, while you have internet, open your unit's page and choose **Pre-download**. The car has no internet.
+2. In the car, connect the cable and choose **Auto-Discover Unit**.
+3. Choose **Probe Head Unit**. This only reads. If the unit doesn't match, the app blocks the install.
+4. Choose **Install Package**, then restart the head unit when you are ready. **Uninstall Package** is on the same page.
+
+If SSH is closed, see the **Open SSH** page for NBT and NBT EVO.
+
+## Supported head units and packages
+
+| Head unit | Package | Project | Method | Status |
+|---|---|---|---|---|
+| **EntryNav2** | Apple CarPlay | [`oguzkarcan/EntryNav2-CarPlay`](https://github.com/oguzkarcan/EntryNav2-CarPlay) | SSH | Beta |
+| **EntryNav2** | Android Auto | [`Jiraiya43/EntryNav2-Android-Auto`](https://github.com/Jiraiya43/EntryNav2-Android-Auto) | SSH | Beta |
+| **NBT** | CarPlay & Android Auto | [`JayJay3071/nbt-android-auto`](https://github.com/JayJay3071/nbt-android-auto) | SSH | Beta |
+| **NBT** | CarPlay & Android Auto | [`valinet/nbt-aacp`](https://github.com/valinet/nbt-aacp) | SSH / USB | Beta |
+| **NBT EVO** | CarPlay Advanced Settings | [`st1ng/nbtevo-carplay-advanced`](https://github.com/st1ng/nbtevo-carplay-advanced) | SSH | Beta |
+| **NBT EVO** | Android Auto (NBT-AAD) | [`Sq00ky/Supra-iDrive6-Android-Auto`](https://github.com/Sq00ky/Supra-iDrive6-Android-Auto) | SSH | Beta |
+| **CIC HIGH** | Android Auto (AAPlugin) | [`josemalm32/bmw-cic-androidauto`](https://github.com/josemalm32/bmw-cic-androidauto) | USB | Beta |
+| **CIC HIGH** | Apple CarPlay (CPPlugin) | [`wdijahah/bmw-cic-mmi`](https://github.com/wdijahah/bmw-cic-mmi) | USB | Beta |
+
+## Features
+
+- **Checks before writing:** a package for another head unit is refused.
+- **Choice of versions:** lists stable, beta and pre-release versions of each project.
+- **Works offline:** downloaded packages are kept on your computer for use in the car.
+- **Verified downloads:** checks SHA-256 whenever the project publishes it.
+- **SSH helpers:** writes your own `NBT_SSH.BIN` to USB for NBT, and starts `bavarian-ssh-client` or `Xayanix/nbt-evo-ssh-unlocker` for NBT EVO. The second one opens only on `007.xxx` software.
+- **Logs:** shows every step and saves it to a file.
+- **Updates itself,** beta versions included, with signed updates.
+
+## Troubleshooting
+
+| Problem | What to try |
+|---|---|
+| No head unit found | Check the ENET cable and the ignition. Then type the address yourself: `169.254.1.0` for EntryNav2, usually `169.254.199.99` for NBT and NBT EVO |
+| Login failed | Check the root password. Leave it empty on an unlocked NBT EVO |
+| Connection refused on port 22 | Try port 31, which the NBT unlock file opens |
+| USB stick not accepted | Format it as FAT32 |
+
+Still stuck? [Open an issue](https://github.com/koraykarcan/idrive-installer/issues/new/choose) and attach the file from **Logs > Save Logs**. Remove your VIN and other personal details first.
+
+## Development
 
 ```bash
 npm install
 npm run tauri dev
 ```
 
-Testler:
+Tests:
+
 ```bash
 npm run build
 cd src-tauri && cargo test
 ```
 
-## Katkıda Bulunanlar / Contributors
+All text on screen is in [`src/i18n.ts`](src/i18n.ts). Messages from the Rust side are in English, with Turkish versions in [`src/backendText.ts`](src/backendText.ts).
+
+## Contributors
 
 - **Koray Karcan** ([@koraykarcan](https://github.com/koraykarcan))
 - **Oğuz Karcan** ([@oguzkarcan](https://github.com/oguzkarcan))
 
-## Destek / Support
+## Support
 
-Bu uygulama tamamen ücretsiz ve açık kaynaklıdır (GPL-3.0); hiçbir özellik ödeme arkasında değildir. Geliştirmeyi gönüllü olarak desteklemek isterseniz:
+The app is free and open source, and no feature is behind a payment. If you would like to support its development:
 
 - **GitHub Sponsors:** https://github.com/sponsors/koraykarcan
 - **Ko-fi:** https://ko-fi.com/koraykarcan
 
-## Lisans / License
+## License
 
-**GNU General Public License v3.0 (GPL-3.0)** — bkz. [LICENSE](LICENSE) ve [NOTICE.md](NOTICE.md).
-Üçüncü parti araç ünitesi paketleri bu repoya dahil edilmez; resmi GitHub sürümlerinden anlık indirilir ve kendi lisanslarına tabidir.
+**GNU General Public License v3.0**, see [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md). Head unit packages are not part of this repository. They are downloaded from their own GitHub releases and keep their own licenses.
+
+This project is not affiliated with BMW AG, MINI or Apple Inc.

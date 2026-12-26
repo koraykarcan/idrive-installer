@@ -8,6 +8,7 @@ import {
   relaunchApp,
   type AppInfo,
 } from "../api";
+import { backendText } from "../backendText";
 import { t } from "../i18n";
 
 export interface AboutViewState {
@@ -219,7 +220,7 @@ export function renderAboutView(
         state.upToDate = true;
       }
     } catch (err) {
-      state.error = `${t("updaterUnavailable")} (${formatError(err)})`;
+      state.error = `${t("updaterUnavailable")} (${backendText(formatError(err))})`;
     } finally {
       state.checking = false;
       rerender();

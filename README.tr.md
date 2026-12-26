@@ -1,0 +1,140 @@
+# iDrive Installer
+
+[English](README.md) | **Türkçe**
+
+[![Latest Release](https://img.shields.io/github/v/release/koraykarcan/idrive-installer?include_prereleases&label=release&color=0a84ff)](https://github.com/koraykarcan/idrive-installer/releases)
+[![Total Downloads](https://img.shields.io/github/downloads/koraykarcan/idrive-installer/total?label=downloads&color=2ea44f)](https://github.com/koraykarcan/idrive-installer/releases)
+[![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-5b7083)](LICENSE)
+[![GitHub Sponsors](https://img.shields.io/badge/Sponsor-GitHub-ea4aaa?logo=githubsponsors)](https://github.com/sponsors/koraykarcan)
+[![Ko-fi](https://img.shields.io/badge/Support-Ko--fi-ff5e5b?logo=ko-fi&logoColor=white)](https://ko-fi.com/koraykarcan)
+
+BMW araç ünitelerine **macOS, Windows veya Linux** bilgisayardan CarPlay ve Android Auto kurar. Uygulama Türkçe ve İngilizcedir, sisteminizin diliyle açılır.
+
+> [!WARNING]
+> Bu paketler deneyseldir ve ünitenizin yazılımını değiştirir. Başlamadan önce aracı P konumuna alın, kontağı açın, akünün dolu ve kablonun sağlam takılı olduğundan emin olun. Kullanım sorumluluğu size aittir.
+
+## Hangi ünite var?
+
+Her paket tek bir üniteye uyar. Ünitenizi öğrenmenin en kısa yolu, araçtaki navigasyon haritasının adına bakmaktır:
+
+1. Araçta **MENU** düğmesine basıp **Navigasyon**'u açın.
+2. **OPTION** düğmesine basın ve **Navigasyon sistemi sürümü**'nü seçin. Bazı araçlarda **Ayarlar > Konum ve sürüm** altındadır.
+3. Harita adında şu kelimelerden birini arayın. Örnek: *Road Map EUROPE **Next** 2022-1*
+
+| Harita adı | Ünite | Yıllar (yaklaşık) | Destek |
+|---|---|---|---|
+| **Next** | NBT (iDrive 4) | 2012–2018 | Var |
+| **Evo** | NBT EVO (iDrive 4 / 5 / 6) | 2014 ve sonrası | Var |
+| **Way** | EntryNav2 (Entry Evo) | 2016 ve sonrası | Var |
+| **Premium** | CIC HIGH (iDrive 3) | 2008–2016 | Var |
+| **Route** | EntryNav, ilk nesil | 2013–2017 | Yok |
+| **Move** | CHAMP2 (Business) | 2010–2014 | Yok |
+| **Live**, **Joy** | MGU (iDrive 7 ve sonrası) | 2018 ve sonrası | Yok |
+| **Professional** | CCC | 2008'e kadar | Yok |
+
+Menünün görünümü yetmez: NBT EVO ve EntryNav2 aynı ID5 / ID6 menülerini kullanır.
+
+<sub>Harita adları ve tarihler BMW servis bültenlerinden alınmıştır: [SI B65 13 12](https://static.nhtsa.gov/odi/tsbs/2022/MC-10214990-9999.pdf) ve [Head Unit Identification](https://static.nhtsa.gov/odi/tsbs/2018/MC-10152674-9999.pdf).</sub>
+
+## İndirme
+
+Bilgisayarınıza uygun dosyayı [Releases sayfasından](https://github.com/koraykarcan/idrive-installer/releases) indirin:
+
+| Bilgisayar | Dosya |
+|---|---|
+| macOS (Apple silicon ve Intel) | `..._universal.dmg` |
+| Windows | `..._x64-setup.exe` |
+| Linux | `.AppImage`, `.deb` veya `.rpm` |
+
+Uygulama ücretli bir Apple veya Microsoft sertifikasıyla imzalı değildir, bu yüzden bilgisayarınız ilk açılışta uyarır:
+
+- **macOS:** **Sistem Ayarları > Gizlilik ve Güvenlik** bölümünde **Yine de Aç**'ı seçin.
+- **Windows:** SmartScreen penceresinde **Ek bilgi > Yine de çalıştır**'ı seçin.
+
+## Paket kurma
+
+**Gerekenler:** ENET kablosu ve ünitede SSH erişimi. USB ile kurulan paketler için FAT32 USB bellek.
+
+1. Evde internet varken ünitenizin sayfasını açıp **Önceden İndir**'i seçin. Araçta internet olmaz.
+2. Araçta kabloyu takıp **Üniteyi Otomatik Bul**'u seçin.
+3. **Üniteyi Kontrol Et**'i seçin. Bu adım yalnızca okur. Ünite uyuşmazsa uygulama kurulumu engeller.
+4. **Paketi Kur**'u seçin, hazır olduğunuzda üniteyi yeniden başlatın. **Paketi Kaldır** da aynı sayfadadır.
+
+SSH kapalıysa NBT ve NBT EVO için **SSH Aç** sayfasına bakın.
+
+<details>
+<summary>Diğer ekran görüntüleri</summary>
+
+![Ünite sayfası](docs/screenshots/entrynav2.png)
+![SSH Aç sayfası](docs/screenshots/ssh-open.png)
+![Kayıtlar sayfası](docs/screenshots/logs.png)
+
+</details>
+
+## Desteklenen üniteler ve paketler
+
+| Ünite | Paket | Proje | Yöntem | Durum |
+|---|---|---|---|---|
+| **EntryNav2** | Apple CarPlay | [`oguzkarcan/EntryNav2-CarPlay`](https://github.com/oguzkarcan/EntryNav2-CarPlay) | SSH | Beta |
+| **EntryNav2** | Android Auto | [`Jiraiya43/EntryNav2-Android-Auto`](https://github.com/Jiraiya43/EntryNav2-Android-Auto) | SSH | Beta |
+| **NBT** | CarPlay & Android Auto | [`JayJay3071/nbt-android-auto`](https://github.com/JayJay3071/nbt-android-auto) | SSH | Beta |
+| **NBT** | CarPlay & Android Auto | [`valinet/nbt-aacp`](https://github.com/valinet/nbt-aacp) | SSH / USB | Beta |
+| **NBT EVO** | CarPlay Advanced Settings | [`st1ng/nbtevo-carplay-advanced`](https://github.com/st1ng/nbtevo-carplay-advanced) | SSH | Beta |
+| **NBT EVO** | Android Auto (NBT-AAD) | [`Sq00ky/Supra-iDrive6-Android-Auto`](https://github.com/Sq00ky/Supra-iDrive6-Android-Auto) | SSH | Beta |
+| **CIC HIGH** | Android Auto (AAPlugin) | [`josemalm32/bmw-cic-androidauto`](https://github.com/josemalm32/bmw-cic-androidauto) | USB | Beta |
+| **CIC HIGH** | Apple CarPlay (CPPlugin) | [`wdijahah/bmw-cic-mmi`](https://github.com/wdijahah/bmw-cic-mmi) | USB | Beta |
+
+## Özellikler
+
+- **Yazmadan önce denetler:** başka bir ünitenin paketini kurmaz.
+- **Sürüm seçimi:** her projenin normal, beta ve deneme sürümlerini listeler.
+- **İnternetsiz çalışır:** indirilen paketler araçta kullanılmak üzere bilgisayarınızda kalır.
+- **Doğrulanmış indirme:** proje yayımladığında SHA-256 değerini denetler.
+- **SSH yardımcıları:** NBT için kendi `NBT_SSH.BIN` dosyanızı USB belleğe yazar. NBT EVO için `bavarian-ssh-client` veya `Xayanix/nbt-evo-ssh-unlocker` aracını başlatır. İkincisi yalnızca `007.xxx` yazılımda açılır.
+- **Kayıtlar:** her adımı gösterir ve dosyaya kaydeder.
+- **Kendini günceller:** beta sürümler dahil, imzalı güncellemelerle.
+
+## Sorun giderme
+
+| Sorun | Ne yapmalı |
+|---|---|
+| Ünite bulunamıyor | ENET kablosunu ve kontağı kontrol edin. Sonra adresi elle yazın: EntryNav2 için `169.254.1.0`, NBT ve NBT EVO için genellikle `169.254.199.99` |
+| Giriş başarısız | root parolasını kontrol edin. Kilidi açılmış NBT EVO'da boş bırakın |
+| 22 numaralı porta bağlanılamıyor | 31 numaralı portu deneyin; NBT açma dosyası bu portu açar |
+| USB bellek kabul edilmiyor | Belleği FAT32 olarak biçimlendirin |
+
+Çözülmediyse [sorun bildirin](https://github.com/koraykarcan/idrive-installer/issues/new/choose) ve **Kayıtlar > Kayıtları Kaydet** ile aldığınız dosyayı ekleyin. Önce şasi numaranızı ve diğer kişisel bilgileri silin.
+
+## Geliştirme
+
+```bash
+npm install
+npm run tauri dev
+```
+
+Testler:
+
+```bash
+npm run build
+cd src-tauri && cargo test
+```
+
+Ekrandaki tüm metinler [`src/i18n.ts`](src/i18n.ts) dosyasındadır. Rust tarafının mesajları İngilizcedir, Türkçeleri [`src/backendText.ts`](src/backendText.ts) dosyasındadır.
+
+## Katkıda bulunanlar
+
+- **Koray Karcan** ([@koraykarcan](https://github.com/koraykarcan))
+- **Oğuz Karcan** ([@oguzkarcan](https://github.com/oguzkarcan))
+
+## Destek
+
+Uygulama ücretsiz ve açık kaynaklıdır, hiçbir özellik ödeme arkasında değildir. Geliştirmeyi desteklemek isterseniz:
+
+- **GitHub Sponsors:** https://github.com/sponsors/koraykarcan
+- **Ko-fi:** https://ko-fi.com/koraykarcan
+
+## Lisans
+
+**GNU General Public License v3.0**, bkz. [LICENSE](LICENSE) ve [NOTICE.md](NOTICE.md). Ünite paketleri bu repoda yer almaz. Kendi GitHub sürümlerinden indirilir ve kendi lisanslarına tabidir.
+
+Bu projenin BMW AG, MINI veya Apple Inc. ile bağlantısı yoktur.
