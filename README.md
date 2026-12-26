@@ -13,6 +13,8 @@ Installs CarPlay and Android Auto on BMW head units from a **macOS, Windows or L
 > [!WARNING]
 > These packages are experimental and change the software of your head unit. Before you start, put the car in Park, turn the ignition on, and make sure the battery is charged and the cable is firmly connected. You use this at your own risk.
 
+![Find My Unit page](docs/screenshots/find-my-unit-en.png)
+
 ## Which head unit do I have?
 
 Each package fits one head unit only. The quickest way to tell is the name of the car's navigation map:
@@ -33,6 +35,8 @@ Each package fits one head unit only. The quickest way to tell is the name of th
 | **Professional** | CCC | until 2008 | No |
 
 The menu's look is not enough: NBT EVO and EntryNav2 both use the ID5 / ID6 menus.
+
+The app's **Find My Unit** page does this for you. It can also ask the head unit directly over an ENET cable, which is the most certain way and works without navigation. This needs SSH to be open and does not work for CIC HIGH.
 
 <sub>Map names and dates come from BMW service bulletins [SI B65 13 12](https://static.nhtsa.gov/odi/tsbs/2022/MC-10214990-9999.pdf) and [Head Unit Identification](https://static.nhtsa.gov/odi/tsbs/2018/MC-10152674-9999.pdf).</sub>
 
@@ -77,6 +81,7 @@ If SSH is closed, see the **Open SSH** page for NBT and NBT EVO.
 
 ## Features
 
+- **Finds your head unit** by map name or over the cable.
 - **Checks before writing:** a package for another head unit is refused.
 - **Choice of versions:** lists stable, beta and pre-release versions of each project.
 - **Works offline:** downloaded packages are kept on your computer for use in the car.
@@ -106,7 +111,7 @@ npm run tauri dev
 Tests:
 
 ```bash
-npm run build
+npm run build && npm test
 cd src-tauri && cargo test
 ```
 

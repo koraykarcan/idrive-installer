@@ -13,6 +13,8 @@ BMW araç ünitelerine **macOS, Windows veya Linux** bilgisayardan CarPlay ve An
 > [!WARNING]
 > Bu paketler deneyseldir ve ünitenizin yazılımını değiştirir. Başlamadan önce aracı P konumuna alın, kontağı açın, akünün dolu ve kablonun sağlam takılı olduğundan emin olun. Kullanım sorumluluğu size aittir.
 
+![Ünitemi Bul sayfası](docs/screenshots/find-my-unit-tr.png)
+
 ## Hangi ünite var?
 
 Her paket tek bir üniteye uyar. Ünitenizi öğrenmenin en kısa yolu, araçtaki navigasyon haritasının adına bakmaktır:
@@ -33,6 +35,8 @@ Her paket tek bir üniteye uyar. Ünitenizi öğrenmenin en kısa yolu, araçtak
 | **Professional** | CCC | 2008'e kadar | Yok |
 
 Menünün görünümü yetmez: NBT EVO ve EntryNav2 aynı ID5 / ID6 menülerini kullanır.
+
+Uygulamadaki **Ünitemi Bul** sayfası bunu sizin için yapar. ENET kablosuyla doğrudan üniteye de sorabilir. Bu en kesin yoldur ve navigasyonu olmayan araçlarda da çalışır. Bunun için SSH açık olmalıdır; CIC HIGH bu yolla bulunamaz.
 
 <sub>Harita adları ve tarihler BMW servis bültenlerinden alınmıştır: [SI B65 13 12](https://static.nhtsa.gov/odi/tsbs/2022/MC-10214990-9999.pdf) ve [Head Unit Identification](https://static.nhtsa.gov/odi/tsbs/2018/MC-10152674-9999.pdf).</sub>
 
@@ -86,6 +90,7 @@ SSH kapalıysa NBT ve NBT EVO için **SSH Aç** sayfasına bakın.
 
 ## Özellikler
 
+- **Ünitenizi bulur:** harita adından veya kabloyla.
 - **Yazmadan önce denetler:** başka bir ünitenin paketini kurmaz.
 - **Sürüm seçimi:** her projenin normal, beta ve deneme sürümlerini listeler.
 - **İnternetsiz çalışır:** indirilen paketler araçta kullanılmak üzere bilgisayarınızda kalır.
@@ -115,7 +120,7 @@ npm run tauri dev
 Testler:
 
 ```bash
-npm run build
+npm run build && npm test
 cd src-tauri && cargo test
 ```
 

@@ -65,6 +65,7 @@ pub fn run() {
             commands::fetch_releases_cmd,
             commands::download_release_cmd,
             commands::probe_unit_cmd,
+            commands::identify_unit_cmd,
             commands::install_ssh_package_cmd,
             commands::uninstall_ssh_package_cmd,
             commands::reboot_unit_cmd,

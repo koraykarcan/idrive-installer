@@ -241,6 +241,11 @@ export function probeUnit(
   return invoke<UnitProbeResult>("probe_unit_cmd", { params, expectedUnit });
 }
 
+/** Read-only: asks the head unit what it is, for users who do not know. */
+export function identifyUnit(params: SshConnectionParams): Promise<UnitProbeResult> {
+  return invoke<UnitProbeResult>("identify_unit_cmd", { params });
+}
+
 export function installSshPackage(
   params: SshConnectionParams,
   unit: UnitFamily,
