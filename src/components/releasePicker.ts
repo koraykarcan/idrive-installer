@@ -1,3 +1,4 @@
+import { featureChoice, packagesLike } from "../packageChoice";
 import {
   downloadRelease,
   el,
@@ -157,8 +158,24 @@ export function renderReleasePickerCard(
 
   // Package selector cards
   if (opts.packages.length > 0) {
+    const selectedPkg =
+      opts.packages.find((p) => p.id === state.selectedPackageId) ?? null;
+    const selectPackage = (pkg: PackageCatalogItem): void => {
+      if (state.selectedPackageId === pkg.id) return;
+      state.selectedPackageId = pkg.id;
+      state.releasesLoadedForPkg = null;
+      state.releases = [];
+      state.selectedReleaseTag = null;
+      state.releasesError = null;
+      state.downloadMessage = null;
+      state.downloadError = null;
+      opts.onPackageSelected?.(pkg);
+      opts.rerender();
+    };
+    card.appendChild(featureChoice(opts.packages, selectedPkg, selectPackage));
+
     const pkgGrid = el("div", { className: "pkg-tabs" });
-    for (const pkg of opts.packages) {
+    for (const pkg of packagesLike(opts.packages, selectedPkg)) {
       const isSelected = pkg.id === state.selectedPackageId;
       const btn = el(
         "button",
@@ -174,18 +191,7 @@ export function renderReleasePickerCard(
           }),
         ]
       );
-      btn.addEventListener("click", () => {
-        if (state.selectedPackageId === pkg.id) return;
-        state.selectedPackageId = pkg.id;
-        state.releasesLoadedForPkg = null;
-        state.releases = [];
-        state.selectedReleaseTag = null;
-        state.releasesError = null;
-        state.downloadMessage = null;
-        state.downloadError = null;
-        opts.onPackageSelected?.(pkg);
-        opts.rerender();
-      });
+      btn.addEventListener("click", () => selectPackage(pkg));
       pkgGrid.appendChild(btn);
     }
     card.appendChild(pkgGrid);

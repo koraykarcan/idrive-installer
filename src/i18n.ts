@@ -84,6 +84,8 @@ const translations = {
 
     // Step 3: Package & Release
     step3Title: "3. Paket & Sürüm Seçimi",
+    featureChoiceLabel: "Ne kurmak istiyorsunuz?",
+    featureBothHint: "Bu paket CarPlay ve Android Auto'yu birlikte kurar.",
     transportLabel: "Kurulum Yöntemi",
     transportSsh: "SSH (ENET Kablosu)",
     transportUsb: "USB Bellek (SSH Gerektirmez)",
@@ -306,6 +308,8 @@ const translations = {
 
     // Step 3: Package & Release
     step3Title: "3. Package & Release Selection",
+    featureChoiceLabel: "What do you want to install?",
+    featureBothHint: "This package installs CarPlay and Android Auto together.",
     transportLabel: "Install Method",
     transportSsh: "SSH (ENET Cable)",
     transportUsb: "USB Stick (No SSH Required)",

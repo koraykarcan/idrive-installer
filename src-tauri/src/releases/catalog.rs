@@ -16,10 +16,18 @@ pub enum TestingStatus {
     Beta,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PackageFeature {
+    Carplay,
+    AndroidAuto,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct PackageCatalogItem {
     pub id: &'static str,
     pub unit: UnitFamily,
+    pub features: &'static [PackageFeature],
     pub name: &'static str,
     pub repo: &'static str,
     pub author: &'static str,
@@ -35,6 +43,7 @@ pub const CATALOG: &[PackageCatalogItem] = &[
     PackageCatalogItem {
         id: "entrynav2_carplay",
         unit: UnitFamily::Entrynav2,
+        features: &[PackageFeature::Carplay],
         name: "EntryNav2 Apple CarPlay",
         repo: "oguzkarcan/EntryNav2-CarPlay",
         author: "Oğuz Karcan (oguzkarcan)",
@@ -48,6 +57,7 @@ pub const CATALOG: &[PackageCatalogItem] = &[
     PackageCatalogItem {
         id: "entrynav2_aa",
         unit: UnitFamily::Entrynav2,
+        features: &[PackageFeature::AndroidAuto],
         name: "EntryNav2 Android Auto",
         repo: "Jiraiya43/EntryNav2-Android-Auto",
         author: "Jiraiya43",
@@ -61,6 +71,7 @@ pub const CATALOG: &[PackageCatalogItem] = &[
     PackageCatalogItem {
         id: "nbt_jayjay",
         unit: UnitFamily::Nbt,
+        features: &[PackageFeature::Carplay, PackageFeature::AndroidAuto],
         name: "NBT CarPlay & Android Auto (JayJay3071)",
         repo: "JayJay3071/nbt-android-auto",
         author: "JayJay3071, Valentin Radu (valinet), nanaisu",
@@ -74,6 +85,7 @@ pub const CATALOG: &[PackageCatalogItem] = &[
     PackageCatalogItem {
         id: "nbt_valinet",
         unit: UnitFamily::Nbt,
+        features: &[PackageFeature::Carplay, PackageFeature::AndroidAuto],
         name: "NBT CarPlay & Android Auto (valinet/nbt-aacp)",
         repo: "valinet/nbt-aacp",
         author: "Valentin Radu (valinet)",
@@ -87,6 +99,7 @@ pub const CATALOG: &[PackageCatalogItem] = &[
     PackageCatalogItem {
         id: "nbtevo_carplay_adv",
         unit: UnitFamily::Nbtevo,
+        features: &[PackageFeature::Carplay],
         name: "NBT EVO CarPlay Advanced Settings",
         repo: "st1ng/nbtevo-carplay-advanced",
         author: "st1ng",
@@ -100,6 +113,7 @@ pub const CATALOG: &[PackageCatalogItem] = &[
     PackageCatalogItem {
         id: "nbtevo_aa",
         unit: UnitFamily::Nbtevo,
+        features: &[PackageFeature::AndroidAuto],
         name: "NBT EVO Android Auto (NBT-AAD)",
         repo: "Sq00ky/Supra-iDrive6-Android-Auto",
         author: "nanaisu / Sq00ky",
@@ -113,6 +127,7 @@ pub const CATALOG: &[PackageCatalogItem] = &[
     PackageCatalogItem {
         id: "cic_aa",
         unit: UnitFamily::Cic,
+        features: &[PackageFeature::AndroidAuto],
         name: "CIC HIGH Android Auto (AAPlugin)",
         repo: "josemalm32/bmw-cic-androidauto",
         author: "josemalm32",
@@ -126,6 +141,7 @@ pub const CATALOG: &[PackageCatalogItem] = &[
     PackageCatalogItem {
         id: "cic_carplay",
         unit: UnitFamily::Cic,
+        features: &[PackageFeature::Carplay],
         name: "CIC HIGH Apple CarPlay (CPPlugin)",
         repo: "wdijahah/bmw-cic-mmi",
         author: "bmw-cic-mmi contributors",
