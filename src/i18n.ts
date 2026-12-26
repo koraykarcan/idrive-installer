@@ -22,6 +22,8 @@ const translations = {
     navLogs: "Kayıtlar",
     navAbout: "Hakkında",
 
+    logsLevelAria: "Kayıt düzeyi filtresi",
+
     // Badges
     badgeBeta: "Beta",
     badgeCached: "Çevrimdışı hazır",
@@ -242,6 +244,8 @@ const translations = {
     navLogs: "Logs",
     navAbout: "About",
 
+    logsLevelAria: "Log level filter",
+
     // Badges
     badgeBeta: "Beta",
     badgeCached: "Cached offline",
@@ -456,7 +460,8 @@ function loadInitialLang(): Lang {
   } catch {
     // ignore storage errors
   }
-  return "tr";
+  // First start: Turkish systems get Turkish, everyone else English.
+  return navigator.language.toLowerCase().startsWith("tr") ? "tr" : "en";
 }
 
 export function getLang(): Lang {

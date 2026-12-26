@@ -8,6 +8,7 @@ import {
   type OperationResult,
   type PackageCatalogItem,
 } from "../api";
+import { backendText } from "../backendText";
 import { renderOperationBanner, renderSafetyBanner } from "../components/banners";
 import { renderFilePickerRow } from "../components/filePicker";
 import {
@@ -345,7 +346,7 @@ export function renderCicView(
 
   if (state.cicLogsError) {
     step4.appendChild(
-      el("div", { className: "banner banner-danger", text: state.cicLogsError })
+      el("div", { className: "banner banner-danger", text: backendText(state.cicLogsError) })
     );
   }
 
