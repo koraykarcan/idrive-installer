@@ -6,7 +6,7 @@ import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 
 export type UnitFamily = "entrynav2" | "nbt" | "nbtevo" | "cic";
-export type TestingStatus = "beta" | "untested_in_car";
+export type TestingStatus = "beta";
 export type ReleaseChannel = "stable" | "beta" | "prerelease";
 export type LogLevel = "info" | "warn" | "error" | "success" | "debug";
 

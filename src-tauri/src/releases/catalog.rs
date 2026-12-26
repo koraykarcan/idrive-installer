@@ -14,8 +14,6 @@ pub enum UnitFamily {
 pub enum TestingStatus {
     /// EntryNav2: ready for user's in-car testing (beta)
     Beta,
-    /// NBT, NBT EVO, CIC: not tested in a real car yet; requires extra user confirmation
-    UntestedInCar,
 }
 
 #[derive(Debug, Clone, Serialize)]

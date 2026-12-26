@@ -24,7 +24,6 @@ const translations = {
 
     // Badges
     badgeBeta: "Beta",
-    badgeUntested: "Araçta denenmedi",
     badgeCached: "Çevrimdışı hazır",
     badgeOnline: "Çevrimiçi",
     badgeOffline: "Çevrimdışı önbellek",
@@ -249,7 +248,6 @@ const translations = {
 
     // Badges
     badgeBeta: "Beta",
-    badgeUntested: "Untested in car",
     badgeCached: "Cached offline",
     badgeOnline: "Online",
     badgeOffline: "Offline cache",

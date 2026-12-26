@@ -206,7 +206,7 @@ export function renderUnitView(
   }
   const activePkg =
     unitPackages.find((p) => p.id === state.selectedPackageId) ?? null;
-  const isUntested = activePkg?.testing_status === "untested_in_car";
+  const requiresRiskAck = activePkg?.testing_status === "beta";
   const supportsUsb = activePkg?.transport === "ssh_or_usb";
   const useUsbMode = supportsUsb && state.transportMode === "usb";
 
@@ -290,8 +290,8 @@ export function renderUnitView(
         el("p", { text: hdr.desc }),
       ]),
       el("span", {
-        className: isUntested ? "badge badge-warn" : "badge badge-beta",
-        text: isUntested ? t("badgeUntested") : t("badgeBeta"),
+        className: "badge badge-beta",
+        text: t("badgeBeta"),
       }),
     ])
   );
@@ -998,8 +998,8 @@ export function renderUnitView(
     ])
   );
 
-  // Untested-in-car risk confirmation checkbox
-  if (isUntested) {
+  // Beta risk confirmation checkbox
+  if (requiresRiskAck) {
     const riskInput = el("input", { attrs: { type: "checkbox" } });
     riskInput.checked = state.riskAccepted;
     riskInput.addEventListener("change", () => {
@@ -1016,7 +1016,7 @@ export function renderUnitView(
     );
   }
 
-  const riskOk = !isUntested || state.riskAccepted;
+  const riskOk = !requiresRiskAck || state.riskAccepted;
 
   if (useUsbMode) {
     // USB Stick Mode for valinet/nbt-aacp
