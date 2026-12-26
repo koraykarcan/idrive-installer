@@ -16,6 +16,14 @@ use std::time::Duration;
 const LOG_SRC: &str = "nbt";
 const RT_DIR: &str = "/var/opt/hmi/data/rw/NbtAndroidAutoRT";
 const PLUGIN_DIR: &str = "/var/opt/hmi/data/rw/Plugins/NbtAndroidAuto";
+/// valinet/nbt-aacp since 2026-12: the package waits here and the unit puts it in place at its next start.
+const UPDATE_DIR: &str = "/var/opt/hmi/data/rw/NbtAndroidAutoUpdate";
+/// A loader that applies what waits in `UPDATE_DIR` names that folder; older loaders do not.
+const UPDATE_MARK: &[u8] = b"NbtAndroidAutoUpdate";
+/// Optional SRM files (for units without REMOTE_HMI coding). Like upstream's default, never installed here.
+const SRM_GUARD: &str = "/var/opt/sys/libnbt_aa_guard.so";
+const SRM_FILES: [&str; 2] = [SRM_GUARD, "/var/opt/sys/srm.cfg"];
+const USB_UPDATE_NAME: &str = "UPD12345.BIN";
 const SLOT_INFO: &str = "/fs/ram3/nbt-aa-slot-info";
 const SLOT_LINK: &str = "/fs/ram3/nbt-aa-slot";
 const SLOT_MARK: &str = "unproven";
@@ -35,6 +43,8 @@ enum ValidatedNbtPayload {
     SlotManifest {
         version: String,
         files: Vec<ManifestFile>,
+        /// The package's loader applies a staged package itself (see `UPDATE_DIR`).
+        staged: bool,
     },
     DirectFiles {
         plugin_files: Vec<(String, Vec<u8>, bool)>,
@@ -43,7 +53,7 @@ enum ValidatedNbtPayload {
 }
 
 fn safe_nbt_path(p: &str) -> bool {
-    let inside = [RT_DIR, PLUGIN_DIR, SLOT_LINK]
+    let inside = [RT_DIR, PLUGIN_DIR, SLOT_LINK, UPDATE_DIR]
         .iter()
         .any(|d| p == *d || p.starts_with(&format!("{d}/")));
     inside && p.len() > 1 && p[1..].split('/').all(safe_segment)
@@ -173,6 +183,9 @@ fn validate_nbt_entries(
                     "Invalid manifest.json entry: source='{src}', mode='{mode}'"
                 ));
             }
+            if SRM_FILES.contains(&target) {
+                continue;
+            }
             let sample_target = target.replace("{slot}", &format!("{RT_DIR}/slot-a"));
             if !safe_nbt_path(&sample_target) {
                 return Err(format!(
@@ -215,7 +228,10 @@ fn validate_nbt_entries(
             );
         }
 
-        return Ok(ValidatedNbtPayload::SlotManifest { version, files });
+        let staged = files.iter().any(|f| {
+            f.target_template == format!("{PLUGIN_DIR}/libNbtAndroidAuto.so") && names_update_dir(&f.data)
+        });
+        return Ok(ValidatedNbtPayload::SlotManifest { version, files, staged });
     }
 
     // 2. Direct NBT plugin/runtime archive (e.g., valinet/nbt-aacp or classic layout)
@@ -282,6 +298,79 @@ fn validate_nbt_entries(
     Err(format!(
         "Unrecognized NBT archive for '{package_id}': missing payload/manifest.json and expected NBT plugin files (.manifest / lib*.so)."
     ))
+}
+
+fn names_update_dir(loader: &[u8]) -> bool {
+    loader.windows(UPDATE_MARK.len()).any(|w| w == UPDATE_MARK)
+}
+
+/// The files of a staged package as `(path below UPDATE_DIR, mode, data)`, in upstream's order.
+fn staged_entries(version: &str, files: &[ManifestFile]) -> Result<Vec<(String, String, Vec<u8>)>, String> {
+    let mut out = Vec::with_capacity(files.len() + 1);
+    for f in files {
+        let t = f.target_template.as_str();
+        let rel = if let Some(r) = t.strip_prefix("{slot}/") {
+            format!("slot/{r}")
+        } else if let Some(r) = t.strip_prefix(PLUGIN_DIR).and_then(|r| r.strip_prefix('/')) {
+            format!("plugin/{r}")
+        } else if let Some(r) = t.strip_prefix(RT_DIR).and_then(|r| r.strip_prefix('/')) {
+            format!("rt/{r}")
+        } else {
+            return Err(format!("Refused archive: the unit's update service does not support target '{t}'."));
+        };
+        out.push((rel, f.mode.clone(), f.data.clone()));
+    }
+    out.push(("slot/version".into(), "644".into(), format!("{version}\n").into_bytes()));
+    Ok(out)
+}
+
+/// Builds the iDrive "Software update" file (`UPD12345.BIN`) from a staged package, the same way as
+/// `build_swip_update` in upstream's `nbt_aa_installer.py`.
+fn build_usb_update(version: &str, files: &[ManifestFile]) -> Result<Vec<u8>, String> {
+    const PREFIX: &str = "SWIP_000014AF_002_255_077.xml";
+    const IDENT: &str = "423/114";
+    const MTIME: u64 = 1_735_689_600; // 2025-01-01, as upstream
+
+    fn header(kind: tar::EntryType, mode: u32, size: usize) -> Result<tar::Header, String> {
+        let mut h = tar::Header::new_gnu();
+        h.set_entry_type(kind);
+        h.set_mode(mode);
+        h.set_uid(0);
+        h.set_gid(0);
+        h.set_mtime(MTIME);
+        h.set_size(size as u64);
+        h.set_username("root").map_err(|e| e.to_string())?;
+        h.set_groupname("root").map_err(|e| e.to_string())?;
+        Ok(h)
+    }
+    let below_var = |p: &str| p.strip_prefix("/var/").unwrap_or(p).to_string();
+    let update_root = below_var(UPDATE_DIR);
+
+    let mut entries: Vec<(String, String, Vec<u8>)> = staged_entries(version, files)?
+        .into_iter()
+        .map(|(rel, mode, data)| (format!("{update_root}/{rel}"), mode, data))
+        .collect();
+    // The loader goes straight to its place: it is what applies the rest at the next start.
+    for f in files.iter().filter(|f| f.target_template.starts_with(&format!("{PLUGIN_DIR}/"))) {
+        entries.push((below_var(&f.target_template), f.mode.clone(), f.data.clone()));
+    }
+    // The request is last, so an interrupted update is never applied.
+    entries.push((format!("{update_root}/request"), "644".into(), b"install auto\n".to_vec()));
+
+    let io = |e: std::io::Error| format!("Cannot build the USB update file: {e}");
+    let mut b = tar::Builder::new(Vec::new());
+    let mut link = header(tar::EntryType::Symlink, 0o777, 0)?;
+    b.append_link(&mut link, format!("{PREFIX}/{IDENT}"), "/var").map_err(io)?;
+    let mut mark = header(tar::EntryType::Regular, 0o644, 0)?;
+    b.append_data(&mut mark, PREFIX, std::io::empty()).map_err(io)?;
+    for (path, mode, data) in &entries {
+        let mode = u32::from_str_radix(mode, 8).map_err(|e| format!("Invalid mode '{mode}': {e}"))?;
+        let mut h = header(tar::EntryType::Regular, mode, data.len())?;
+        b.append_data(&mut h, format!("{PREFIX}/{IDENT}/{path}"), data.as_slice()).map_err(io)?;
+    }
+    let mut out = b.into_inner().map_err(io)?;
+    out.resize(out.len().next_multiple_of(10_240), 0); // tar's usual record size
+    Ok(out)
 }
 
 fn is_upd_bin_name(path: &str) -> bool {
@@ -432,6 +521,134 @@ async fn remote_cksums(session: &SshSession, paths: &[String]) -> Result<HashMap
     Ok(map)
 }
 
+/// Uploads the loader and its manifest to a staging folder and swaps the folder in with one command.
+async fn swap_plugin_folder(
+    session: &SshSession,
+    plugin_files: &[(String, String, Vec<u8>)],
+    logger: &Logger,
+) -> Result<(), String> {
+    let staging = format!("{RT_DIR}/plugin.new");
+    let backup = format!("{RT_DIR}/plugin.old");
+    let prep_plug = session
+        .exec(
+            &format!("rm -rf '{staging}' '{backup}' && mkdir -p '{staging}'"),
+            Duration::from_secs(15),
+        )
+        .await?;
+    if prep_plug.exit_code != 0 {
+        return Err(format!("Failed preparing plugin staging dir: {}", prep_plug.stderr));
+    }
+    for (path, mode, data) in plugin_files {
+        let name = path.rsplit('/').next().unwrap_or(path);
+        logger.info(LOG_SRC, format!("Staging plugin file {name} ({} bytes)...", data.len()));
+        session.upload_verified_mode(&format!("{staging}/{name}"), data, Some(mode)).await?;
+    }
+    let swap = session
+        .exec(
+            &format!("(test ! -d '{PLUGIN_DIR}' || mv '{PLUGIN_DIR}' '{backup}') && mv '{staging}' '{PLUGIN_DIR}'"),
+            Duration::from_secs(15),
+        )
+        .await?;
+    if swap.exit_code != 0 {
+        return Err(format!("Atomic plugin swap failed: {}", swap.stderr));
+    }
+    logger.success(
+        LOG_SRC,
+        "Plugin loader swapped atomically (previous copy backed up to plugin.old).",
+    );
+    Ok(())
+}
+
+/// Names in `listing` that belong to neither the package nor the slot's own bookkeeping.
+fn stale_names(listing: &str, package_paths: &[String], slot_dir: &str) -> Vec<String> {
+    let keep: BTreeSet<&str> = package_paths
+        .iter()
+        .filter_map(|p| p.strip_prefix(slot_dir)?.strip_prefix('/')?.split('/').next())
+        .chain([SLOT_MARK, "version"])
+        .collect();
+    listing
+        .split_whitespace()
+        .filter(|n| safe_segment(n) && !keep.contains(n))
+        .map(String::from)
+        .collect()
+}
+
+async fn remove_stale_slot_files(
+    session: &SshSession,
+    slot_dir: &str,
+    package_paths: &[String],
+    logger: &Logger,
+) -> Result<(), String> {
+    let listing = session
+        .exec(&format!("ls {}", quote_nbt_path(slot_dir)?), Duration::from_secs(15))
+        .await?
+        .stdout;
+    for name in stale_names(&listing, package_paths, slot_dir) {
+        logger.info(LOG_SRC, format!("Removing {name} (not part of this package)"));
+        let _ = session
+            .exec(
+                &format!("rm -rf {}", quote_nbt_path(&format!("{slot_dir}/{name}"))?),
+                Duration::from_secs(20),
+            )
+            .await;
+    }
+    Ok(())
+}
+
+/// valinet/nbt-aacp's install since 2026-12: the whole package waits in `UPDATE_DIR`, only the loader
+/// goes in place now, and the request that makes the unit apply it is written last.
+async fn install_staged(
+    session: &SshSession,
+    version: &str,
+    files: &[ManifestFile],
+    logger: &Logger,
+) -> Result<(), String> {
+    let staged = staged_entries(version, files)?;
+    let total: u64 = staged.iter().map(|(_, _, d)| d.len() as u64).sum();
+    // The unit copies the staged files into the slot, so both copies must fit for a moment.
+    check_nbt_free_space(session, total * 2, logger).await?;
+
+    let prep = session
+        .exec(
+            &format!("chmod 700 '{RT_DIR}'; rm -rf '{UPDATE_DIR}' && mkdir -p '{UPDATE_DIR}'"),
+            Duration::from_secs(20),
+        )
+        .await?;
+    if prep.exit_code != 0 {
+        return Err(format!("Failed preparing {UPDATE_DIR}: {}", prep.stderr));
+    }
+    for (rel, mode, data) in &staged {
+        logger.info(LOG_SRC, format!("Uploading {rel} ({} bytes)...", data.len()));
+        session.upload_verified_mode(&format!("{UPDATE_DIR}/{rel}"), data, Some(mode)).await?;
+    }
+    let plugin_files: Vec<(String, String, Vec<u8>)> = files
+        .iter()
+        .filter(|f| f.target_template.starts_with(&format!("{PLUGIN_DIR}/")))
+        .map(|f| (f.target_template.clone(), f.mode.clone(), f.data.clone()))
+        .collect();
+    swap_plugin_folder(session, &plugin_files, logger).await?;
+    session.upload_verified_mode(&format!("{UPDATE_DIR}/request"), b"install auto\n", Some("644")).await
+}
+
+/// Whether the installed package removes itself when asked (upstream's `reads_requests`).
+async fn unit_reads_requests(session: &SshSession) -> Result<bool, String> {
+    let guard = session
+        .exec(&format!("test -f '{SRM_GUARD}'"), Duration::from_secs(15))
+        .await?;
+    if guard.exit_code == 0 {
+        return Ok(true);
+    }
+    let loader = format!("{PLUGIN_DIR}/libNbtAndroidAuto.so");
+    let present = session
+        .exec(&format!("test -f '{loader}'"), Duration::from_secs(15))
+        .await?;
+    if present.exit_code != 0 {
+        return Ok(false);
+    }
+    let data = session.download_bytes(&loader, Duration::from_secs(60)).await?;
+    Ok(names_update_dir(&data))
+}
+
 pub async fn install_nbt(
     params: &SshConnectionParams,
     package_id: &str,
@@ -477,7 +694,22 @@ pub async fn install_nbt(
     details.extend(preflight_warnings);
 
     match payload {
-        ValidatedNbtPayload::SlotManifest { version, files } => {
+        ValidatedNbtPayload::SlotManifest { version, files, staged: true } => {
+            install_staged(&session, &version, &files, logger).await?;
+            details.push(format!("Version: {version}"));
+            details.push(format!("Staged {} files for the next start.", files.len()));
+            Ok(OperationResult {
+                success: true,
+                message: format!(
+                    "NBT package {version} uploaded and verified. Reboot the head unit: it installs the package at its next start."
+                ),
+                verified: true,
+                requires_reboot: true,
+                host_key_fingerprint: Some(host_fp),
+                details,
+            })
+        }
+        ValidatedNbtPayload::SlotManifest { version, files, staged: false } => {
             let total_bytes: u64 = files.iter().map(|f| f.data.len() as u64).sum();
             check_nbt_free_space(&session, total_bytes, logger).await?;
 
@@ -557,6 +789,9 @@ pub async fn install_nbt(
                 format!("Slot files complete: {uploaded} uploaded & verified, {skipped} unchanged."),
             );
 
+            // Files of another version in this slot: boot.sh would still start a program it finds.
+            remove_stale_slot_files(&session, &slot_dir, &rt_paths, logger).await?;
+
             // 3. Write version, clear unproven mark, activate slot
             session
                 .upload_verified(
@@ -580,38 +815,7 @@ pub async fn install_nbt(
                 .await?;
 
             // 4. Atomically swap plugin loader directory with backup (plugin.old)
-            let staging = format!("{RT_DIR}/plugin.new");
-            let backup = format!("{RT_DIR}/plugin.old");
-            let prep_plug = session
-                .exec(
-                    &format!("rm -rf '{staging}' '{backup}' && mkdir -p '{staging}'"),
-                    Duration::from_secs(15),
-                )
-                .await?;
-            if prep_plug.exit_code != 0 {
-                return Err(format!("Failed preparing plugin staging dir: {}", prep_plug.stderr));
-            }
-            for (path, mode, data) in &plugin_files {
-                let name = path.rsplit('/').next().unwrap_or(path);
-                let staged_path = format!("{staging}/{name}");
-                logger.info(LOG_SRC, format!("Staging plugin file {name} ({} bytes)...", data.len()));
-                session
-                    .upload_verified_mode(&staged_path, data, Some(mode))
-                    .await?;
-            }
-            let swap = session
-                .exec(
-                    &format!("(test ! -d '{PLUGIN_DIR}' || mv '{PLUGIN_DIR}' '{backup}') && mv '{staging}' '{PLUGIN_DIR}'"),
-                    Duration::from_secs(15),
-                )
-                .await?;
-            if swap.exit_code != 0 {
-                return Err(format!("Atomic plugin swap failed: {}", swap.stderr));
-            }
-            logger.success(
-                LOG_SRC,
-                "Plugin loader swapped atomically (previous copy backed up to plugin.old).",
-            );
+            swap_plugin_folder(&session, &plugin_files, logger).await?;
 
             // 5. Tidy flags (ensure vid.dpi exists, clear disabled flag)
             let _ = session
@@ -728,7 +932,8 @@ pub async fn uninstall_nbt(
         .exec(
             &format!(
                 "uname -s; test -d /opt/hmi/ID5 && echo EVO_SIGN; test -d /net/hu-omap && echo EVO_SIGN; \
-                 test -e '{RT_DIR}' && echo OURS; test -e '{PLUGIN_DIR}' && echo OURS"
+                 test -e '{RT_DIR}' && echo OURS; test -e '{PLUGIN_DIR}' && echo OURS; \
+                 test -e '{SRM_GUARD}' && echo OURS"
             ),
             Duration::from_secs(15),
         )
@@ -753,20 +958,37 @@ pub async fn uninstall_nbt(
         });
     }
 
+    let by_request = unit_reads_requests(&session).await?;
     logger.info(LOG_SRC, "Disabling and stopping NBT CarPlay/AA services...");
+    if !by_request {
+        let _ = session
+            .exec(
+                &format!("test -d '{RT_DIR}' && touch '{RT_DIR}/disabled'"),
+                Duration::from_secs(10),
+            )
+            .await;
+    }
     let _ = session
         .exec(
-            &format!("test -d '{RT_DIR}' && touch '{RT_DIR}/disabled'"),
-            Duration::from_secs(10),
-        )
-        .await;
-    let _ = session
-        .exec(
-            "slay -f -Q -s TERM native_service; slay -f -Q -s TERM nbt_cluster",
+            "slay -f -Q -s TERM native_service; slay -f -Q -s TERM nbt_cluster; slay -f -Q -s TERM nbt_remote",
             Duration::from_secs(15),
         )
         .await;
     tokio::time::sleep(Duration::from_secs(3)).await;
+
+    if by_request {
+        session.upload_verified_mode(&format!("{UPDATE_DIR}/request"), b"uninstall\n", Some("644")).await?;
+        let msg = "Removal requested. Reboot the head unit now: it removes NBT CarPlay/Android Auto at its next start.";
+        logger.success(LOG_SRC, msg);
+        return Ok(OperationResult {
+            success: true,
+            message: msg.into(),
+            verified: true,
+            requires_reboot: true,
+            host_key_fingerprint: Some(host_fp.clone()),
+            details: vec![format!("Host key: {host_fp}")],
+        });
+    }
 
     let _ = session
         .exec(
@@ -776,7 +998,7 @@ pub async fn uninstall_nbt(
         .await;
 
     let mut details = vec![format!("Host key: {host_fp}")];
-    for dir in [PLUGIN_DIR, RT_DIR] {
+    for dir in [PLUGIN_DIR, RT_DIR, UPDATE_DIR] {
         let rm = session
             .exec(&format!("rm -rf '{dir}' 2>/dev/null; test ! -e '{dir}'"), Duration::from_secs(20))
             .await?;
@@ -862,8 +1084,20 @@ pub fn prepare_nbt_valinet_usb(
         return write_and_verify_usb_file(&upd_entry.data, usb_mount, &target_name, logger);
     }
 
-    // Case 3: Archive contains Python generator scripts (valinet/nbt-aacp source/installer bundle)
-    if let Some(py_entry) = entries.iter().find(|e| e.path.ends_with(".py")) {
+    // Case 3: current packages: build the update file here, as upstream's installer does
+    let python_script = entries.iter().find(|e| e.path.ends_with(".py")).map(|e| e.path.clone());
+    if entries.iter().any(|e| e.path.ends_with("payload/manifest.json")) {
+        if let ValidatedNbtPayload::SlotManifest { version, files, staged: true } =
+            validate_nbt_entries("nbt_valinet", entries)?
+        {
+            logger.info(LOG_SRC, format!("Building {USB_UPDATE_NAME} for version {version}..."));
+            let update = build_usb_update(&version, &files)?;
+            return write_and_verify_usb_file(&update, usb_mount, USB_UPDATE_NAME, logger);
+        }
+    }
+
+    // Case 4: Archive contains Python generator scripts (valinet/nbt-aacp source/installer bundle)
+    if let Some(script) = python_script {
         let python_note = match detect_python3() {
             Some(py) => format!("Python 3 was detected (`{py}`)."),
             None => "Python 3 was not found on PATH; install Python 3 first.".to_string(),
@@ -872,13 +1106,13 @@ pub fn prepare_nbt_valinet_usb(
             LOG_SRC,
             format!(
                 "Archive {} contains Python script '{}' rather than a pre-built UPD*.BIN.",
-                filename, py_entry.path
+                filename, script
             ),
         );
         return Err(format!(
             "This valinet/nbt-aacp archive does not contain a pre-built UPD*.BIN; it uses a Python generator script ('{}'). \
              {python_note} Unpack the archive and run its Python installer script to generate the USB update file, then select the resulting UPD*.BIN.",
-            py_entry.path
+            script
         ));
     }
 
@@ -984,12 +1218,96 @@ mod tests {
 
         let parsed = validate_nbt_entries("nbt_jayjay", entries).unwrap();
         match parsed {
-            ValidatedNbtPayload::SlotManifest { version, files } => {
+            ValidatedNbtPayload::SlotManifest { version, files, staged } => {
+                assert!(!staged);
                 assert_eq!(version, "1.2.3");
                 assert_eq!(files.len(), 2);
             }
             _ => panic!("expected SlotManifest"),
         }
+    }
+
+    /// A package shaped like valinet/nbt-aacp v2026.12.25: a loader that reads requests, plus SRM files.
+    fn valinet_entries() -> Vec<ArchiveEntry> {
+        let files: [(&str, &str, &str, &[u8]); 6] = [
+            ("plugin/libNbtAndroidAuto.so", "/var/opt/hmi/data/rw/Plugins/NbtAndroidAuto/libNbtAndroidAuto.so", "755", b"ELF rw/NbtAndroidAutoUpdate/request"),
+            ("plugin/NbtAndroidAuto.manifest", "/var/opt/hmi/data/rw/Plugins/NbtAndroidAuto/NbtAndroidAuto.manifest", "644", b"<m/>"),
+            ("rt/wifi-firmware/a.bin", "/var/opt/hmi/data/rw/NbtAndroidAutoRT/wifi-firmware/a.bin", "644", b"fw"),
+            ("slot/boot.sh", "{slot}/boot.sh", "755", b"#!/bin/sh\n"),
+            ("srm/libnbt_aa_guard.so", "/var/opt/sys/libnbt_aa_guard.so", "755", b"guard"),
+            ("srm/srm.cfg", "/var/opt/sys/srm.cfg", "644", b"cfg"),
+        ];
+        let list: Vec<_> = files
+            .iter()
+            .map(|(src, target, mode, data)| {
+                serde_json::json!({ "source": src, "target": target, "mode": mode, "sha256": sha256_hex(data) })
+            })
+            .collect();
+        let manifest = serde_json::json!({ "layout": "slots", "version": "9.9+CLEAN", "files": list });
+        let mut entries = vec![ArchiveEntry {
+            path: "pkg/payload/manifest.json".into(),
+            data: manifest.to_string().into_bytes(),
+        }];
+        entries.extend(files.iter().map(|(src, _, _, data)| ArchiveEntry {
+            path: format!("pkg/payload/{src}"),
+            data: data.to_vec(),
+        }));
+        entries
+    }
+
+    #[test]
+    fn valinet_package_is_staged_without_the_optional_srm_files() {
+        let ValidatedNbtPayload::SlotManifest { version, files, staged } =
+            validate_nbt_entries("nbt_valinet", valinet_entries()).unwrap()
+        else {
+            panic!("expected SlotManifest");
+        };
+        assert!(staged);
+        let staged: Vec<String> = staged_entries(&version, &files).unwrap().into_iter().map(|e| e.0).collect();
+        assert_eq!(
+            staged,
+            ["plugin/libNbtAndroidAuto.so", "plugin/NbtAndroidAuto.manifest", "rt/wifi-firmware/a.bin", "slot/boot.sh", "slot/version"]
+        );
+    }
+
+    #[test]
+    fn usb_update_writes_the_request_last() {
+        let base = std::env::temp_dir().join(format!("nbt-valinet-swip-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let usb = base.join("usb");
+        fs::create_dir_all(&usb).unwrap();
+        let logger = Logger::new(base.join("logs"));
+        let entries = valinet_entries();
+        let files: Vec<(&str, &[u8])> = entries.iter().map(|e| (e.path.as_str(), e.data.as_slice())).collect();
+        let zip = base.join("valinet-python.zip");
+        fs::write(&zip, make_zip(&files)).unwrap();
+
+        prepare_nbt_valinet_usb(&zip, &usb, &logger).unwrap();
+        let update = fs::read(usb.join("UPD12345.BIN")).unwrap();
+        assert!(looks_like_bmw_update_tar(&update));
+        let mut tar = tar::Archive::new(Cursor::new(update));
+        let paths: Vec<String> = tar
+            .entries()
+            .unwrap()
+            .map(|e| e.unwrap().path().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(paths[0], "SWIP_000014AF_002_255_077.xml/423/114");
+        assert_eq!(
+            paths.last().unwrap(),
+            "SWIP_000014AF_002_255_077.xml/423/114/opt/hmi/data/rw/NbtAndroidAutoUpdate/request"
+        );
+        assert!(!paths.iter().any(|p| p.contains("opt/sys")));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn only_files_of_another_version_are_stale() {
+        let slot = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/slot-b";
+        let package = vec![format!("{slot}/boot.sh"), format!("{RT_DIR}/carplay.oem-icon.png")];
+        assert_eq!(
+            stale_names(". .. boot.sh version unproven old_program\n", &package, slot),
+            ["old_program"]
+        );
     }
 
     #[test]
