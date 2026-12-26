@@ -206,9 +206,7 @@ export function renderUnitView(
   }
   const activePkg =
     unitPackages.find((p) => p.id === state.selectedPackageId) ?? null;
-  const isUntested =
-    activePkg?.testing_status === "untested_in_car" ||
-    state.unit !== "entrynav2";
+  const isUntested = activePkg?.testing_status === "untested_in_car";
   const supportsUsb = activePkg?.transport === "ssh_or_usb";
   const useUsbMode = supportsUsb && state.transportMode === "usb";
 

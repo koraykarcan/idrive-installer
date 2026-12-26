@@ -10,6 +10,19 @@ Cross-platform (**macOS, Linux, Windows**) desktop installer for BMW head unit C
 
 > **Uyarı / Warning:** Bu uygulama araç ünitesinde değişiklik yapan deneysel yazılımları kurar. Kurulum sırasında araç P konumunda, kontak açık, akü yeterli ve kablo takılı olmalıdır. Kullanım sorumluluğu kullanıcıya aittir.
 
+## Ekran Görüntüleri / Screenshots
+
+| Ünite Kurulumu (EntryNav2 / NBT / NBT EVO) | SSH Erişimi Aç |
+|---|---|
+| ![Unit Install](docs/screenshots/entrynav2.png) | ![SSH Open](docs/screenshots/ssh-open.png) |
+
+<details>
+<summary>Canlı Oturum Kayıtları / Live Session Logs</summary>
+
+![Logs](docs/screenshots/logs.png)
+
+</details>
+
 ## Desteklenen Üniteler ve Projeler / Supported Head Units & Projects
 
 | Ünite / Head Unit | Paket / Package | Kaynak Repo / Upstream | Durum / Status |

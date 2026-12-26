@@ -111,7 +111,7 @@ const translations = {
     // Step 4: Install / Uninstall / Reboot
     step4Title: "4. Kur / Kaldır & Yeniden Başlat",
     untestedRiskCheck:
-      "Bu araç ünitesi gerçek araçta henüz denenmedi; olası riskleri anlıyorum ve kabul ediyorum.",
+      "Bu beta kurulumun araç ünitesinde değişiklik yapacağını anlıyorum ve sorumluluğu kabul ediyorum.",
     installBtn: "Paketi Kur",
     installing: "Kuruluyor...",
     uninstallBtn: "Paketi Kaldır",
@@ -336,7 +336,7 @@ const translations = {
     // Step 4: Install / Uninstall / Reboot
     step4Title: "4. Install / Uninstall & Reboot",
     untestedRiskCheck:
-      "This head unit has not been tested in a real car yet; I understand and accept the risk.",
+      "I understand this beta installation modifies the head unit and I accept the risk.",
     installBtn: "Install Package",
     installing: "Installing...",
     uninstallBtn: "Uninstall Package",

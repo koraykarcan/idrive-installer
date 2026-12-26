@@ -52,20 +52,20 @@ export function renderSidebar(container: HTMLElement, props: SidebarProps): void
     {
       id: "nbt",
       labelKey: "navNbt",
-      badgeText: () => t("badgeUntested"),
-      badgeClass: "badge badge-warn",
+      badgeText: () => t("badgeBeta"),
+      badgeClass: "badge badge-beta",
     },
     {
       id: "nbtevo",
       labelKey: "navNbtevo",
-      badgeText: () => t("badgeUntested"),
-      badgeClass: "badge badge-warn",
+      badgeText: () => t("badgeBeta"),
+      badgeClass: "badge badge-beta",
     },
     {
       id: "cic",
       labelKey: "navCic",
-      badgeText: () => t("badgeUntested"),
-      badgeClass: "badge badge-warn",
+      badgeText: () => t("badgeBeta"),
+      badgeClass: "badge badge-beta",
     },
   ];
 

@@ -238,7 +238,7 @@ export function renderCicView(
         el("h1", { text: t("cicTitle") }),
         el("p", { text: t("cicDesc") }),
       ]),
-      el("span", { className: "badge badge-warn", text: t("badgeUntested") }),
+      el("span", { className: "badge badge-beta", text: t("badgeBeta") }),
     ])
   );
 

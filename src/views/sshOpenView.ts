@@ -142,7 +142,7 @@ export function renderSshOpenView(
         el("h2", { className: "card-title", text: t("sshNbtCardTitle") }),
         el("p", { className: "card-subtitle", text: t("sshNbtCardDesc") }),
       ]),
-      el("span", { className: "badge badge-warn", text: t("badgeUntested") }),
+      el("span", { className: "badge badge-beta", text: t("badgeBeta") }),
     ])
   );
 
@@ -320,7 +320,7 @@ export function renderSshOpenView(
   evoCard.appendChild(
     el("div", { className: "card-header" }, [
       el("h2", { className: "card-title", text: t("sshEvoCardTitle") }),
-      el("span", { className: "badge badge-warn", text: t("badgeUntested") }),
+      el("span", { className: "badge badge-beta", text: t("badgeBeta") }),
     ])
   );
 
