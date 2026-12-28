@@ -1,13 +1,18 @@
 //! Restarts a head unit over SSH with the command its own projects use, and checks that it happened.
 
-use crate::core::ssh::SshSession;
+use crate::core::ssh::{SshSession, COMMAND_REFUSED};
 use crate::releases::catalog::UnitFamily;
 use crate::units::nbtevo::detect_omap_target;
+use crate::units::probe_ssh_unit;
 use std::time::Duration;
 
 /// Printed by a unit that is still running some time after it accepted the restart.
 const STILL_UP: &str = "IDI_STILL_UP";
 const NO_TOOL: &str = "IDI_NO_TOOL";
+/// Printed on EntryNav2 when `systemctl reboot` itself took the restart.
+const ACCEPTED: &str = "IDI_ACCEPTED";
+/// A unit that goes down can answer for some more seconds.
+const PROBE_PAUSE: Duration = Duration::from_secs(5);
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum SshRestart {
@@ -15,20 +20,37 @@ pub enum SshRestart {
     Restarting,
     /// The unit accepted the restart and is still shutting down.
     Accepted,
-    /// The unit has no working restart command, with the reason.
+    /// The unit did not restart over SSH, with the reason. Another way may work.
     Failed(String),
+    /// This unit must not be restarted at all, with the reason.
+    Refused(String),
 }
 
+impl SshRestart {
+    /// A changed host key can mean another device. Any other error means that SSH is not usable.
+    pub fn without_connection(error: String) -> Self {
+        if error.starts_with("HOST_KEY_MISMATCH") {
+            Self::Refused(error)
+        } else {
+            Self::Failed(error)
+        }
+    }
+}
+
+const NO_ANSWER: &str = "The head unit did not answer over SSH before the restart.";
+
 /// systemd stops BMW's services first, which can take a few minutes.
-const ENTRYNAV2: &str = "sync; systemctl reboot </dev/null || reboot </dev/null || exit 1; sleep 20; echo IDI_STILL_UP";
+const ENTRYNAV2: &str = "sync; if systemctl reboot </dev/null; then echo IDI_ACCEPTED; else reboot </dev/null || exit 1; fi; \
+    sleep 20; echo IDI_STILL_UP";
 
 /// `nbt_reset` comes with the NBT packages and is not on the PATH. It also tells the package that this
-/// restart is no crash. Same search order as the projects' own installer.
-const NBT: &str = "R=/var/opt/hmi/data/rw/NbtAndroidAutoRT; S=/fs/ram3/nbt-aa-slot; \
-    test -x $S/nbt_reset || S=$R/slot-`sed 1q $R/slot 2>/dev/null`; \
-    test -x $S/nbt_reset || S=$R; \
-    test -x $S/nbt_reset || { echo IDI_NO_TOOL; exit 0; }; \
-    sync; LD_LIBRARY_PATH=/opt/sys/lib:/lib:/usr/lib $S/nbt_reset || exit 1; sleep 15; echo IDI_STILL_UP";
+/// restart is no crash. Same search order as the projects' own installer. The slot file is only read as
+/// `a` or `b`: its content must not become part of a root command.
+const NBT: &str = r#"R=/var/opt/hmi/data/rw/NbtAndroidAutoRT; S=/fs/ram3/nbt-aa-slot
+test -x "$S/nbt_reset" || case `sed 1q "$R/slot" 2>/dev/null` in a) S="$R/slot-a";; b) S="$R/slot-b";; esac
+test -x "$S/nbt_reset" || S="$R"
+test -x "$S/nbt_reset" || { echo IDI_NO_TOOL; exit 0; }
+sync; LD_LIBRARY_PATH=/opt/sys/lib:/lib:/usr/lib "$S/nbt_reset" || exit 1; sleep 15; echo IDI_STILL_UP"#;
 
 /// Runs on hu-omap. BMW's own tool: only `appreset` is ever used, other commands of it switch the unit
 /// into persistent modes. The two marker files tell CarPlay Advanced Settings that this restart is no
@@ -41,45 +63,87 @@ const NBTEVO: &str = "D=/var/opt/hmi/data/rw/carplaymenu; T=; N=; \
     sync; $N $T appreset || exit 1; sleep 20; echo IDI_STILL_UP";
 
 pub async fn restart_over_ssh(session: &SshSession, unit: UnitFamily) -> SshRestart {
+    restart(session, unit, PROBE_PAUSE).await
+}
+
+async fn restart(session: &SshSession, unit: UnitFamily, pause: Duration) -> SshRestart {
+    // Without a working link, the checks below could not tell a wrong unit from no answer.
+    if !answers(session, "true").await {
+        return SshRestart::Failed(NO_ANSWER.into());
+    }
     let (command, are_you_there) = match unit {
-        UnitFamily::Entrynav2 => (ENTRYNAV2.to_string(), "true".to_string()),
-        UnitFamily::Nbt => (NBT.to_string(), "true".to_string()),
+        UnitFamily::Entrynav2 | UnitFamily::Nbt => {
+            match probe_ssh_unit(session, unit).await {
+                Ok(probe) if probe.matches_expected => {}
+                Ok(probe) => return SshRestart::Refused(wrong_unit(unit, probe.detected_unit)),
+                Err(e) => return SshRestart::Failed(e),
+            }
+            let command = if unit == UnitFamily::Nbt { NBT } else { ENTRYNAV2 };
+            (command.to_string(), "true".to_string())
+        }
         UnitFamily::Nbtevo => match detect_omap_target(session).await {
             Ok(omap) => (omap.ksh_cmd(NBTEVO), omap.ksh_cmd("true")),
-            Err(e) => return SshRestart::Failed(e),
+            Err(e) => return SshRestart::Refused(e),
         },
-        UnitFamily::Cic => return SshRestart::Failed("CIC HIGH has no SSH.".into()),
+        UnitFamily::Cic => return SshRestart::Refused("CIC HIGH has no SSH.".into()),
     };
-    // Proves that the link works, so that a lost connection below means that the unit went down.
-    if let Err(e) = session.exec(&are_you_there, Duration::from_secs(10)).await {
-        return SshRestart::Failed(e);
+    // Only a unit that answers now can be seen to go down below.
+    if !answers(session, &are_you_there).await {
+        return SshRestart::Failed(NO_ANSWER.into());
     }
-    let mut reply = session
+    let reply = session
         .exec(&command, Duration::from_secs(60))
         .await
         .map(|out| (out.exit_code, out.stdout));
-    // The command failed, or the board it ran on went down while another board keeps the connection.
-    if reply.as_ref().is_ok_and(|(code, _)| *code != 0) {
-        let there = session.exec(&are_you_there, Duration::from_secs(10)).await;
-        if !there.is_ok_and(|out| out.exit_code == 0) {
-            reply = Err("the unit went down".into());
-        }
-    }
-    judge(unit, reply)
+    let printed = |marker| reply.as_ref().is_ok_and(|(_, out)| out.contains(marker));
+    let still_up =
+        printed(STILL_UP) || printed(NO_TOOL) || keeps_answering(session, &are_you_there, pause).await;
+    judge(reply, still_up)
 }
 
-fn judge(unit: UnitFamily, reply: Result<(i32, String), String>) -> SshRestart {
+fn wrong_unit(expected: UnitFamily, detected: Option<UnitFamily>) -> String {
+    let detected = detected.map_or("unknown".to_string(), |unit| format!("{unit:?}"));
+    format!(
+        "Not restarted: this is not the selected head unit (expected {expected:?}, detected {detected}). \
+         If iDrive is still starting, wait 2 minutes and try again."
+    )
+}
+
+async fn answers(session: &SshSession, command: &str) -> bool {
+    session
+        .exec(command, Duration::from_secs(10))
+        .await
+        .is_ok_and(|out| out.exit_code == 0)
+}
+
+/// False as soon as the unit, or the board that restarts, does not answer. A refused command is an answer.
+async fn keeps_answering(session: &SshSession, are_you_there: &str, pause: Duration) -> bool {
+    for attempt in 0..3 {
+        if attempt > 0 {
+            tokio::time::sleep(pause).await;
+        }
+        match session.exec(are_you_there, Duration::from_secs(10)).await {
+            Ok(out) if out.exit_code == 0 => {}
+            Err(e) if e.starts_with(COMMAND_REFUSED) => {}
+            _ => return false,
+        }
+    }
+    true
+}
+
+fn judge(reply: Result<(i32, String), String>, still_up: bool) -> SshRestart {
+    if !still_up {
+        return SshRestart::Restarting;
+    }
     match reply {
-        // The connection ended with the unit.
-        Err(_) => SshRestart::Restarting,
+        Err(e) => SshRestart::Failed(format!("The head unit is still running ({e}).")),
         Ok((_, out)) if out.contains(NO_TOOL) => {
             SshRestart::Failed("The head unit has no restart command.".into())
         }
-        Ok((_, out)) if out.contains(STILL_UP) => match unit {
-            UnitFamily::Entrynav2 => SshRestart::Accepted,
-            _ => SshRestart::Failed("The head unit accepted the restart but is still running.".into()),
-        },
-        Ok((0, _)) => SshRestart::Restarting,
+        Ok((_, out)) if out.contains(ACCEPTED) => SshRestart::Accepted,
+        Ok((0, _)) => {
+            SshRestart::Failed("The head unit accepted the restart but is still running.".into())
+        }
         Ok((code, _)) => SshRestart::Failed(format!("The restart command failed (exit {code}).")),
     }
 }
@@ -87,18 +151,104 @@ fn judge(unit: UnitFamily, reply: Result<(i32, String), String>) -> SshRestart {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::ssh::fake::{block_on, connect, done, Seen, Step};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    const EN2_PROBE: &str = "Linux entrynav 3.8.13 armv7l GNU/Linux\n---MARKER---\nHAS_EN2\n";
+    const NBT_PROBE: &str = "QNX hu 6.5.0 x86pc x86\n---MARKER---\nHAS_NBT_RW\n";
+    const EVO_TARGET: &str = "S=QNX\nN=hu-jacinto\nEVO_ID5\nEVO_OMAP\n";
+
+    fn is_restart(command: &str) -> bool {
+        command.contains(STILL_UP)
+    }
+
+    /// Restarts a unit that identifies as `probe` and answers the restart command with `reply`. After
+    /// that, `true` ends with `after`, or the unit is gone.
+    fn run(unit: UnitFamily, probe: &'static str, reply: fn() -> Vec<Step>, after: u32) -> (SshRestart, Seen) {
+        block_on(async {
+            let asked = AtomicBool::new(false);
+            let (session, seen) = connect(move |command| {
+                if is_restart(command) {
+                    asked.store(true, Ordering::SeqCst);
+                    reply()
+                } else if command.starts_with("uname") || command.starts_with("echo S=") {
+                    done(0, probe)
+                } else {
+                    done(if asked.load(Ordering::SeqCst) { after } else { 0 }, "")
+                }
+            })
+            .await;
+            (restart(&session, unit, Duration::from_millis(10)).await, seen)
+        })
+    }
 
     #[test]
-    fn only_a_unit_that_went_down_counts_as_restarting() {
-        let ok = |out: &str| Ok((0, out.to_string()));
-        for unit in [UnitFamily::Entrynav2, UnitFamily::Nbt, UnitFamily::Nbtevo] {
-            assert_eq!(judge(unit, Err("closed".into())), SshRestart::Restarting);
-            assert!(matches!(judge(unit, Ok((1, String::new()))), SshRestart::Failed(_)));
-            assert!(matches!(judge(unit, ok(NO_TOOL)), SshRestart::Failed(_)));
+    fn a_unit_that_still_answers_is_not_restarting() {
+        let no_status = || vec![Step::Eof, Step::Close];
+        for (unit, probe) in [
+            (UnitFamily::Entrynav2, EN2_PROBE),
+            (UnitFamily::Nbt, NBT_PROBE),
+            (UnitFamily::Nbtevo, EVO_TARGET),
+        ] {
+            for reply in [no_status, || done(0, ""), || done(1, ""), || done(0, NO_TOOL), || done(0, STILL_UP)] {
+                let (result, _) = run(unit, probe, reply, 0);
+                assert!(matches!(result, SshRestart::Failed(_)), "{unit:?}: {result:?}");
+            }
         }
-        assert!(matches!(judge(UnitFamily::Nbt, ok(STILL_UP)), SshRestart::Failed(_)));
-        assert!(matches!(judge(UnitFamily::Nbtevo, ok(STILL_UP)), SshRestart::Failed(_)));
-        assert_eq!(judge(UnitFamily::Entrynav2, ok(STILL_UP)), SshRestart::Accepted);
+    }
+
+    #[test]
+    fn a_unit_that_stops_answering_is_restarting() {
+        let gone = || vec![Step::Disconnect];
+        assert_eq!(run(UnitFamily::Nbt, NBT_PROBE, gone, 0).0, SshRestart::Restarting);
+        assert_eq!(run(UnitFamily::Entrynav2, EN2_PROBE, gone, 0).0, SshRestart::Restarting);
+        // hu-jacinto keeps the connection while hu-omap is down.
+        for reply in [|| done(0, ""), || done(1, "")] {
+            assert_eq!(run(UnitFamily::Nbtevo, EVO_TARGET, reply, 1).0, SshRestart::Restarting);
+        }
+    }
+
+    #[test]
+    fn entrynav2_may_take_its_time_only_after_systemctl_accepted() {
+        let slow = || done(0, "IDI_ACCEPTED\nIDI_STILL_UP\n");
+        assert_eq!(run(UnitFamily::Entrynav2, EN2_PROBE, slow, 0).0, SshRestart::Accepted);
+        assert!(!NBT.contains(ACCEPTED) && !NBTEVO.contains(ACCEPTED));
+    }
+
+    #[test]
+    fn a_unit_that_does_not_answer_before_the_restart_gets_no_command() {
+        block_on(async {
+            let (session, seen) = connect(|_| done(1, "")).await;
+            let result = restart(&session, UnitFamily::Nbt, Duration::ZERO).await;
+            assert!(matches!(result, SshRestart::Failed(_)));
+            assert!(!seen.commands.lock().unwrap().iter().any(|c| is_restart(c)));
+        });
+    }
+
+    #[test]
+    fn another_unit_gets_no_restart_command() {
+        for (unit, probe) in [
+            (UnitFamily::Entrynav2, NBT_PROBE),
+            (UnitFamily::Nbt, EN2_PROBE),
+            (UnitFamily::Nbt, ""),
+            (UnitFamily::Nbtevo, "S=QNX\nN=hu-jacinto\n"),
+            (UnitFamily::Nbtevo, "S=Linux\nN=entrynav\n"),
+        ] {
+            let (result, seen) = run(unit, probe, || done(0, ""), 0);
+            assert!(matches!(result, SshRestart::Refused(_)), "{unit:?}: {result:?}");
+            assert!(!seen.commands.lock().unwrap().iter().any(|c| is_restart(c)));
+        }
+    }
+
+    #[test]
+    fn only_a_changed_host_key_stops_the_other_way_to_restart() {
+        let changed = "HOST_KEY_MISMATCH: expected SHA256:a, head unit presented SHA256:b.";
+        assert_eq!(
+            SshRestart::without_connection(changed.into()),
+            SshRestart::Refused(changed.into())
+        );
+        let unreachable = SshRestart::without_connection("Cannot connect to 1.2.3.4:22".into());
+        assert!(matches!(unreachable, SshRestart::Failed(_)));
     }
 
     #[test]
@@ -107,6 +257,82 @@ mod tests {
             assert!(command.contains(STILL_UP));
         }
         assert!(NBT.contains(NO_TOOL) && NBTEVO.contains(NO_TOOL));
+        assert!(ENTRYNAV2.contains(ACCEPTED));
         assert!(!NBTEVO.contains('\''));
+    }
+
+    /// Runs a restart command on this computer. Its PATH holds nothing but the given stand-ins, so no
+    /// real restart tool can be reached.
+    #[cfg(unix)]
+    fn run_locally(dir: &std::path::Path, script: &str, tools: &[(&str, &str)]) -> String {
+        let bin = dir.join("bin");
+        for (name, body) in tools {
+            write_tool(&bin.join(name), body);
+        }
+        let out = std::process::Command::new("/bin/sh")
+            .args(["-c", script])
+            .env("PATH", &bin)
+            .output()
+            .unwrap();
+        String::from_utf8(out.stdout).unwrap()
+    }
+
+    #[cfg(unix)]
+    fn write_tool(path: &std::path::Path, body: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[cfg(unix)]
+    fn test_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("idi-restart-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn nbt_runs_only_the_tool_of_a_known_slot() {
+        let dir = test_dir("nbt");
+        let script = NBT
+            .replace("/var/opt/hmi/data/rw/NbtAndroidAutoRT", dir.join("rt").to_str().unwrap())
+            .replace("/fs/ram3/nbt-aa-slot", dir.join("link").to_str().unwrap());
+        let tools = [("sync", ""), ("sleep", ""), ("sed", "while read -r l; do echo \"$l\"; break; done < \"$2\"")];
+        let run = |slot: &str| {
+            std::fs::write(dir.join("rt/slot"), slot).unwrap();
+            run_locally(&dir, &script, &tools)
+        };
+        write_tool(&dir.join("rt/slot-a/nbt_reset"), "echo A");
+        write_tool(&dir.join("rt/slot-b/nbt_reset"), "echo B");
+        write_tool(&dir.join("evil/nbt_reset"), "echo EVIL");
+        assert_eq!(run("a\n"), "A\nIDI_STILL_UP\n");
+        assert_eq!(run("b\nx\n"), "B\nIDI_STILL_UP\n");
+        for slot in ["a/../../evil\n", "c\n", "a b\n", ""] {
+            assert_eq!(run(slot), "IDI_NO_TOOL\n", "{slot:?}");
+        }
+        // Search order: the running slot, the selected slot, the folder itself.
+        write_tool(&dir.join("rt/nbt_reset"), "echo ROOT");
+        assert_eq!(run("c\n"), "ROOT\nIDI_STILL_UP\n");
+        assert_eq!(run("b\n"), "B\nIDI_STILL_UP\n");
+        write_tool(&dir.join("link/nbt_reset"), "echo LINK");
+        assert_eq!(run("b\n"), "LINK\nIDI_STILL_UP\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn entrynav2_reports_accepted_only_for_systemctl() {
+        let dir = test_dir("en2");
+        let run = |systemctl, reboot| {
+            let tools = [("sync", ""), ("sleep", ""), ("systemctl", systemctl), ("reboot", reboot)];
+            run_locally(&dir, ENTRYNAV2, &tools)
+        };
+        assert_eq!(run("exit 0", "exit 1"), "IDI_ACCEPTED\nIDI_STILL_UP\n");
+        assert_eq!(run("exit 1", "exit 0"), "IDI_STILL_UP\n");
+        assert_eq!(run("exit 1", "exit 1"), "");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

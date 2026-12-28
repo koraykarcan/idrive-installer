@@ -296,32 +296,36 @@ pub async fn reboot_unit_cmd(
 ) -> Result<OperationResult, String> {
     if let Some(p) = params {
         state.logger.info("reboot", format!("Restarting over SSH at {}:{}...", p.host, p.port));
-        match SshSession::connect(&SshAuth::from(&p)).await {
-            Ok(session) => {
-                let (message, verified) = match restart_over_ssh(&session, unit).await {
-                    SshRestart::Restarting => ("The head unit is restarting.", true),
-                    SshRestart::Accepted => (
-                        "The head unit accepted the restart. The screen can stay black for about 3 minutes.",
-                        false,
-                    ),
-                    SshRestart::Failed(reason) => {
-                        state.logger.warn("reboot", format!("No restart over SSH: {reason}"));
-                        ("", false)
-                    }
-                };
-                if !message.is_empty() {
-                    state.logger.success("reboot", message);
-                    return Ok(OperationResult {
-                        success: true,
-                        message: message.into(),
-                        verified,
-                        requires_reboot: false,
-                        host_key_fingerprint: Some(session.host_key_fingerprint),
-                        details: vec![],
-                    });
-                }
+        let (restart, host_key) = match SshSession::connect(&SshAuth::from(&p)).await {
+            Ok(session) => (restart_over_ssh(&session, unit).await, Some(session.host_key_fingerprint)),
+            Err(e) => (SshRestart::without_connection(e), None),
+        };
+        let done = match restart {
+            SshRestart::Restarting => Some(("The head unit is restarting.", true)),
+            SshRestart::Accepted => Some((
+                "The head unit accepted the restart. The screen can stay black for about 3 minutes.",
+                false,
+            )),
+            SshRestart::Failed(reason) => {
+                state.logger.warn("reboot", format!("No restart over SSH: {reason}"));
+                None
             }
-            Err(e) => state.logger.warn("reboot", format!("No SSH connection for the restart: {e}")),
+            // Not the expected unit, or not ready: the gateway reset must not reach it either.
+            SshRestart::Refused(reason) => {
+                state.logger.error("reboot", &reason);
+                return Err(reason);
+            }
+        };
+        if let Some((message, verified)) = done {
+            state.logger.success("reboot", message);
+            return Ok(OperationResult {
+                success: true,
+                message: message.into(),
+                verified,
+                requires_reboot: false,
+                host_key_fingerprint: host_key,
+                details: vec![],
+            });
         }
     }
 
