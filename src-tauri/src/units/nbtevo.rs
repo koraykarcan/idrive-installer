@@ -761,7 +761,13 @@ async fn install_carplay_adv(
         .await
     {
         Ok(d) if !d.is_empty() => sha256_hex(&d),
-        _ => "missing".into(),
+        Ok(_) => "missing".into(),
+        // The file is there (checked above). Without its checksum, a listed build would look unlisted.
+        Err(e) => {
+            return Err(format!(
+                "Could not read the head unit's CarPlay library ({e}). Nothing was written."
+            ))
+        }
     };
 
     let script_str = String::from_utf8_lossy(&rel.script);
@@ -1768,6 +1774,30 @@ mod tests {
         assert!(inside.contains("> /fs/sda1/opt/carplay-advanced-upload/run.log"));
         assert!(inside.ends_with("exit $R"));
         assert!(!inside.contains('\''));
+    }
+
+    #[test]
+    fn an_unreadable_carplay_library_is_not_taken_for_an_unlisted_build() {
+        use crate::core::ssh::fake;
+        let logs = std::env::temp_dir().join(format!("idi-cpa-library-{}", std::process::id()));
+        let (result, commands) = fake::block_on(async {
+            let (session, seen) = fake::connect(|command| match command {
+                c if c == format!("cat '{CONN_LIB}'") => vec![fake::Step::Eof, fake::Step::Close],
+                c if c.starts_with("cat ") => fake::done(0, "hmi"),
+                c if c.contains("echo CARPLAY_SW") => fake::done(0, "CARPLAY_SW\n"),
+                _ => fake::done(0, ""),
+            })
+            .await;
+            let omap = OmapTarget { on_prefix: String::new(), fs_prefix: String::new() };
+            let rel = CarPlayAdvRelease { script: b"VERSION=1.5.3\n".to_vec(), plugin: Vec::new() };
+            let result = install_carplay_adv(&session, &omap, &rel, &Logger::new(logs.clone())).await;
+            let commands = seen.commands.lock().unwrap().clone();
+            (result, commands)
+        });
+        let _ = std::fs::remove_dir_all(&logs);
+        let error = result.unwrap_err();
+        assert!(error.starts_with("Could not read the head unit's CarPlay library"), "{error}");
+        assert!(commands.last().unwrap().starts_with("cat "), "{commands:?}");
     }
 
     #[test]
