@@ -128,6 +128,8 @@ test("CIC reports reach Turkish users in Turkish", () => {
     ["CarPlay was not installed on this CIC: nothing to remove.", /^Bu CIC'de CarPlay kurulu değildi/],
     ["CarPlay was not installed on the CIC when the CIC menu last ran.", /^CIC menüsü son açıldığında CIC'de CarPlay kurulu değildi\.$/],
     ["Android Auto was not installed on the CIC when the CIC menu last ran.", /^CIC menüsü son açıldığında CIC'de Android Auto kurulu değildi\.$/],
+    ["CarPlay was installed on the CIC when the CIC menu last ran.", /^CIC menüsü son açıldığında CIC'de CarPlay kuruluydu\.$/],
+    ["Android Auto was installed on the CIC when the CIC menu last ran.", /^CIC menüsü son açıldığında CIC'de Android Auto kuruluydu\.$/],
     ["Android Auto was not installed on this CIC: nothing to remove.", /^Bu CIC'de Android Auto kurulu değildi/],
     ["The reports on this stick do not show whether CarPlay is installed now. Check it on the CIC.", /şu anda CarPlay kurulu mu anlaşılmıyor/],
     ["The CarPlay removal did not finish (ignition off or stick pulled too early?).", /^CarPlay kaldırma işlemi tamamlanmadı/],

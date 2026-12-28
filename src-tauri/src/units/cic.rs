@@ -650,6 +650,15 @@ struct Menu<'a> {
 }
 
 impl Menu<'_> {
+    /// The exit code after `name`, written when that installer has ended.
+    fn exit_code(&self, name: &str) -> Option<&str> {
+        self.text.lines().find_map(|l| l.trim().strip_prefix(name)?.strip_prefix(' '))
+    }
+
+    fn found(&self, plugin: &str) -> bool {
+        found_by_menu(self.text, plugin) == Some(true)
+    }
+
     /// What an earlier run's install report still says about a plugin this run did not install.
     fn earlier_install(&self, name: &str, plugin: &str, result: InstallResult) -> String {
         match (result, found_by_menu(self.text, plugin)) {
@@ -726,6 +735,10 @@ type InstallResult = Result<String, String>;
 
 fn state_unknown(name: &str) -> String {
     format!("The reports on this stick do not show whether {name} is installed now. Check it on the CIC.")
+}
+
+fn installed_before(name: &str) -> String {
+    format!("{name} was installed on the CIC when the CIC menu last ran.")
 }
 
 fn removal_unfinished(name: &str) -> String {
@@ -816,12 +829,7 @@ fn carplay_summary(reports: &Reports) -> Option<String> {
     let Some(menu) = menu else {
         return result.map(|r| r.unwrap_or_else(|e| e));
     };
-    // Written when the installer has ended.
-    let exit = menu
-        .text
-        .lines()
-        .find_map(|l| l.trim().strip_prefix("CARPLAY_EXIT "));
-    match (choice, exit, result) {
+    match (choice, menu.exit_code("CARPLAY_EXIT"), result) {
         ("uncpl", ..) => Some(if has_line(menu.text, "UNINSTALLED cpl") {
             "CarPlay removed via the CIC menu. Your coding remains intact.".into()
         } else if has_line(menu.text, "UNINSTALL_FAILED") {
@@ -834,16 +842,22 @@ fn carplay_summary(reports: &Reports) -> Option<String> {
         | ("cpl" | "both", Some("86"), Some(Err(text))) => Some(text),
         ("cpl" | "both", None, _) => Some(CARPLAY_UNFINISHED.into()),
         ("cpl" | "both", Some(code), _) if code != "0" => Some(CARPLAY_STOPPED.into()),
+        ("cpl" | "both", Some(_), None) => Some(state_unknown("CarPlay")),
         _ if has_line(menu.screen, "build: CarPlay has no profile")
             || has_line(menu.screen, "build: HmiMain does not load") =>
         {
             Some("Unsupported CIC software version: the CIC menu offered no CarPlay install. Nothing was changed.".into())
         }
         (_, _, Some(result)) => Some(menu.earlier_install("CarPlay", "has-cpl", result)),
+        (_, _, None) if menu.found("has-cpl") => Some(installed_before("CarPlay")),
         ("aa" | "unaa", _, None) => None,
         (_, _, None) => Some("CIC install menu ran, but Install CarPlay was not completed. Plug the stick into the glovebox USB port and select Install CarPlay.".into()),
     }
 }
+
+const AA_REMOVED_RESTARTED: &str = "Android Auto removed. The CIC restarted.";
+const AA_REMOVED_BY_HAND: &str =
+    "Android Auto removed. Restart the CIC by hand: hold the volume knob for about 30 seconds.";
 
 fn aa_uninstall_summary(un: &str) -> String {
     if ["PLUGIN_REMOVE_FAILED", "ALT_REMOVE_FAILED", "HDD_REMOVE_FAILED", "REMOUNT_RW_FAIL"]
@@ -855,9 +869,9 @@ fn aa_uninstall_summary(un: &str) -> String {
         "Android Auto was not installed on this CIC: nothing to remove.".to_string()
     } else if has_line(un, "NO_REBOOT_HELPER") {
         // Follows UNINSTALLED_REBOOTING.
-        "Android Auto removed. Restart the CIC by hand: hold the volume knob for about 30 seconds.".to_string()
+        AA_REMOVED_BY_HAND.to_string()
     } else if has_line(un, "UNINSTALLED_REBOOTING") {
-        "Android Auto removed. The CIC restarted.".to_string()
+        AA_REMOVED_RESTARTED.to_string()
     } else {
         removal_unfinished("Android Auto")
     }
@@ -867,8 +881,12 @@ const AA_UNFINISHED: &str =
     "The Android Auto installer did not finish. Plug the stick in once more or see the logs below.";
 
 fn aa_install_result(aa: &str) -> InstallResult {
-    // An earlier interrupted run is rolled back first, so only the last rollback is about this run.
-    let rollback = aa
+    // An earlier interrupted run is rolled back first. That says nothing about this run's own changes.
+    let this_run = aa
+        .split_once("\nINTERRUPTED_INSTALL")
+        .and_then(|(_, rest)| rest.split_once("\nROLLBACK_OK"))
+        .map_or(aa, |(_, rest)| rest);
+    let rollback = this_run
         .lines()
         .rev()
         .find_map(|l| l.trim_start().strip_prefix("ROLLBACK_"))
@@ -939,7 +957,11 @@ fn android_auto_summary(reports: &Reports) -> Option<String> {
     };
     if choice == "unaa" {
         return Some(if has_line(menu.text, "UNINSTALLED aa") {
-            "Android Auto removed. The CIC restarted.".into()
+            // UNINSTALLED_REBOOTING comes before the restart, the other two after one that failed.
+            let restarted = has_line(menu.text, "UNINSTALLED_REBOOTING")
+                && !has_line(menu.text, "REBOOT_FAILED")
+                && !has_line(menu.text, "REBOOT_NO_HELPER");
+            String::from(if restarted { AA_REMOVED_RESTARTED } else { AA_REMOVED_BY_HAND })
         } else if has_line(menu.text, "UNINSTALL_FAILED") {
             "Android Auto was not fully removed. Plug the removal stick in once more.".into()
         } else {
@@ -948,18 +970,21 @@ fn android_auto_summary(reports: &Reports) -> Option<String> {
     }
     // With "both", an error in CarPlay's part ends the run before Android Auto's.
     if choice == "aa" || (choice == "both" && has_line(menu.text, "CARPLAY_EXIT 0")) {
-        // Android Auto's installer restarts the CIC itself, so after a success the exit code can be missing.
-        let ended = has_line(menu.text, "ANDROID_AUTO_EXIT");
-        let current = !ended && !reports.later("INSTALL.TXT", "AAINSTALL.TXT");
-        return Some(match result {
-            Some(Ok(text)) if current || has_line(menu.text, "ANDROID_AUTO_EXIT 0") => text,
-            Some(Err(text)) if current || ended => text,
+        return Some(match (menu.exit_code("ANDROID_AUTO_EXIT"), result) {
+            // Android Auto's installer restarts the CIC itself, so after a success the exit code can be missing.
+            (None, Some(Ok(text) | Err(text))) if !reports.later("INSTALL.TXT", "AAINSTALL.TXT") => text,
+            // With 80 the installer could not write its report, so the one on the stick is an earlier run's.
+            // 89 (stopped) and 90 (no restart) can also follow a complete installation.
+            (Some("0" | "89" | "90"), Some(Ok(text) | Err(text)))
+            | (Some("81" | "82" | "83" | "84" | "85" | "86" | "87" | "88"), Some(Err(text))) => text,
+            (Some("0"), None) => state_unknown("Android Auto"),
             _ => AA_UNFINISHED.into(),
         });
     }
     match result {
         Some(result) => Some(menu.earlier_install("Android Auto", "has-aa", result)),
-        None => (choice == "both").then(|| AA_UNFINISHED.into()),
+        None if choice == "both" => Some(AA_UNFINISHED.into()),
+        None => menu.found("has-aa").then(|| installed_before("Android Auto")),
     }
 }
 
@@ -1556,6 +1581,12 @@ mod tests {
             let status = status("CARPLAY_EXIT 86\nSTOPPED_ON_AN_ERROR\n", Some(unsupported));
             assert!(status.starts_with("Unsupported CIC software version for this CarPlay release"), "{status}");
         }
+        // The installer ended well, but its report is not on the stick.
+        for choice in ["cpl", "both"] {
+            let menu = menu_run("", &format!("CHOICE {choice}\nCARPLAY_EXIT 0\nINSTALLED_REBOOTING\n"));
+            let status = summary(&[("INSTALL.TXT", &menu, T2)]);
+            assert!(status.starts_with("The reports on this stick do not show whether CarPlay"), "{status}");
+        }
         // Closed without a choice: what was installed before still is.
         assert!(run("CHOICE cancel\nNOTHING_INSTALLED\n").starts_with(CP_INSTALLED));
 
@@ -1640,6 +1671,18 @@ mod tests {
         let failed = "CHOICE uncpl\nUNINSTALL cpl\nREMOVE_FAILED x\nUNINSTALL_FAILED PLUGIN NOT REMOVED\nUNINSTALL_EXIT cpl 86\nFAILED_REBOOTING (changes need the restart)\n";
         assert!(after(" has-cpl", failed, T2).starts_with("CarPlay was not fully removed via"));
         assert!(after(" has-cpl", "CHOICE uncpl\nUNINSTALL cpl\n", T2).starts_with("The CarPlay removal did not finish"));
+        // "The CIC restarted" only if the menu got to the restart and wrote no failure after it.
+        let no_restart = unaa.replace("UNINSTALLED_REBOOTING\n", "");
+        for rest in [
+            format!("{unaa}REBOOT_FAILED rc=255\nUP_TO_DATE_NO_REBOOT\n"),
+            format!("{unaa}REBOOT_NO_HELPER\nUP_TO_DATE_NO_REBOOT\n"),
+            format!("{no_restart}UP_TO_DATE_NO_REBOOT\n"),
+            no_restart,
+        ] {
+            let status = after(" has-cpl has-aa", &rest, T2);
+            assert!(status.contains("Android Auto removed. Restart the CIC by hand"), "{status}");
+        }
+        assert!(after(" has-aa", unaa, T2).contains("Android Auto removed. The CIC restarted."));
         // A run that ended before the menu looked at the CIC says nothing about it.
         let status = summary(&[("CPLINSTALL.TXT", CPL_MENU_OK, T1), ("INSTALL.TXT", "Install menu 2026.12.19\n", T2)]);
         assert!(status.starts_with("The reports on this stick do not show whether CarPlay"), "{status}");
@@ -1690,6 +1733,29 @@ mod tests {
     }
 
     #[test]
+    fn plugin_found_by_the_menu_counts_without_an_install_report() {
+        const FOUND: &str = "was installed on the CIC when the CIC menu last ran.";
+        let removals = [("CPLRECOVERY.TXT", REC_REMOVED, T1), ("AAUNINSTALL.TXT", AA_REMOVED, T1)];
+        let status = |on_cic: &str, rest: &str, removals: &[(&str, &str, u64)]| {
+            let menu = menu_run(on_cic, rest);
+            summary(&[&[("INSTALL.TXT", menu.as_str(), T2)], removals].concat())
+        };
+        for removals in [&[][..], &removals[..]] {
+            let both = status(" has-cpl has-aa", "CHOICE cancel\nNOTHING_INSTALLED\n", removals);
+            assert_eq!(both, format!("CarPlay {FOUND}\nAndroid Auto {FOUND}"));
+            // The choice was about the other plugin.
+            let other = status(" has-cpl has-aa", "CHOICE unaa\nUNINSTALL aa\nUNINSTALLED aa\n", removals);
+            assert!(other.starts_with(&format!("CarPlay {FOUND}\nAndroid Auto removed")), "{other}");
+            let other = status(" has-cpl has-aa", "CHOICE uncpl\nUNINSTALL cpl\nUNINSTALLED cpl\n", removals);
+            assert!(other.starts_with("CarPlay removed via") && other.ends_with(&format!("Android Auto {FOUND}")), "{other}");
+        }
+        // Not found, and nothing else says that it is there.
+        let none = status("", "CHOICE cancel\nNOTHING_INSTALLED\n", &[]);
+        assert!(none.starts_with("CIC install menu ran, but Install CarPlay was not completed"), "{none}");
+        assert!(!none.contains("Android Auto"), "{none}");
+    }
+
+    #[test]
     fn android_auto_from_the_menu() {
         // Its installer restarts the CIC itself: nothing follows in INSTALL.TXT.
         let both = menu_run("", "CHOICE both\nCARPLAY_EXIT 0\n");
@@ -1723,6 +1789,31 @@ mod tests {
     }
 
     #[test]
+    fn android_auto_exit_code_tells_whose_report_it_is() {
+        let unsupported = "AAPlugin installer 1.1.2\nDSP_PATCH_FAILED_UNKNOWN_DSP_IMAGE\n";
+        let no_restart = format!("{AA_OK}REBOOT_FAILED\nINSTALL_ERROR rc=90\n");
+        for run in ["CHOICE aa\n", "CHOICE both\nCARPLAY_EXIT 0\n"] {
+            let status = |exit: &str, aa: Option<&str>| {
+                let menu = menu_run("", &format!("{run}ANDROID_AUTO_EXIT {exit}\n"));
+                let mut reports = vec![("INSTALL.TXT", menu.as_str(), T2), ("CPLINSTALL.TXT", CPL_MENU_OK, T1)];
+                reports.extend(aa.map(|aa| ("AAINSTALL.TXT", aa, T1)));
+                summary(&reports).lines().last().unwrap().to_string()
+            };
+            // The installer could not write its report, or never started: this one is of an earlier run.
+            for exit in ["80", "127"] {
+                for aa in [unsupported, AA_OK, &no_restart] {
+                    assert_eq!(status(exit, Some(aa)), AA_UNFINISHED, "{exit}");
+                }
+            }
+            assert_eq!(status("83", Some(unsupported)), "Unsupported CIC DSP image for this AAPlugin release.");
+            assert_eq!(status("82", Some(AA_OK)), AA_UNFINISHED);
+            assert!(status("90", Some(&no_restart)).starts_with("Android Auto is installed, but the CIC did not restart."));
+            assert!(status("0", Some(AA_OK)).starts_with(AA_INSTALLED));
+            assert!(status("0", None).starts_with("The reports on this stick do not show whether Android Auto"));
+        }
+    }
+
+    #[test]
     fn android_auto_needs_its_finish_line() {
         let aa = |text: &str| summary(&[("AAINSTALL.TXT", text, T1)]);
         let not_coded = "AAPlugin installer 1.1.3 (verified rollback v1)\nPLUGIN_INSTALLED\nREMOTE_HMI=nicht_aktiv\nRESULT CODE HU_CIC REMOTE_HMI=aktiv (NCS Expert / E-Sys / BimmerCode), then restart the CIC\n";
@@ -1752,6 +1843,13 @@ mod tests {
         let status = aa(&format!("{earlier}DSP_PATCH_FAILED_UNKNOWN_DSP_IMAGE\nROLLBACK_START\n"));
         assert_eq!(status, "Unsupported CIC DSP image for this AAPlugin release.");
         assert!(aa(&format!("{this}ROLLBACK_OK\nINSTALL_ERROR rc=82\n")).contains("rolled back all changes"));
+        // Cut off before this run's rollback began, or stopped before it had changed anything.
+        let status = aa(&format!("{earlier}DSP_PATCH_FAILED_UNKNOWN_DSP_IMAGE\n"));
+        assert_eq!(status, "Unsupported CIC DSP image for this AAPlugin release.");
+        for end in ["PLUGIN_WRITE_FAILED AAPlugin.so\n", "PAYLOAD_MISSING aadsp\nINSTALL_ERROR rc=81\n"] {
+            let status = aa(&format!("{earlier}{end}"));
+            assert_eq!(status, "Android Auto installation failed. Remake the stick and try again.", "{end}");
+        }
     }
 
     #[test]
@@ -1860,7 +1958,10 @@ mod tests {
         let foreign = ["setup.log", "readme.txt", "7/setup.log", "cpl/plugin.log", "aa/cicaa.log", "aa/x/y.log"];
         assert_eq!(read("Uninstall", &foreign), ["aa/cicaa.log", "cpl/plugin.log"]);
         let names = ["VERSIONS.TXT", "aadsp.log", "cicaa.log.1", "cicaa.log.12", "plugin.log.old"];
-        let others = ["a.logic", "b.log.gz", "c.log.", "d.log.1.zip", "e.logs.bin", "f.log.old2"];
+        let others = ["a.logic", "b.log.gz", "d.log.1.zip", "e.logs.bin", "f.log.old2"];
+        assert!(names.iter().all(|n| is_text_log(n)) && !others.iter().any(|n| is_text_log(n)));
+        // Not on the disk: Windows drops the dot at the end of a file name.
+        assert!(!is_text_log("c.log."));
         assert_eq!(read("AALOGS", &[&names[..], &others[..]].concat()), names);
         let _ = fs::remove_dir_all(&base);
     }

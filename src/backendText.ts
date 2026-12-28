@@ -85,6 +85,7 @@ export const TURKISH: ReadonlyArray<[RegExp, string]> = [
   [/^CarPlay was not fully removed via the CIC menu\..*$/s, "CarPlay, CIC menüsünden tam kaldırılamadı. CarPlay kurtarma belleğini kullanın."],
   [/^The (CarPlay|Android Auto) removal did not finish.*$/s, "$1 kaldırma işlemi tamamlanmadı. Kontak kapanmış veya bellek erken çıkarılmış olabilir."],
   [/^(CarPlay|Android Auto) was not installed on the CIC when the CIC menu last ran\.$/, "CIC menüsü son açıldığında CIC'de $1 kurulu değildi."],
+  [/^(CarPlay|Android Auto) was installed on the CIC when the CIC menu last ran\.$/, "CIC menüsü son açıldığında CIC'de $1 kuruluydu."],
   [/^The reports on this stick do not show whether (CarPlay|Android Auto) is installed now\..*$/s, "Bellekteki kayıtlardan şu anda $1 kurulu mu anlaşılmıyor. CIC'den kontrol edin."],
   [/^Unsupported CIC software version for this CarPlay release\..*$/s, "CIC yazılımınız bu CarPlay sürümüyle uyumlu değil. Hiçbir şey bozulmadı."],
   [/^Unsupported CIC software version: the CIC menu offered no CarPlay.*$/s, "CIC yazılımınız desteklenmiyor, bu yüzden menüde CarPlay kurulumu çıkmadı. Hiçbir şey değişmedi."],
