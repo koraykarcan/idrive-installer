@@ -39,7 +39,13 @@ pub struct PackageCatalogItem {
     pub asset_exclude_hints: &'static [&'static str],
     /// Name part of a separate removal package in the same release, never offered for installing.
     pub uninstall_asset_hint: Option<&'static str>,
+    /// Older releases lack a protection the project added later, so they are never preselected.
+    pub first_safe_version: Option<&'static str>,
 }
+
+/// CarPlay Advanced Settings in `--hud` mode: "older versions have no bootloop guard in that mode"
+/// (upstream README).
+pub const CPA_FIRST_GUARDED_HUD: &str = "2.0.0-rc.1";
 
 pub const CATALOG: &[PackageCatalogItem] = &[
     PackageCatalogItem {
@@ -56,6 +62,7 @@ pub const CATALOG: &[PackageCatalogItem] = &[
         asset_include_hints: &["entrynav2", "carplay", "armhf"],
         asset_exclude_hints: &["installer", "macos", "windows", "linux", "appimage", ".exe", ".dmg", "sha256", "update.json"],
         uninstall_asset_hint: None,
+        first_safe_version: None,
     },
     PackageCatalogItem {
         id: "entrynav2_aa",
@@ -71,21 +78,7 @@ pub const CATALOG: &[PackageCatalogItem] = &[
         asset_include_hints: &["entrynav2", "android-auto", "armhf"],
         asset_exclude_hints: &["sha256", ".sig", "source"],
         uninstall_asset_hint: None,
-    },
-    PackageCatalogItem {
-        id: "nbt_jayjay",
-        unit: UnitFamily::Nbt,
-        features: &[PackageFeature::Carplay, PackageFeature::AndroidAuto],
-        name: "NBT CarPlay & Android Auto (JayJay3071)",
-        repo: "JayJay3071/nbt-android-auto",
-        author: "JayJay3071, Valentin Radu (valinet), nanaisu",
-        license: "PolyForm NC 1.0.0 / GPL-3.0",
-        transport: "ssh",
-        testing_status: TestingStatus::Beta,
-        asset_extensions: &[".zip", ".tar.gz", ".tar"],
-        asset_include_hints: &["python", "nbt-androidauto", "nbt"],
-        asset_exclude_hints: &["sha256", ".exe", ".dmg"],
-        uninstall_asset_hint: None,
+        first_safe_version: None,
     },
     PackageCatalogItem {
         id: "nbt_valinet",
@@ -101,6 +94,23 @@ pub const CATALOG: &[PackageCatalogItem] = &[
         asset_include_hints: &["python", "installer"],
         asset_exclude_hints: &["sha256", ".exe", ".dmg"],
         uninstall_asset_hint: None,
+        first_safe_version: None,
+    },
+    PackageCatalogItem {
+        id: "nbt_jayjay",
+        unit: UnitFamily::Nbt,
+        features: &[PackageFeature::Carplay, PackageFeature::AndroidAuto],
+        name: "NBT CarPlay & Android Auto (JayJay3071)",
+        repo: "JayJay3071/nbt-android-auto",
+        author: "JayJay3071, Valentin Radu (valinet), nanaisu",
+        license: "PolyForm NC 1.0.0 / GPL-3.0",
+        transport: "ssh",
+        testing_status: TestingStatus::Beta,
+        asset_extensions: &[".zip", ".tar.gz", ".tar"],
+        asset_include_hints: &["python", "nbt-androidauto", "nbt"],
+        asset_exclude_hints: &["sha256", ".exe", ".dmg"],
+        uninstall_asset_hint: None,
+        first_safe_version: None,
     },
     PackageCatalogItem {
         id: "nbtevo_carplay_adv",
@@ -116,6 +126,7 @@ pub const CATALOG: &[PackageCatalogItem] = &[
         asset_include_hints: &["carplay", "nbtevo", "advanced", "release"],
         asset_exclude_hints: &["sha256", ".sig"],
         uninstall_asset_hint: None,
+        first_safe_version: Some(CPA_FIRST_GUARDED_HUD),
     },
     PackageCatalogItem {
         id: "nbtevo_aa",
@@ -133,6 +144,7 @@ pub const CATALOG: &[PackageCatalogItem] = &[
         asset_include_hints: &["android-auto"],
         asset_exclude_hints: &["sha256", ".apk", ".exe"],
         uninstall_asset_hint: None,
+        first_safe_version: None,
     },
     PackageCatalogItem {
         id: "cic_aa",
@@ -148,6 +160,7 @@ pub const CATALOG: &[PackageCatalogItem] = &[
         asset_include_hints: &["cic", "aa", "plugin", "usb"],
         asset_exclude_hints: &["sha256", ".sig"],
         uninstall_asset_hint: Some("aaplugin-uninstaller"),
+        first_safe_version: None,
     },
     PackageCatalogItem {
         id: "cic_carplay",
@@ -163,6 +176,7 @@ pub const CATALOG: &[PackageCatalogItem] = &[
         asset_include_hints: &["cic", "cp", "mmi", "carplay"],
         asset_exclude_hints: &["sha256", ".sig", "cic_cpl-fs0"],
         uninstall_asset_hint: Some("cic_cpl-recovery"),
+        first_safe_version: None,
     },
 ];
 

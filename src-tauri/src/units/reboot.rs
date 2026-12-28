@@ -3,8 +3,8 @@
 use crate::core::ssh::{SshSession, COMMAND_REFUSED};
 use crate::releases::catalog::UnitFamily;
 use crate::units::entrynav2_job::installed;
-use crate::units::nbtevo::{detect_omap_target, NoTarget};
-use crate::units::probe_ssh_unit;
+use crate::units::nbtevo::detect_omap_target;
+use crate::units::{probe_ssh_unit, NoTarget};
 use std::time::Duration;
 
 /// Printed by a unit that is still running some time after it accepted the restart.
@@ -94,7 +94,8 @@ async fn restart(session: &SshSession, unit: UnitFamily, pause: Duration) -> Ssh
             match probe_ssh_unit(session, unit).await {
                 Ok(probe) if probe.matches_expected => {}
                 Ok(probe) => return SshRestart::Refused(wrong_unit(unit, probe.detected_unit)),
-                Err(e) => return no_clear_answer(unit, e),
+                Err(NoTarget::NoAnswer(e)) => return no_clear_answer(unit, e),
+                Err(NoTarget::WrongUnit(e)) => return SshRestart::Refused(e),
             }
             if unit == UnitFamily::Entrynav2 {
                 match installed(session).await {
@@ -183,6 +184,7 @@ mod tests {
 
     const EN2_PROBE: &str = "Linux entrynav 3.8.13 armv7l GNU/Linux\n---MARKER---\nHAS_EN2\n";
     const NBT_PROBE: &str = "QNX hu 6.5.0 x86pc x86\n---MARKER---\nHAS_NBT_RW\n";
+    const STARTING_PROBE: &str = "QNX hu-jacinto 6.5.0 J5 armle\n---MARKER---\nHAS_NBT_RW\n";
     const EVO_TARGET: &str = "S=QNX\nN=hu-jacinto\nEVO_ID5\nEVO_OMAP\n";
 
     fn is_restart(command: &str) -> bool {
@@ -266,9 +268,29 @@ mod tests {
             (UnitFamily::Nbt, ""),
             (UnitFamily::Nbtevo, "S=QNX\nN=hu-jacinto\n"),
             (UnitFamily::Nbtevo, "S=Linux\nN=entrynav\n"),
+            // NBT EVO with iDrive 4, on either board.
+            (UnitFamily::Nbt, "QNX hu-jacinto 6.5.0 J5 armle\n---MARKER---\nHAS_OMAP\nHAS_NBT_RW\n"),
+            (UnitFamily::Nbtevo, "S=QNX\nN=hu-jacinto\nEVO_OMAP\n"),
+            (UnitFamily::Nbtevo, "S=QNX\nN=hu-omap\n"),
         ] {
             let (result, seen) = run(unit, probe, || done(0, ""), 0);
             assert!(matches!(result, SshRestart::Refused(_)), "{unit:?}: {result:?}");
+            assert!(!seen.commands.lock().unwrap().iter().any(|c| is_restart(c)));
+        }
+    }
+
+    #[test]
+    fn a_unit_that_is_still_starting_stops_the_restart() {
+        for (unit, probe) in [
+            (UnitFamily::Entrynav2, STARTING_PROBE),
+            (UnitFamily::Nbt, STARTING_PROBE),
+            (UnitFamily::Nbtevo, "S=QNX\nN=hu-jacinto\n"),
+        ] {
+            let (result, seen) = run(unit, probe, || done(0, ""), 0);
+            assert!(
+                matches!(&result, SshRestart::Refused(e) if e.starts_with("Could not tell yet")),
+                "{unit:?}: {result:?}"
+            );
             assert!(!seen.commands.lock().unwrap().iter().any(|c| is_restart(c)));
         }
     }

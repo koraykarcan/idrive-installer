@@ -26,6 +26,7 @@ serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "fs", "io-util", "macros"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
 russh = { version = "0.66", features = ["aws-lc-rs", "key-rsa", "des", "dsa"] }
+semver = "1"
 aws-lc-rs = { version = "1", default-features = false }
 socket2 = "0.6"
 if-addrs = "0.13"

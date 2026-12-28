@@ -5,6 +5,7 @@ import { createServer } from "vite";
 // These modules import each other without file extensions, so Vite has to load them.
 let server;
 let backendText;
+let TURKISH;
 let isHostKeyMismatchError;
 
 before(async () => {
@@ -14,7 +15,7 @@ before(async () => {
     appType: "custom",
     logLevel: "error",
   });
-  ({ backendText } = await server.ssrLoadModule("/src/backendText.ts"));
+  ({ backendText, TURKISH } = await server.ssrLoadModule("/src/backendText.ts"));
   ({ isHostKeyMismatchError } = await server.ssrLoadModule("/src/views/unitView.ts"));
 });
 
@@ -36,8 +37,10 @@ const cases = [
   ["Not restarted: this is not the selected head unit (expected Nbt, detected unknown). If iDrive is still starting, wait 2 minutes and try again.", "Yeniden başlatılmadı: bağlı ünite seçilen ünite değil (seçilen: Nbt, bulunan: unknown)."],
   ["CIC HIGH has no SSH.", "CIC HIGH ünitesinde SSH yok."],
   ["Expected QNX on NBT EVO, but detected 'Linux' (entrynav). Nothing was written.", "Bağlı ünite NBT EVO değil (bulunan sistem: Linux, entrynav)."],
-  ["This is an NBT EVO without iDrive 5 or 6 software (likely iDrive 4, software 001.xxx). NBT EVO packages require iDrive 5 or 6. Nothing was written.", "Bu NBT EVO'da iDrive 5 veya 6 yazılımı yok"],
-  ["Could not tell yet whether this is an NBT or an NBT EVO (node hu-jacinto: no hu-intel and no hu-omap board seen). Wait until iDrive has fully started (about 2 minutes after ignition) and try again. Nothing was written.", "Ünitenin NBT mi NBT EVO mu olduğu henüz anlaşılamadı."],
+  ["This is an NBT EVO without iDrive 5 or 6 software (likely iDrive 4, software 001.xxx). The NBT EVO packages need iDrive 5 or 6. If the head unit was only just switched on, wait 2 minutes and check again. Nothing was written.", "Bu, iDrive 5 veya 6 yazılımı olmayan bir NBT EVO (büyük olasılıkla iDrive 4, yazılım 001.xxx). NBT EVO paketleri iDrive 5 veya 6 ister. Ünite yeni açıldıysa 2 dakika bekleyip yeniden kontrol edin. Hiçbir şey yazılmadı."],
+  ["Could not tell yet whether this is an NBT or an NBT EVO (node hu-jacinto: no hu-intel and no hu-omap board seen). Wait until iDrive has fully started (about 2 minutes after ignition) and try again. Nothing was written.", "Ünitenin NBT mi NBT EVO mu olduğu henüz anlaşılamadı (hu-jacinto: hu-intel ve hu-omap kartı görülmedi). iDrive tamamen açılana kadar bekleyin (kontak açıldıktan sonra yaklaşık 2 dakika) ve yeniden deneyin. Hiçbir şey yazılmadı."],
+  ["This is an NBT, but the board that answers over SSH has no HMI data folder (/var/opt/hmi/data/rw). If iDrive is still starting, wait 2 minutes and try again. Nothing was changed.", "Bu bir NBT, ancak SSH üzerinden yanıt veren kartta HMI veri klasörü (/var/opt/hmi/data/rw) yok. iDrive hâlâ açılıyorsa 2 dakika bekleyip tekrar deneyin. Hiçbir şey değiştirilmedi."],
+  ["Could not read the head unit's CarPlay library (Timed out downloading /opt/x.so). Nothing was written.", "Ünitenin CarPlay kütüphanesi okunamadı (Timed out downloading /opt/x.so). Hiçbir şey yazılmadı."],
   ["Unexpected NBT EVO board 'hu-x' (HMI folder found). Nothing was written.", "Beklenmeyen NBT EVO kartı: hu-x."],
   ["Could not locate iDrive 5/6 HMI folder on QNX node 'hu'. Nothing was written.", "Ünitede iDrive 5/6 klasörü bulunamadı (hu)."],
 ];
@@ -46,6 +49,34 @@ test("restart and SSH messages are shown in Turkish", () => {
   for (const [english, turkish] of cases) {
     const shown = backendText(english);
     assert.ok(shown.startsWith(turkish), `${english}\n-> ${shown}`);
+  }
+});
+
+/** A message that the pattern matches, as short as it can be. */
+function sampleOf(pattern) {
+  const literal = [];
+  let text = pattern.source
+    .replace(/^\^|\$$/g, "")
+    .replace(/\\([^\w\s])/g, (_, c) => String.fromCharCode(0xe000 + literal.push(c) - 1))
+    .replace(/-\?/g, "")
+    .replace(/\\d[+*]\??/g, "1")
+    .replace(/(?:\\S|\.)[+*]\??/g, "x");
+  // The first choice of every group, from the inside out.
+  while (/\([^()]*\)/.test(text)) text = text.replace(/\((?:\?:)?([^()|]*)[^()]*\)\??/g, "$1");
+  return text.replace(/[\ue000-\uf8ff]/g, (c) => literal[c.charCodeAt(0) - 0xe000]);
+}
+
+// Here a special case stands before the general text for the same start.
+const WITH_SPECIAL_CASES = ["HOST_KEY_MISMATCH: "];
+
+test("no message has two translations", () => {
+  assert.ok(TURKISH.length > 40, `${TURKISH.length} patterns found`);
+  for (const [i, [pattern]] of TURKISH.entries()) {
+    const message = sampleOf(pattern);
+    const matching = TURKISH.flatMap(([other], j) => (other.test(message) ? [j] : []));
+    assert.equal(matching[0], i, `${pattern} is not used for: ${message}`);
+    if (WITH_SPECIAL_CASES.some((start) => message.startsWith(start))) continue;
+    assert.equal(matching.length, 1, `${pattern} and ${TURKISH[matching[1]]?.[0]} match: ${message}`);
   }
 });
 
