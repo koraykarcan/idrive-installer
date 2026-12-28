@@ -45,6 +45,12 @@ const cases = [
     "hazırlanamadı (/tmp/carplay-stage)",
     "/tmp/carplay-installer.lock",
   ],
+  [
+    "Not started: this app is restarting the head unit. Nothing was changed on it. Wait 3 minutes, then try again.",
+    "Başlatılmadı",
+    "hiçbir şey değiştirilmedi",
+    "3 dakika",
+  ],
   ["Dry run failed (exit 0): the head unit did not report its end. Nothing was changed.", "Deneme çalıştırması başarısız oldu (0)"],
   [
     "Not restarted: the head unit is still installing or removing a package. Wait a few minutes, then try again.",

@@ -19,6 +19,7 @@ export const TURKISH: ReadonlyArray<[RegExp, string]> = [
   [/^An installation is still running on the head unit\..*$/s, "Ünitede hâlâ süren bir kurulum var. Birkaç dakika bekleyip tekrar deneyin."],
   [/^Nothing was changed on the head unit\. (.*)$/s, "Ünitede hiçbir şey değiştirilmedi. ($1)"],
   [/^The head unit did not say what is installed\..*$/s, "Ünite nelerin kurulu olduğunu bildirmedi. Hiçbir şey değiştirilmedi. Kabloyu kontrol edip tekrar deneyin."],
+  [/^Not started: this app is restarting the head unit\..*$/s, "Başlatılmadı: bu uygulama üniteyi yeniden başlatıyor. Ünitede hiçbir şey değiştirilmedi. 3 dakika bekleyip tekrar deneyin."],
   [/^Failed to prepare staging directory (\S+): (.*)$/s, "Ünitede geçici klasör hazırlanamadı ($1): $2"],
   [/^The installation could not be started: (.*) Nothing was changed on the head unit\.$/s, "İşlem başlatılamadı: $1 Ünitede hiçbir şey değiştirilmedi."],
   [/^Head unit compatibility check did not finish \(exit (\S+)\)\..*$/s, "Ünitedeki uyumluluk testi tamamlanmadı (çıkış kodu $1). Hiçbir şey kurulmadı. Üniteyi yeniden başlatıp tekrar deneyin."],

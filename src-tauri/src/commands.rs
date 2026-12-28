@@ -9,7 +9,7 @@ use crate::releases::{
 };
 use crate::units::cic::{prepare_cic_usb, read_cic_usb_logs, CicStickReport};
 use crate::units::entrynav2::{install_entrynav2, uninstall_entrynav2};
-use crate::units::entrynav2_job::own_job_may_run;
+use crate::units::entrynav2_job::{own_job_may_run, Restarting};
 use crate::units::nbt::{install_nbt, prepare_nbt_valinet_usb, uninstall_nbt};
 use crate::units::nbtevo::{install_nbtevo, uninstall_nbtevo};
 use crate::units::reboot::{restart_over_ssh, SshRestart, CIC_HAS_NO_SSH};
@@ -314,9 +314,10 @@ async fn reboot_unit(
         logger.error("reboot", reason);
         Err(reason.to_string())
     };
-    if own_job_may_run(true) {
+    // From here to the end no job of this app starts, on whatever page.
+    let Some(mut restarting) = Restarting::start() else {
         return refuse(OWN_JOB_MAY_RUN);
-    }
+    };
     let mut unit_says_no_job = false;
     if let Some(p) = params {
         logger.info("reboot", format!("Restarting over SSH at {}:{}...", p.host, p.port));
@@ -326,10 +327,13 @@ async fn reboot_unit(
         };
         let done = match restart {
             SshRestart::Restarting => Some(("The head unit is restarting.", true)),
-            SshRestart::Accepted => Some((
-                "The head unit accepted the restart. The screen can stay black for about 3 minutes.",
-                false,
-            )),
+            SshRestart::Accepted => {
+                restarting.taken = true;
+                Some((
+                    "The head unit accepted the restart. The screen can stay black for about 3 minutes.",
+                    false,
+                ))
+            }
             SshRestart::Failed(reason) => {
                 logger.warn("reboot", format!("No restart over SSH: {reason}"));
                 // A connected EntryNav2 gets here only after it was asked.
@@ -365,7 +369,7 @@ async fn reboot_unit(
             .map(IpAddr::V4)
             .ok_or_else(|| "No HSFZ gateway found. Hold the head unit power button for ~30 seconds to restart manually.".to_string())?,
     };
-    tokio::task::spawn_blocking(move || gateway_reboot_hu(gw))
+    tokio::task::spawn_blocking(move || restarting.over_gateway(|| gateway_reboot_hu(gw)))
         .await
         .map_err(|e| e.to_string())??;
     logger.success("reboot", format!("Head unit accepted HSFZ reset via {gw}."));
@@ -541,8 +545,10 @@ pub async fn install_app_update_cmd(state: State<'_, AppState>) -> Result<(), St
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::net::hsfz_frame;
     use crate::core::ssh::fake::{block_on, done, listen};
-    use crate::units::entrynav2_job::{with_own_job, OwnJob};
+    use crate::units::entrynav2_job::{with_own_work, Following, OwnWork};
+    use std::io::{Read, Write};
     use std::time::{Duration, Instant};
 
     #[test]
@@ -588,26 +594,88 @@ mod tests {
 
     #[test]
     fn the_gateway_does_not_reset_a_unit_while_an_own_job_may_run() {
-        let ago = |seconds| OwnJob::LostAt(Instant::now().checked_sub(Duration::from_secs(seconds)).unwrap());
+        let lost_until = |time| OwnWork { lost_until: Some(time), ..OwnWork::NONE };
         for (unit, params) in [
             (UnitFamily::Entrynav2, None),
             (UnitFamily::Entrynav2, at_port(1)),
             // The page of another unit resets the same one.
             (UnitFamily::Nbt, None),
         ] {
-            let run = |job| with_own_job(job, || block_on(restart(params.clone(), unit)));
-            assert!(run(OwnJob::None).starts_with(GATEWAY));
-            assert_eq!(run(OwnJob::Followed), OWN_JOB_MAY_RUN);
-            assert_eq!(run(ago(0)), OWN_JOB_MAY_RUN);
+            let run = |own| with_own_work(own, || block_on(restart(params.clone(), unit)));
+            with_own_work(OwnWork::NONE, || {
+                assert!(block_on(restart(params.clone(), unit)).starts_with(GATEWAY));
+                // No reset was sent.
+                assert!(Following::start().is_ok());
+            });
+            assert_eq!(run(OwnWork { jobs: 1, ..OwnWork::NONE }), OWN_JOB_MAY_RUN);
+            assert_eq!(run(lost_until(Instant::now() + Duration::from_secs(60))), OWN_JOB_MAY_RUN);
             // Later the reset is the way to recover again.
-            assert!(run(ago(301)).starts_with(GATEWAY));
+            assert!(run(lost_until(Instant::now())).starts_with(GATEWAY));
         }
     }
 
     #[test]
+    fn no_job_starts_on_an_entrynav2_that_is_shutting_down() {
+        let dir = std::env::temp_dir().join(format!("idi-reboot-accepted-{}", std::process::id()));
+        let logger = Logger::new(dir.clone());
+        with_own_work(OwnWork::NONE, || {
+            block_on(async {
+                let (port, _) = listen(|command| match command {
+                    c if c.starts_with("uname") => {
+                        done(0, "Linux entrynav 3.8.13 armv7l GNU/Linux\n---MARKER---\nHAS_EN2\nIDI_ANSWER_END\n")
+                    }
+                    c if c.contains("job_running && echo @@busy") => done(0, "@@end\n"),
+                    c if c.contains("systemctl reboot") => {
+                        assert!(Following::start().is_err());
+                        done(0, "IDI_ACCEPTED\nIDI_STILL_UP\n")
+                    }
+                    _ => done(0, ""),
+                })
+                .await;
+                let result = reboot_unit(at_port(port), UnitFamily::Entrynav2, None, &logger).await.unwrap();
+                assert!(result.message.contains("accepted the restart"), "{}", result.message);
+            });
+            assert!(Following::start().is_err());
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_reset_that_nobody_waits_for_still_keeps_jobs_away() {
+        let dir = std::env::temp_dir().join(format!("idi-reboot-gateway-{}", std::process::id()));
+        let logger = Logger::new(dir.clone());
+        with_own_work(OwnWork::NONE, || {
+            // This computer is the gateway.
+            let gateway = std::net::TcpListener::bind("127.0.0.1:6801").unwrap();
+            let (arrived, request) = tokio::sync::oneshot::channel();
+            let (answer, may_answer) = std::sync::mpsc::channel();
+            let car = std::thread::spawn(move || {
+                let mut link = gateway.accept().unwrap().0;
+                link.read_exact(&mut [0; 10]).unwrap();
+                arrived.send(()).unwrap();
+                may_answer.recv().unwrap();
+                link.write_all(&hsfz_frame(0x0001, &[0x63, 0xF4, 0x51, 0x01])).unwrap();
+            });
+            block_on(async {
+                tokio::select! {
+                    _ = reboot_unit(None, UnitFamily::Nbt, Some("127.0.0.1".into()), &logger) => panic!("no answer yet"),
+                    _ = request => {}
+                }
+                // The command is dropped here. Its task still talks to the gateway.
+                assert!(Following::start().is_err());
+                answer.send(()).unwrap();
+            });
+            car.join().unwrap();
+            // The end of `block_on` waited for the task. The head unit took the reset and can still be up.
+            assert!(Following::start().is_err());
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_busy_entrynav2_is_neither_restarted_nor_reset() {
-        let run = |job, answer: &'static str| {
-            with_own_job(job, || {
+        let run = |own, answer: &'static str| {
+            with_own_work(own, || {
                 block_on(async {
                     let (port, seen) = listen(move |command| match command {
                         c if c.starts_with("uname") => done(
@@ -625,15 +693,16 @@ mod tests {
                 })
             })
         };
-        let (error, asked) = run(OwnJob::None, "@@busy\n@@end\n");
+        let (error, asked) = run(OwnWork::NONE, "@@busy\n@@end\n");
         assert!(error.contains("still installing or removing") && !asked, "{error}");
-        let (error, asked) = run(OwnJob::None, "@@any\n");
+        let (error, asked) = run(OwnWork::NONE, "@@any\n");
         assert!(error.contains("did not say whether") && !asked, "{error}");
         // This app starts a job at this moment. The unit cannot know that yet.
-        let (error, asked) = run(OwnJob::Followed, "@@end\n");
+        let (error, asked) = run(OwnWork { jobs: 1, ..OwnWork::NONE }, "@@end\n");
         assert!(error == OWN_JOB_MAY_RUN && !asked, "{error}");
         // The unit says that a lost job is over: both ways are open.
-        let (error, asked) = run(OwnJob::LostAt(Instant::now()), "@@end\n");
+        let lost_until = Some(Instant::now() + Duration::from_secs(60));
+        let (error, asked) = run(OwnWork { lost_until, ..OwnWork::NONE }, "@@end\n");
         assert!(error.starts_with(GATEWAY) && asked, "{error}");
     }
 }
