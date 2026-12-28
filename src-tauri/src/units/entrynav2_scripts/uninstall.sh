@@ -196,6 +196,12 @@ check_records() {
         [ -z "$line" ] || known_dir "$line" || refuse_line "$DIRS_LOG" "$line"
     done < "$DIRS_LOG"
 }
+for _link in "$DATA_DIR" "$BACKUP_DIR"; do
+    if [ -L "$_link" ]; then
+        echo "uninstall.sh: refused, nothing was changed: $_link is a link" >&2
+        exit 1
+    fi
+done
 if [ -f "$MANIFEST" ]; then
     check_records
 fi

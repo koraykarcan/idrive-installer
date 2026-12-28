@@ -25,6 +25,7 @@ export const TURKISH: ReadonlyArray<[RegExp, string]> = [
   [/^The installation could not be started: (.*) Nothing was changed on the head unit\.$/s, "İşlem başlatılamadı: $1 Ünitede hiçbir şey değiştirilmedi."],
   [/^Head unit compatibility check did not finish \(exit (\S+)\)\..*$/s, "Ünitedeki uyumluluk testi tamamlanmadı (çıkış kodu $1). Hiçbir şey kurulmadı. Üniteyi yeniden başlatıp tekrar deneyin."],
   [/^The operation failed\. Android Auto is not complete on the head unit\..*?\((.*)\)$/s, "İşlem başarısız oldu, Android Auto ünitede yarım kaldı. Üniteyi yeniden başlatıp tekrar deneyin. ($1)"],
+  [/^(?:Dry run failed|The operation failed\. Nothing was changed) .*refused, nothing was changed: (\S+) is a link.*$/s, "Durduruldu: ünitedeki $1 bir bağlantı ve başka bir klasöre götürüyor. Ünitede hiçbir şey değiştirilmedi. Bağlantıyı üniteden kaldırıp tekrar deneyin."],
   [/^The operation failed\. Nothing was changed on the head unit\. \((.*)\)$/s, "İşlem başarısız oldu. Ünitede hiçbir şey değişmedi. ($1)"],
   [/^The operation failed\. The previous version is installed again\. Restart the head unit before you drive\. \((.*)\)$/s, "İşlem başarısız oldu, önceki sürüm geri yüklendi. Yola çıkmadan önce üniteyi yeniden başlatın. ($1)"],
   [/^The operation failed\. The previous version is installed again\. \((.*)\)$/s, "İşlem başarısız oldu, önceki sürüm geri yüklendi. ($1)"],

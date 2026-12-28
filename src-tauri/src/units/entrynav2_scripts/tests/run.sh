@@ -495,6 +495,49 @@ test_backup_that_is_a_link_is_refused() {
     done
 }
 
+# With only REMOVE lines in the manifest no backup file is looked at.
+test_data_folders_that_are_links_are_refused() {
+    upload 1
+    job install 1 "0 installed"
+    user_settings
+    check_not grep -q '^RESTORE' "$BACKUP/manifest.txt"
+    for _folder in "$BACKUP" "$DATA"; do
+        mv "$_folder" "$T/elsewhere"
+        ln -s "$T/elsewhere" "$_folder"
+        tree > "$T/before"
+        (R=$T/elsewhere; tree) > "$T/before-there"
+        upload 2
+        for _keep in '' --keep-data; do
+            # shellcheck disable=SC2086
+            if sh "$STAGE/uninstall.sh" $_keep > "$T/log" 2>&1; then fail "accepted: $_folder"; fi
+            check grep -q "refused, nothing was changed: $_folder is a link" "$T/log"
+        done
+        check_not unit dryrun.sh JOB_ACTION=uninstall JOB_KEEP=0 > "$T/dry" 2>/dev/null
+        check_not grep -q '^@@end' "$T/dry"
+        job uninstall 0 "1 unchanged"
+        # Before anything is copied from there.
+        check [ "$(grep -v '^@@' "$JOB/log")" = "ERROR: refused, nothing was changed: $_folder is a link" ]
+        upload 2
+        job install 1 "1 unchanged"
+        tree > "$T/after"
+        (R=$T/elsewhere; tree) > "$T/after-there"
+        check diff "$T/before" "$T/after"
+        check diff "$T/before-there" "$T/after-there"
+        rm "$_folder"
+        mv "$T/elsewhere" "$_folder"
+    done
+    upload 1
+    job uninstall 0 "0 removed"
+
+    # The first installation must not write there either.
+    mkdir "$T/elsewhere"
+    ln -s "$T/elsewhere" "$DATA"
+    upload 1
+    job install 1 "1 unchanged"
+    check [ -z "$(ls -A "$T/elsewhere")" ]
+    check_not [ -e "$R/opt/carplay" ]
+}
+
 # A new staging folder can be made, so nobody has the lock.
 lock_is_free() {
     unit stage.sh > "$T/free" 2>/dev/null && grep -q '^@@end$' "$T/free"

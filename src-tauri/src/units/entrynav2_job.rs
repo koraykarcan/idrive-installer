@@ -762,6 +762,7 @@ mod tests {
         release_without_service_and_rule
         links_among_the_settings_lead_nowhere
         backup_that_is_a_link_is_refused
+        data_folders_that_are_links_are_refused
         only_one_of_many_starters_gets_the_lock
         old_locks_do_not_block
         a_job_of_the_other_app_keeps_the_lock

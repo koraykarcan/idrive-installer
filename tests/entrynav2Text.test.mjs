@@ -61,6 +61,15 @@ const cases = [
     "hiçbir şey değiştirilmedi",
     "3 dakika",
   ],
+  [
+    "Dry run failed (exit 1): uninstall.sh: refused, nothing was changed: /var/local/data/CarPlay is a link. Nothing was changed.",
+    "ünitedeki /var/local/data/CarPlay bir bağlantı",
+    "hiçbir şey değiştirilmedi",
+  ],
+  [
+    "The operation failed. Nothing was changed on the head unit. (ERROR: refused, nothing was changed: /var/local/data/CarPlay/.install-backup is a link)",
+    "ünitedeki /var/local/data/CarPlay/.install-backup bir bağlantı",
+  ],
   ["Dry run failed (exit 0): the head unit did not report its end. Nothing was changed.", "Deneme çalıştırması başarısız oldu (0)"],
   [
     "Not restarted: the head unit is still installing or removing a package. Wait a few minutes, then try again.",

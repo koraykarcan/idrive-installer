@@ -55,12 +55,13 @@ Changes:
   job runs, and counts the space on each partition.
 - `job.sh`: takes the lock itself and runs only with the staging folder of its own operation; also
   copies and removes Android Auto; removes every changed file before it puts the old version back;
-  leaves no private copies after an unexpected end; does not follow links among the settings; accepts a
-  release or head unit without the systemd unit or the udev rule; no `mount` or `udevadm` in tests.
+  leaves no private copies after an unexpected end; does not follow links among the settings, and refuses
+  a data or backup folder that is a link; accepts a release or head unit without the systemd unit or the
+  udev rule; no `mount` or `udevadm` in tests.
 - `dryrun.sh`: reports its end.
 - `dryrun.sh`, `job.sh`: use the bundled `uninstall.sh` in place of the copy on the head unit.
-- `uninstall.sh`: refuses paths in the manifest that `install.sh` cannot have written and backup files
-  that are links, and removes the manifest before the backup files.
+- `uninstall.sh`: refuses paths in the manifest that `install.sh` cannot have written, and backup files
+  and data or backup folders that are links; removes the manifest before the backup files.
 
 `unstage.sh` and the scripts in `tests/` belong to `idrive-installer`.
 
