@@ -48,21 +48,57 @@ before(async () => {
 
 after(() => server?.close());
 
+/** Presses the restart button and waits for the error that `restart` throws. */
+async function pressRestart(state) {
+  const container = new FakeElement();
+  let finished;
+  const done = new Promise((resolve) => (finished = resolve));
+  view.renderUnitView(container, state, [], { onIdentify() {} }, () => state.opError && state.busyAction === null && finished());
+  container.all().find((e) => e.textContent === t("rebootBtn")).dispatchEvent(new Event("click"));
+  await done;
+}
+
+function shown(state, text) {
+  const container = new FakeElement();
+  view.renderUnitView(container, state, [], { onIdentify() {} }, () => {});
+  return container.all().find((e) => e.textContent === text);
+}
+
 test("a restart does not keep the host key warning of an earlier attempt", async () => {
   const state = view.createUnitViewState("nbt", "");
   state.tofuCandidateKey = "SHA256:old";
   state.tofuErrorDetail = "HOST_KEY_MISMATCH: old";
-  const container = new FakeElement();
-  let finished;
-  const done = new Promise((resolve) => (finished = resolve));
   restart = () => {
     assert.equal(state.tofuErrorDetail, null, "cleared before the restart");
     throw "No HSFZ gateway found.";
   };
-  view.renderUnitView(container, state, [], { onIdentify() {} }, () => state.opError && state.busyAction === null && finished());
-  container.all().find((e) => e.textContent === t("rebootBtn")).dispatchEvent(new Event("click"));
-  await done;
+  await pressRestart(state);
   assert.equal(state.opError, "No HSFZ gateway found.");
   assert.equal(state.tofuErrorDetail, null);
   assert.equal(state.tofuCandidateKey, null);
+});
+
+test("a changed host key can be accepted only when the new one is known", async () => {
+  const state = view.createUnitViewState("nbt", "");
+  state.expectedHostKey = "SHA256:old";
+  const fail = async (error) => {
+    restart = () => {
+      throw error;
+    };
+    await pressRestart(state);
+  };
+
+  await fail("HOST_KEY_MISMATCH: expected SHA256:old, no other key was seen.");
+  assert.ok(shown(state, t("tofuWarningTitle")));
+  assert.equal(shown(state, t("tofuAcceptBtn")), undefined);
+
+  await fail("Remote mkdir/cat failed (exit 1) for /tmp/x: host key fingerprint SHA256:other");
+  assert.equal(shown(state, t("tofuWarningTitle")), undefined);
+
+  await fail(
+    "HOST_KEY_MISMATCH: expected SHA256:old, head unit presented SHA256:new+/9. Aborted before sending password. The work that was started may still go on.",
+  );
+  assert.equal(state.expectedHostKey, "SHA256:old");
+  shown(state, t("tofuAcceptBtn")).dispatchEvent(new Event("click"));
+  assert.equal(state.expectedHostKey, "SHA256:new+/9");
 });
