@@ -379,4 +379,53 @@ mod tests {
         // pid_is_job recognises a starter by this name. Old kernels show 4096 bytes of a command line.
         assert!(remote(LAUNCH, &[]).find("carplay-installer").unwrap() < 4000);
     }
+
+    /// Runs the scripts in a temporary directory, see `entrynav2_scripts/tests/run.sh`.
+    #[cfg(unix)]
+    fn run_scripts(test: &str) {
+        let runner = concat!(env!("CARGO_MANIFEST_DIR"), "/src/units/entrynav2_scripts/tests/run.sh");
+        let out = std::process::Command::new("sh").args([runner, test]).output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        println!("{text}");
+        assert!(out.status.success(), "{text}\n{}", String::from_utf8_lossy(&out.stderr));
+        assert!(text.ends_with(&format!("ok: {test}\n")));
+    }
+
+    macro_rules! script_tests {
+        ($($name:ident)*) => {
+            #[cfg(unix)]
+            mod scripts {
+                $(#[test] fn $name() { super::run_scripts(stringify!($name)); })*
+
+                #[test]
+                fn every_test_in_the_script_is_listed() {
+                    let script = include_str!("entrynav2_scripts/tests/run.sh");
+                    let there = script.lines().filter(|l| l.starts_with("test_")).count();
+                    assert_eq!(there, [$(stringify!($name)),*].len());
+                }
+            }
+        };
+    }
+
+    script_tests! {
+        install
+        update_keeps_settings
+        failed_copy_brings_the_old_version_back
+        failed_first_install_leaves_nothing
+        wrong_file_brings_the_old_version_back
+        interrupted_install_is_repaired
+        removal
+        removal_without_manifest
+        manifest_with_restore_lines
+        records_without_manifest
+        bad_manifest_line_is_refused
+        only_one_of_many_starters_gets_the_lock
+        a_starter_owns_the_lock
+        a_lock_taken_over_a_moment_ago_stays
+        staging_folder_stays_while_a_job_runs
+        staging_folder_is_not_made_through_a_link
+        damaged_job_does_not_start
+        unexpected_end_leaves_no_private_copies
+        android_auto
+    }
 }
