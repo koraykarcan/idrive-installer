@@ -895,6 +895,8 @@ export function renderUnitView(
     rebootBtn.disabled = state.busyAction !== null;
     rebootBtn.addEventListener("click", async () => {
       state.busyAction = "reboot";
+      state.tofuCandidateKey = null;
+      state.tofuErrorDetail = null;
       state.opError = null;
       state.opResult = null;
       rerender();
