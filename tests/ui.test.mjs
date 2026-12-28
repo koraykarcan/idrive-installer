@@ -120,7 +120,7 @@ test("head unit messages reach Turkish users in Turkish", () => {
     [
       "Could not tell yet whether this is an NBT or an NBT EVO (node hu-jacinto: no hu-intel and no hu-omap board seen). " +
         "Wait until iDrive has fully started (about 2 minutes after ignition) and try again. Nothing was written.",
-      /henüz anlaşılamadı \(hu-jacinto\)\. iDrive tamamen açılana/,
+      /henüz anlaşılamadı \(hu-jacinto: hu-intel ve hu-omap kartı görülmedi\)\. iDrive tamamen açılana/,
     ],
     [
       "Could not read from the head unit which CarPlay Advanced Settings is installed (exit 1). Try again. Nothing was changed.",

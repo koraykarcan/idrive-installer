@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { createServer } from "vite";
 
@@ -36,8 +37,8 @@ const cases = [
   ["Not restarted: this is not the selected head unit (expected Nbt, detected unknown). If iDrive is still starting, wait 2 minutes and try again.", "Yeniden başlatılmadı: bağlı ünite seçilen ünite değil (seçilen: Nbt, bulunan: unknown)."],
   ["CIC HIGH has no SSH.", "CIC HIGH ünitesinde SSH yok."],
   ["Expected QNX on NBT EVO, but detected 'Linux' (entrynav). Nothing was written.", "Bağlı ünite NBT EVO değil (bulunan sistem: Linux, entrynav)."],
-  ["This is an NBT EVO without iDrive 5 or 6 software (likely iDrive 4, software 001.xxx). NBT EVO packages require iDrive 5 or 6. Nothing was written.", "Bu NBT EVO'da iDrive 5 veya 6 yazılımı yok"],
-  ["Could not tell yet whether this is an NBT or an NBT EVO (node hu-jacinto: no hu-intel and no hu-omap board seen). Wait until iDrive has fully started (about 2 minutes after ignition) and try again. Nothing was written.", "Ünitenin NBT mi NBT EVO mu olduğu henüz anlaşılamadı."],
+  ["This is an NBT EVO without iDrive 5 or 6 software (likely iDrive 4, software 001.xxx). The NBT EVO packages need iDrive 5 or 6. If the head unit was only just switched on, wait 2 minutes and check again. Nothing was written.", "Bu, iDrive 5 veya 6 yazılımı olmayan bir NBT EVO (büyük olasılıkla iDrive 4, yazılım 001.xxx). NBT EVO paketleri iDrive 5 veya 6 ister. Ünite yeni açıldıysa 2 dakika bekleyip yeniden kontrol edin. Hiçbir şey yazılmadı."],
+  ["Could not tell yet whether this is an NBT or an NBT EVO (node hu-jacinto: no hu-intel and no hu-omap board seen). Wait until iDrive has fully started (about 2 minutes after ignition) and try again. Nothing was written.", "Ünitenin NBT mi NBT EVO mu olduğu henüz anlaşılamadı (hu-jacinto: hu-intel ve hu-omap kartı görülmedi). iDrive tamamen açılana kadar bekleyin (kontak açıldıktan sonra yaklaşık 2 dakika) ve yeniden deneyin. Hiçbir şey yazılmadı."],
   ["Unexpected NBT EVO board 'hu-x' (HMI folder found). Nothing was written.", "Beklenmeyen NBT EVO kartı: hu-x."],
   ["Could not locate iDrive 5/6 HMI folder on QNX node 'hu'. Nothing was written.", "Ünitede iDrive 5/6 klasörü bulunamadı (hu)."],
 ];
@@ -46,6 +47,17 @@ test("restart and SSH messages are shown in Turkish", () => {
   for (const [english, turkish] of cases) {
     const shown = backendText(english);
     assert.ok(shown.startsWith(turkish), `${english}\n-> ${shown}`);
+  }
+});
+
+test("no message has two translations", () => {
+  const source = readFileSync(new URL("../src/backendText.ts", import.meta.url), "utf8");
+  // The plain text that each pattern starts with, up to its first special character.
+  const starts = [...source.matchAll(/^ {2}\[\/\^([^\\()[\].*+?|$/]+)/gm)].map((m) => m[1]);
+  assert.ok(starts.length > 20, `${starts.length} patterns found`);
+  for (const [i, start] of starts.entries()) {
+    const same = starts.filter((other, j) => j !== i && other.startsWith(start));
+    assert.deepEqual(same, [], start);
   }
 });
 
