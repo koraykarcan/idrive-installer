@@ -15,7 +15,8 @@ use crate::core::ssh::{posix_cksum, SshAuth, SshSession};
 use crate::releases::catalog::{UnitFamily, CPA_FIRST_GUARDED_HUD};
 use crate::releases::parse_version;
 use crate::units::{
-    probe_ssh_unit, safe_segment, still_starting, OperationResult, SshConnectionParams, EVO_NEEDS_ID5,
+    probe_ssh_unit, safe_segment, still_starting, NoTarget, OperationResult, SshConnectionParams,
+    EVO_NEEDS_ID5,
 };
 use std::collections::HashMap;
 use std::io::Write;
@@ -107,23 +108,6 @@ impl OmapTarget {
 
     pub(crate) fn ksh_cmd(&self, script: &str) -> String {
         format!("{}/bin/ksh -c '{}'", self.on_prefix, script)
-    }
-}
-
-/// Why `detect_omap_target` found no target.
-#[derive(Debug)]
-pub(crate) enum NoTarget {
-    /// The unit did not answer, or not completely. It can still be the right one.
-    NoAnswer(String),
-    /// The answer shows another unit, or one that cannot be identified yet.
-    WrongUnit(String),
-}
-
-impl From<NoTarget> for String {
-    fn from(why: NoTarget) -> Self {
-        match why {
-            NoTarget::NoAnswer(message) | NoTarget::WrongUnit(message) => message,
-        }
     }
 }
 

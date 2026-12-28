@@ -107,6 +107,23 @@ pub(crate) fn complete_answer(out: ExecOutput) -> Result<ExecOutput, String> {
     ))
 }
 
+/// Why no usable unit was found.
+#[derive(Debug)]
+pub enum NoTarget {
+    /// The unit did not answer, or not completely. It can still be the right one.
+    NoAnswer(String),
+    /// The answer shows another unit, or one that cannot be identified yet.
+    WrongUnit(String),
+}
+
+impl From<NoTarget> for String {
+    fn from(why: NoTarget) -> Self {
+        match why {
+            NoTarget::NoAnswer(message) | NoTarget::WrongUnit(message) => message,
+        }
+    }
+}
+
 pub(crate) fn detect_python3() -> Option<String> {
     let candidates: &[&str] = if cfg!(windows) {
         &["py", "python", "python3"]
@@ -133,13 +150,13 @@ pub(crate) fn detect_python3() -> Option<String> {
 pub async fn probe_ssh_unit(
     session: &SshSession,
     expected: UnitFamily,
-) -> Result<UnitProbeResult, String> {
+) -> Result<UnitProbeResult, NoTarget> {
     probe_unit(session, Some(expected)).await
 }
 
 /// Same read-only probe for users who do not know which head unit they have.
 /// `matches_expected` is true when the unit is one this app supports.
-pub async fn identify_ssh_unit(session: &SshSession) -> Result<UnitProbeResult, String> {
+pub async fn identify_ssh_unit(session: &SshSession) -> Result<UnitProbeResult, NoTarget> {
     probe_unit(session, None).await
 }
 
@@ -219,7 +236,7 @@ fn unit_warning(text: &str, expected: Option<UnitFamily>, detected: Option<UnitF
 async fn probe_unit(
     session: &SshSession,
     expected: Option<UnitFamily>,
-) -> Result<UnitProbeResult, String> {
+) -> Result<UnitProbeResult, NoTarget> {
     let cmd = "uname -a; echo '---MARKER---'; \
         ([ -d /opt/hmi/ID5 ] || [ -d /net/hu-omap/fs/sda0/opt/hmi/ID5 ] || [ -d /var/opt/hmi/data/ID5 ]) && echo 'HAS_ID5'; \
         [ -d /net/hu-omap ] && echo 'HAS_OMAP'; \
@@ -230,10 +247,14 @@ async fn probe_unit(
         ls -d /var/opt/hmi/data/rw/NbtAndroidAutoRT /opt/hmi/ID5/data/ro/Plugins/NbtAad /var/opt/hmi/data/ID5/Plugins/NbtAad /opt/aa /opt/carplay 2>/dev/null; \
         echo '---DF---'; df -k /var/opt /fs/sda0 / 2>/dev/null | tail -n 3; echo IDI_ANSWER_END";
 
-    let out = complete_answer(session.exec(cmd, Duration::from_secs(20)).await?)?;
+    let out = session
+        .exec(cmd, Duration::from_secs(20))
+        .await
+        .and_then(complete_answer)
+        .map_err(NoTarget::NoAnswer)?;
     let text = out.stdout;
     if is_still_starting(&text) {
-        return Err(still_starting(&qnx_node(&text)));
+        return Err(NoTarget::WrongUnit(still_starting(&qnx_node(&text))));
     }
     let first_line = text.lines().next().unwrap_or("unknown").trim().to_string();
     let arch = detect_arch(&first_line).to_string();
@@ -287,7 +308,7 @@ mod tests {
     fn probe_answer(code: u32, answer: &'static str) -> Result<UnitProbeResult, String> {
         block_on(async {
             let (session, _) = connect(move |_| done(code, answer)).await;
-            probe_ssh_unit(&session, UnitFamily::Nbt).await
+            Ok(probe_ssh_unit(&session, UnitFamily::Nbt).await?)
         })
     }
 
