@@ -9,7 +9,7 @@
 use crate::core::logger::Logger;
 use crate::core::ssh::{posix_cksum, ExecOutput, SshAuth, SshSession};
 use std::future::Future;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const LOG_SOURCE: &str = "entrynav2";
@@ -25,6 +25,9 @@ const ANSWER: Duration = Duration::from_secs(20);
 const CONNECT: Duration = Duration::from_secs(60);
 /// How long a job without a known end may still run. The messages about a lost connection say the same.
 const LOST_JOB: Duration = Duration::from_secs(5 * 60);
+/// How long a head unit that took a restart may still be on its way down. Until then it can start a job and
+/// cut it off. The messages about the restart say the same.
+const GOING_DOWN: Duration = Duration::from_secs(3 * 60);
 
 const COMMON: &str = include_str!("entrynav2_scripts/common.sh");
 const LAUNCH: &str = include_str!("entrynav2_scripts/launch.sh");
@@ -98,46 +101,117 @@ pub fn came_to_its_end(out: &ExecOutput) -> bool {
     out.exit_code == 0 && out.stdout.lines().last().is_some_and(|l| l.trim() == "@@end")
 }
 
-/// What this app knows about its last job. The gateway can also reset a head unit that does not answer over
-/// SSH, and then nobody else can tell whether a job runs there.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum OwnJob {
-    None,
-    Followed,
-    LostAt(Instant),
+/// What this app does with the head unit. The gateway can also reset a head unit that does not answer over
+/// SSH, and then nobody else can tell whether a job runs there. Two calls from the window can overlap, so
+/// jobs and restarts are counted.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct OwnWork {
+    /// Jobs from the moment before they are started until this app saw their end or lost them.
+    pub jobs: usize,
+    /// A lost job may run until then.
+    pub lost_until: Option<Instant>,
+    /// Restarts that are being tried.
+    pub restarts: usize,
+    /// The head unit took a restart and may still be up until then.
+    pub going_down_until: Option<Instant>,
 }
 
-static OWN_JOB: Mutex<OwnJob> = Mutex::new(OwnJob::None);
+impl OwnWork {
+    pub const NONE: Self = Self { jobs: 0, lost_until: None, restarts: 0, going_down_until: None };
 
-fn set_own_job(job: OwnJob) {
-    *OWN_JOB.lock().unwrap_or_else(PoisonError::into_inner) = job;
+    fn allows_a_job(&self) -> Result<(), String> {
+        if self.restarts > 0 || is_ahead(self.going_down_until) {
+            return Err(UNIT_RESTARTS.into());
+        }
+        Ok(())
+    }
+}
+
+static OWN_WORK: Mutex<OwnWork> = Mutex::new(OwnWork::NONE);
+
+fn own_work() -> MutexGuard<'static, OwnWork> {
+    OWN_WORK.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn is_ahead(time: Option<Instant>) -> bool {
+    time.is_some_and(|t| Instant::now() < t)
 }
 
 /// Whether a job of this app may still change the head unit. `unit_says_no`: the head unit itself has just
 /// said that no job runs there. This settles it for a lost job, but not for one that is only starting.
 pub fn own_job_may_run(unit_says_no: bool) -> bool {
-    match *OWN_JOB.lock().unwrap_or_else(PoisonError::into_inner) {
-        OwnJob::None => false,
-        OwnJob::Followed => true,
-        OwnJob::LostAt(at) => !unit_says_no && at.elapsed() < LOST_JOB,
-    }
+    let own = own_work();
+    own.jobs > 0 || (!unit_says_no && is_ahead(own.lost_until))
 }
 
 /// A job from the moment before it is started. If nobody sees its end, it counts as lost.
-struct Following {
+pub(crate) struct Following {
     ended: bool,
+    /// The job that was lost before this one. It is over if this one ran: the head unit runs one at a time,
+    /// and only from the last staging folder.
+    settles: Option<Instant>,
 }
 
 impl Following {
-    fn start() -> Self {
-        set_own_job(OwnJob::Followed);
-        Self { ended: false }
+    /// Refuses while this app restarts the head unit. The other way round, see `Restarting::start`.
+    pub fn start() -> Result<Self, String> {
+        let mut own = own_work();
+        own.allows_a_job()?;
+        own.jobs += 1;
+        Ok(Self { ended: false, settles: own.lost_until })
     }
 }
 
 impl Drop for Following {
     fn drop(&mut self) {
-        set_own_job(if self.ended { OwnJob::None } else { OwnJob::LostAt(Instant::now()) });
+        let mut own = own_work();
+        own.jobs -= 1;
+        if !self.ended {
+            own.lost_until = Some(Instant::now() + LOST_JOB);
+        } else if own.lost_until == self.settles {
+            own.lost_until = None;
+        }
+    }
+}
+
+/// A restart from the moment before it is tried. No job of this app starts while this value exists, so it has
+/// to live as long as the restart can still be sent.
+pub struct Restarting {
+    /// The head unit took the restart, or may have.
+    pub taken: bool,
+}
+
+impl Restarting {
+    /// None if a job of this app runs.
+    pub fn start() -> Option<Self> {
+        let mut own = own_work();
+        if own.jobs > 0 {
+            return None;
+        }
+        own.restarts += 1;
+        Some(Self { taken: false })
+    }
+
+    /// Runs `gateway_reboot_hu`. Goes with it into its blocking task, which does not end when nobody waits for
+    /// it any more.
+    pub fn over_gateway(mut self, reset: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+        self.taken = true;
+        let result = reset();
+        // After any other error the request may have arrived.
+        self.taken = !result.as_ref().is_err_and(|e| {
+            e.starts_with("Cannot reach HSFZ gateway") || e.starts_with("Head unit refused reset")
+        });
+        result
+    }
+}
+
+impl Drop for Restarting {
+    fn drop(&mut self) {
+        let mut own = own_work();
+        own.restarts -= 1;
+        if self.taken {
+            own.going_down_until = Some(Instant::now() + GOING_DOWN);
+        }
     }
 }
 
@@ -150,9 +224,12 @@ pub struct Stage {
 }
 
 pub const BUSY: &str = "An installation is still running on the head unit. Wait a few minutes, then try again.";
+const UNIT_RESTARTS: &str = "Not started: this app is restarting the head unit. Nothing was changed on it. Wait 3 minutes, then try again.";
 
 /// Makes an empty staging folder.
 pub async fn new_stage(session: &SshSession) -> Result<Stage, String> {
+    // Said again in `Following::start`, which counts. Here it saves the upload.
+    own_work().allows_a_job()?;
     let id = format!(
         "{:x}-{:x}",
         std::process::id(),
@@ -274,13 +351,15 @@ async fn follow_job(
     vars.push(("JOB_CRC", posix_cksum(job.as_bytes()).to_string()));
     vars.push(("JOB_SIZE", job.len().to_string()));
     let mut started = false;
-    let mut following = Following::start();
+    let mut following = Following::start()?;
     match within(COMMAND, session.exec(&remote(LAUNCH, &vars), COMMAND)).await {
         Ok(o) if o.stdout.contains("@@started") => started = true,
         // Another job runs there, so this one stays "not ended" and nothing resets the unit under it.
         Ok(o) if o.stdout.contains("@@busy") => return Err(BUSY.into()),
         Ok(o) if o.stdout.contains("@@failed") => {
             following.ended = true;
+            // It never ran.
+            following.settles = None;
             return Err(format!(
                 "The installation could not be started: {} Nothing was changed on the head unit.",
                 o.stderr.trim()
@@ -381,14 +460,14 @@ async fn ask(link: &mut Option<SshSession>, auth: &SshAuth, poll: &str) -> Resul
     .await
 }
 
-/// Runs `test` while the app knows this about its last job. One test at a time.
+/// Runs `test` while the app does this. One test at a time.
 #[cfg(test)]
-pub(crate) fn with_own_job<T>(job: OwnJob, test: impl FnOnce() -> T) -> T {
+pub(crate) fn with_own_work<T>(own: OwnWork, test: impl FnOnce() -> T) -> T {
     static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
-    set_own_job(job);
+    *own_work() = own;
     let result = test();
-    set_own_job(OwnJob::None);
+    *own_work() = OwnWork::NONE;
     result
 }
 
@@ -442,7 +521,16 @@ mod tests {
     /// Runs a job on a unit that answers launch.sh with `launch` and poll.sh with `poll`. Returns the result,
     /// what the app thought of the job when it was asked for its state, and what it thinks afterwards.
     fn run(launch: fn() -> Vec<Step>, poll: &'static str) -> (Result<(), String>, Vec<bool>, bool, Seen) {
-        with_own_job(OwnJob::None, || {
+        run_while(OwnWork::NONE, launch, poll)
+    }
+
+    /// The same while the app already does something else.
+    fn run_while(
+        own: OwnWork,
+        launch: fn() -> Vec<Step>,
+        poll: &'static str,
+    ) -> (Result<(), String>, Vec<bool>, bool, Seen) {
+        with_own_work(own, || {
             block_on(async {
                 let sum = std::sync::Arc::new(Mutex::new(Vec::new()));
                 let known = sum.clone();
@@ -496,6 +584,105 @@ mod tests {
         assert_eq!((result, after), (Err(BUSY.into()), true));
         let (result, _, after, _) = run(|| vec![Step::Eof, Step::Close], "@@job none - -\n");
         assert!(result.unwrap_err().contains("not known whether") && after);
+    }
+
+    fn in_a_minute() -> Option<Instant> {
+        Some(Instant::now() + Duration::from_secs(60))
+    }
+
+    #[test]
+    fn no_job_starts_while_this_app_restarts_the_unit() {
+        let restarts = OwnWork { restarts: 1, ..OwnWork::NONE };
+        let goes_down = OwnWork { going_down_until: in_a_minute(), ..OwnWork::NONE };
+        for own in [restarts, goes_down] {
+            // The restart came after the staging folder was made: the folder goes, and no job counts as lost.
+            let (result, _, may_run, seen) = run_while(own, || done(0, "@@started\n"), "@@job ended 0 installed\n");
+            assert_eq!((result, may_run), (Err(UNIT_RESTARTS.into()), false));
+            let commands = seen.commands.lock().unwrap();
+            assert!(!commands.iter().any(|c| c.ends_with(&unix(LAUNCH))));
+            assert!(commands.last().unwrap().ends_with(&unix(CLEAR_STAGE)));
+
+            // Before that, nothing is sent at all.
+            with_own_work(own, || {
+                block_on(async {
+                    let (session, seen) = connect(|_| done(0, "@@end\n")).await;
+                    assert_eq!(new_stage(&session).await.map(|_| ()), Err(UNIT_RESTARTS.into()));
+                    assert!(seen.commands.lock().unwrap().is_empty());
+                })
+            });
+        }
+        let is_up_again = OwnWork { going_down_until: Some(Instant::now()), ..OwnWork::NONE };
+        assert_eq!(run_while(is_up_again, || done(0, "@@started\n"), "@@job ended 0 installed\n").0, Ok(()));
+    }
+
+    #[test]
+    fn a_restart_and_a_job_shut_each_other_out() {
+        let may_start = || Following::start().map(|mut job| job.ended = true).is_ok();
+        with_own_work(OwnWork::NONE, || {
+            let job = Following::start().unwrap();
+            assert!(Restarting::start().is_none());
+            drop(job);
+            // A lost job does not keep a restart from being tried: the head unit can be asked for it.
+            let (first, second) = (Restarting::start().unwrap(), Restarting::start().unwrap());
+            assert!(!may_start());
+            drop(first);
+            assert!(!may_start());
+            // Given up before anything was sent.
+            drop(second);
+            assert!(may_start());
+        });
+    }
+
+    #[test]
+    fn a_reset_that_may_have_arrived_keeps_jobs_away_for_a_while() {
+        for (answer, arrived) in [
+            (Ok(()), true),
+            (Err("HSFZ write error: broken pipe"), true),
+            (Err("Timed out waiting for HSFZ gateway response"), true),
+            (Err("Cannot reach HSFZ gateway 169.254.1.1:6801 (timed out)"), false),
+            (Err("Head unit refused reset (UDS NRC 0x22)"), false),
+        ] {
+            with_own_work(OwnWork::NONE, || {
+                let answer = answer.map_err(String::from);
+                let result = Restarting::start().unwrap().over_gateway(|| {
+                    assert!(Following::start().is_err());
+                    answer.clone()
+                });
+                assert_eq!(result, answer);
+                assert_eq!(Following::start().is_err(), arrived, "{answer:?}");
+            });
+        }
+        let ends = || own_work().going_down_until.is_some_and(|t| t <= Instant::now() + GOING_DOWN);
+        with_own_work(OwnWork::NONE, || {
+            let _ = std::panic::catch_unwind(|| Restarting::start().unwrap().over_gateway(|| panic!("in the task")));
+            assert!(own_work().restarts == 0 && ends());
+        });
+    }
+
+    #[test]
+    fn the_end_of_one_job_says_nothing_about_another() {
+        let ends = |mut job: Following| job.ended = true;
+        with_own_work(OwnWork::NONE, || {
+            let (first, second) = (Following::start().unwrap(), Following::start().unwrap());
+            ends(first);
+            assert!(own_job_may_run(true));
+            ends(second);
+            assert!(!own_job_may_run(false));
+
+            // Lost after the other one started, so that one does not settle it.
+            let (first, second) = (Following::start().unwrap(), Following::start().unwrap());
+            drop(second);
+            assert!(own_job_may_run(true));
+            ends(first);
+            assert!(own_job_may_run(false) && !own_job_may_run(true));
+            // The next one ran, so the lost one is over.
+            ends(Following::start().unwrap());
+            assert!(!own_job_may_run(false));
+        });
+        // One that never ran settles nothing.
+        let lost = OwnWork { lost_until: in_a_minute(), ..OwnWork::NONE };
+        assert!(run_while(lost, || done(1, "@@failed\n"), "").2);
+        assert!(!run_while(lost, || done(0, "@@started\n"), "@@job ended 0 installed\n").2);
     }
 
     #[test]
@@ -575,10 +762,13 @@ mod tests {
         release_without_service_and_rule
         links_among_the_settings_lead_nowhere
         backup_that_is_a_link_is_refused
+        data_folders_that_are_links_are_refused
         only_one_of_many_starters_gets_the_lock
         old_locks_do_not_block
         a_job_of_the_other_app_keeps_the_lock
         a_lock_that_cannot_work_is_refused
+        a_lock_without_room_is_not_a_running_job
+        a_number_that_another_program_has_now
         a_command_killed_in_the_lock_does_not_block
         a_command_killed_later_does_not_block
         a_job_killed_at_its_start_does_not_block

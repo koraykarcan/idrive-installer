@@ -45,6 +45,31 @@ const cases = [
     "hazırlanamadı (/tmp/carplay-stage)",
     "/tmp/carplay-installer.lock",
   ],
+  [
+    "Failed to prepare staging directory /tmp/carplay-stage: sh: write error: No space left on device\nThe lock /tmp/carplay-installer.lock cannot be written. /tmp may be full. Restart the head unit.",
+    "kilidi (/tmp/carplay-installer.lock) yazılamıyor",
+    "/tmp dolu olabilir",
+    "hiçbir şey değiştirilmedi",
+  ],
+  [
+    "The installation could not be started: The lock /tmp/carplay-installer.lock cannot be written. /tmp may be full. Restart the head unit. Nothing was changed on the head unit.",
+    "kilidi (/tmp/carplay-installer.lock) yazılamıyor",
+  ],
+  [
+    "Not started: this app is restarting the head unit. Nothing was changed on it. Wait 3 minutes, then try again.",
+    "Başlatılmadı",
+    "hiçbir şey değiştirilmedi",
+    "3 dakika",
+  ],
+  [
+    "Dry run failed (exit 1): uninstall.sh: refused, nothing was changed: /var/local/data/CarPlay is a link. Nothing was changed.",
+    "ünitedeki /var/local/data/CarPlay bir bağlantı",
+    "hiçbir şey değiştirilmedi",
+  ],
+  [
+    "The operation failed. Nothing was changed on the head unit. (ERROR: refused, nothing was changed: /var/local/data/CarPlay/.install-backup is a link)",
+    "ünitedeki /var/local/data/CarPlay/.install-backup bir bağlantı",
+  ],
   ["Dry run failed (exit 0): the head unit did not report its end. Nothing was changed.", "Deneme çalıştırması başarısız oldu (0)"],
   [
     "Not restarted: the head unit is still installing or removing a package. Wait a few minutes, then try again.",

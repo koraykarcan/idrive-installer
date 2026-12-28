@@ -69,6 +69,7 @@ function sampleOf(pattern) {
 // Here a special case stands before the general text for the same start.
 const WITH_SPECIAL_CASES = [
   "HOST_KEY_MISMATCH: ",
+  "Failed to prepare staging directory ",
   "Unsupported CIC DSP image for this AAPlugin release.",
   "Android Auto installation failed.",
 ];
@@ -86,5 +87,12 @@ test("no message has two translations", () => {
 
 test("a changed host key is recognised in the message of the Rust side", () => {
   assert.ok(isHostKeyMismatchError(HOST_KEY_MISMATCH));
-  assert.ok(!isHostKeyMismatchError("SSH handshake timed out"));
+  // The text of a head unit must not look like a changed key.
+  for (const other of [
+    "SSH handshake timed out",
+    "Remote mkdir/cat failed (exit 1) for /tmp/x: host key fingerprint tofu",
+    `Installer failed (exit 1): ${HOST_KEY_MISMATCH}`,
+  ]) {
+    assert.ok(!isHostKeyMismatchError(other), other);
+  }
 });

@@ -274,6 +274,12 @@ verify_install() {
 
 prepare() {
     step backup running
+    # Everything below would read, write and remove in another place. No release makes links of these.
+    for l in "$DATA" "$BACKUP"; do
+        [ -L "$l" ] || continue
+        echo "ERROR: refused, nothing was changed: $l is a link"
+        finish 1 unchanged
+    done
     HAD_INSTALL=0
     have_install && HAD_INSTALL=1
     if ! cp "$STAGE/uninstall.sh" "$JOB/uninstall.sh" || ! snapshot_settings || ! save_rollback; then
