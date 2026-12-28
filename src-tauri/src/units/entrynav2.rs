@@ -17,7 +17,8 @@ use crate::units::entrynav2_job::{
     BUSY, DRYRUN, STAGE,
 };
 use crate::units::{
-    parse_df_avail_kb, probe_ssh_unit, safe_segment, OperationResult, SshConnectionParams,
+    complete_answer, parse_df_avail_kb, probe_ssh_unit, safe_segment, OperationResult, SshConnectionParams,
+    ANSWER_END,
 };
 use std::collections::HashMap;
 use std::path::Path;
@@ -600,20 +601,8 @@ async fn stage_aa(
         format!("Staged {stage_oks}/{} files verified on head unit.", validated.expected_installed.len()),
     );
 
-    // Dynamic loader symbol & library check (does not execute binaries)
     logger.info(LOG_SOURCE, "Checking ARM dynamic loader libraries and symbols...");
-    let loader_cmd = format!(
-        "cd '{STAGE}' && for f in opt/aa/entry-aad opt/aa/aa-supervisor opt/hmi/data/ro/Plugins/EntryAad/libEntryAad.so; do \
-         LD_TRACE_LOADED_OBJECTS=1 LD_WARN=yes LD_BIND_NOW=yes LD_LIBRARY_PATH={ENTRYNAV2_LIBS} /lib/ld-linux-armhf.so.3 ./$f 2>&1 | \
-         grep -E 'not found|undefined symbol|not defined in file'; done; true"
-    );
-    let loader_out = session.exec(&loader_cmd, Duration::from_secs(30)).await?;
-    if !loader_out.stdout.trim().is_empty() {
-        return Err(format!(
-            "This head unit lacks required libraries/symbols; nothing was installed:\n{}",
-            loader_out.stdout.trim()
-        ));
-    }
+    check_loader(session).await?;
     logger.success(LOG_SOURCE, "Dynamic loader library and symbol check passed.");
 
     // Upstream compatibility check (read-only rehearsal)
@@ -723,13 +712,26 @@ async fn uninstall_aa(
     })
 }
 
+/// Asks the dynamic loader for missing libraries and symbols. It does not run the programs. No output means
+/// that nothing is missing, so the answer must be complete.
+async fn check_loader(session: &SshSession) -> Result<(), String> {
+    let command = format!(
+        "cd '{STAGE}' || exit 1; for f in opt/aa/entry-aad opt/aa/aa-supervisor opt/hmi/data/ro/Plugins/EntryAad/libEntryAad.so; do \
+         LD_TRACE_LOADED_OBJECTS=1 LD_WARN=yes LD_BIND_NOW=yes LD_LIBRARY_PATH={ENTRYNAV2_LIBS} /lib/ld-linux-armhf.so.3 ./$f 2>&1 | \
+         grep -E 'not found|undefined symbol|not defined in file'; done; echo {ANSWER_END}"
+    );
+    let out = complete_answer(session.exec(&command, Duration::from_secs(30)).await?)?.stdout;
+    let missing = out.trim_end().trim_end_matches(ANSWER_END).trim();
+    if missing.is_empty() {
+        return Ok(());
+    }
+    Err(format!("This head unit lacks required libraries/symbols; nothing was installed:\n{missing}"))
+}
+
 async fn aa_is_running(session: &SshSession) -> Result<bool, String> {
-    let out = session
-        .exec(
-            "pidof entry-aad aa-supervisor >/dev/null 2>&1 && echo EN_RUNNING",
-            Duration::from_secs(10),
-        )
-        .await?;
+    let command =
+        format!("pidof entry-aad aa-supervisor >/dev/null 2>&1 && echo EN_RUNNING; echo {ANSWER_END}");
+    let out = complete_answer(session.exec(&command, Duration::from_secs(10)).await?)?;
     Ok(out.stdout.contains("EN_RUNNING"))
 }
 
@@ -1302,6 +1304,38 @@ mod tests {
             assert!(error.starts_with(&format!("Dry run failed (exit {code}): ")), "{error}");
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_missing_answer_does_not_pass_the_android_auto_checks() {
+        let check = |code, answer: &'static str| {
+            block_on(async {
+                let (session, _) = connect(move |_| done(code, answer)).await;
+                (aa_is_running(&session).await, check_loader(&session).await)
+            })
+        };
+        assert_eq!(check(0, "IDI_ANSWER_END\n"), (Ok(false), Ok(())));
+        assert_eq!(check(0, "EN_RUNNING\nIDI_ANSWER_END\n").0, Ok(true));
+        let missing = check(0, "libx.so => not found\nIDI_ANSWER_END\n").1.unwrap_err();
+        assert!(missing.ends_with("nothing was installed:\nlibx.so => not found"), "{missing}");
+        // The shell on the unit was killed, or could not begin.
+        for (code, cut) in [(128, ""), (0, ""), (143, "IDI_ANSWER_END\n")] {
+            let (running, loader) = check(code, cut);
+            for error in [running.unwrap_err(), loader.unwrap_err()] {
+                assert!(error.starts_with("The head unit gave no complete answer"), "{error}");
+            }
+        }
+    }
+
+    /// Runs the check on this computer, where nothing is staged.
+    #[cfg(unix)]
+    #[test]
+    fn the_loader_check_does_not_pass_without_the_staged_files() {
+        block_on(async {
+            let (session, _) = connect(crate::core::ssh::fake::run_here).await;
+            let error = check_loader(&session).await.unwrap_err();
+            assert!(error.starts_with("The head unit gave no complete answer (exit 1)"), "{error}");
+        });
     }
 
     #[test]
