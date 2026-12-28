@@ -33,6 +33,33 @@ their SHA-256 digests before installation. Each package remains under its own li
 - **CIC HIGH Apple CarPlay (CPPlugin)**: bmw-cic-mmi contributors —
   <https://github.com/wdijahah/bmw-cic-mmi>
 
+## Bundled Scripts
+
+These shell scripts are part of this application. It sends them to an EntryNav2 head unit and runs
+them there. They come from [`oguzkarcan/EntryNav2-CarPlay`](https://github.com/oguzkarcan/EntryNav2-CarPlay)
+(© Oğuz Karcan, GPL-3.0) and were changed for `idrive-installer` in December 2026. They are in
+`src-tauri/src/units/entrynav2_scripts/`.
+
+| Script | Source in EntryNav2-CarPlay |
+|---|---|
+| `common.sh`, `dryrun.sh`, `job.sh`, `launch.sh`, `poll.sh`, `stage.sh` (was `space.sh`) | `desktop/internal/unit/scripts/` |
+| `uninstall.sh` | `deploy/uninstall.sh` in the release archive v0.4.3 |
+
+Changes:
+
+- `common.sh`: a lock that names its owner from the first moment and is taken over safely when its
+  owner is gone.
+- `launch.sh`: reads the job from the staging folder and checks its length and checksum.
+- `stage.sh`: makes the staging folder for root only, never while a job runs, and counts the space on
+  each partition.
+- `job.sh`: also copies and removes Android Auto; removes every changed file before it puts the old
+  version back; leaves no private copies after an unexpected end; no `mount` or `udevadm` in tests.
+- `dryrun.sh`, `job.sh`: use the bundled `uninstall.sh` in place of the copy on the head unit.
+- `uninstall.sh`: refuses paths in the manifest that `install.sh` cannot have written, and removes the
+  manifest before the backup files.
+
+`unstage.sh` and the scripts in `tests/` belong to `idrive-installer`.
+
 ## External SSH Unlock Tools (Downloaded on Demand, Not Bundled)
 
 - **Bavarian SSH Client**: <https://ssh.bavarian-aa.uk/> (Freeware, non-commercial; opens temporary SSH on NBT EVO until reboot).
