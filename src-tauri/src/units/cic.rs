@@ -571,7 +571,7 @@ fn is_root_log_filename(name: &str) -> bool {
 
 fn is_cic_log_dir(name: &str) -> bool {
     let upper = name.to_ascii_uppercase();
-    matches!(upper.as_str(), "AALOGS" | "CPLOGS" | "CPLRECOVERY")
+    matches!(upper.as_str(), "AALOGS" | "CPLOGS" | "CPLRECOVERY" | "UNINSTALL")
 }
 
 fn read_truncated_utf8(path: &Path) -> Result<String, String> {
@@ -592,127 +592,224 @@ fn read_truncated_utf8(path: &Path) -> Result<String, String> {
     Ok(text)
 }
 
+fn has_line(text: &str, prefix: &str) -> bool {
+    text.lines().any(|l| l.trim_start().starts_with(prefix))
+}
+
+/// The knob menu of the current CarPlay package writes `INSTALL.TXT` anew at each run. It says what
+/// was chosen; the plugins' own reports stay on the stick from earlier runs.
+fn menu_choice(reports: &BTreeMap<String, String>) -> &str {
+    reports
+        .get("INSTALL.TXT")
+        .and_then(|menu| menu.lines().find_map(|l| l.trim().strip_prefix("CHOICE ")))
+        .unwrap_or("")
+}
+
+fn carplay_recovery_summary(rec: &str) -> String {
+    // This report is appended to, so only its last run counts.
+    let rec = rec.rsplit("=== CarPlay recovery").next().unwrap_or(rec);
+    if has_line(rec, "REMOVE_FAILED")
+        || has_line(rec, "CPL_PLUGIN_REMOVE_FAILED")
+        || has_line(rec, "REMOUNT_RW_FAIL")
+        || has_line(rec, "HDD_DIR_REMOVE_FAILED")
+    {
+        "CarPlay was not fully removed. Plug the recovery stick in once more or try another USB stick (USB 2.0, <= 32 GB).".to_string()
+    } else if has_line(rec, "NOTHING_TO_REMOVE") || has_line(rec, "ALREADY_CLEAN") {
+        "CarPlay was not installed on this CIC: nothing to remove.".to_string()
+    } else {
+        "CarPlay removed. The CIC restarted and your coding remains intact.".to_string()
+    }
+}
+
+fn carplay_install_summary(cpl: &str) -> String {
+    if has_line(cpl, "DSP_PATCH_FAILED_UNKNOWN_DSP_IMAGE") {
+        "Unsupported CIC software version for this CarPlay release. Nothing was broken.".to_string()
+    } else if has_line(cpl, "CPL_PLUGIN_NO_SPACE") {
+        "Insufficient free space on the CIC for CPPlugin.".to_string()
+    } else if [
+        "NO_HELPER",
+        "HELPER_BAD",
+        "CPL_REMOUNT_RW_FAIL_NO_CHANGE",
+        "CPL_NO_PAYLOAD",
+        "CP_FAIL",
+        "VERIFY_FAIL",
+        "MV_FAIL",
+        "FINAL_FAIL",
+        "CPL_INSTALL_STOPPED",
+        "CPL_PLUGIN_WRITE_FAILED",
+        "CPL_NO_HDD_DIR",
+    ]
+    .iter()
+    .any(|w| has_line(cpl, w))
+    {
+        "CarPlay installation stopped partway through. Remake the stick and try again (or try another USB 2.0 stick <= 32 GB).".to_string()
+    } else if has_line(cpl, "WARNING no MFI") {
+        "CarPlay installed without MFi identity files: iPhone will not connect until certificate.p7b and identity.pk8 are installed.".to_string()
+    } else if has_line(cpl, "INSTALLED_REBOOTING")
+        || has_line(cpl, "INSTALLED_REBOOT_DEFERRED")
+        || has_line(cpl, "UP_TO_DATE_NO_REBOOT")
+    {
+        "CarPlay is installed. Connect iPhone to the glovebox USB port and open CD/Multimedia > CarPlay > Connect (requires REMOTE_HMI = aktiv).".to_string()
+    } else {
+        "CarPlay installer did not finish (ignition off or stick pulled too early?).".to_string()
+    }
+}
+
+fn carplay_summary(reports: &BTreeMap<String, String>) -> Option<String> {
+    if let Some(rec) = reports.get("CPLRECOVERY.TXT") {
+        return Some(carplay_recovery_summary(rec));
+    }
+    let menu = reports.get("INSTALL.TXT").map(String::as_str).unwrap_or("");
+    let screen = reports.get("INSTMENU.TXT").map(String::as_str).unwrap_or("");
+    let choice = menu_choice(reports);
+    if choice == "uncpl" {
+        return Some(if has_line(menu, "UNINSTALLED cpl") {
+            "CarPlay removed via the CIC menu. Your coding remains intact.".into()
+        } else if has_line(menu, "UNINSTALL_FAILED") {
+            "CarPlay was not fully removed via the CIC menu. Use the CarPlay recovery stick.".into()
+        } else {
+            "The CarPlay removal did not finish (ignition off or stick pulled too early?).".into()
+        });
+    }
+    if let Some(cpl) = reports.get("CPLINSTALL.TXT") {
+        return Some(
+            if matches!(choice, "cpl" | "both")
+                && screen.contains("support: CIC Unsupported")
+                && has_line(menu, "INSTALLED_REBOOTING")
+            {
+                "Installed, but REMOTE_HMI = aktiv coding appears missing on the CIC.".into()
+            } else {
+                carplay_install_summary(cpl)
+            },
+        );
+    }
+    if menu.is_empty() || matches!(choice, "aa" | "unaa") {
+        None
+    } else if screen.contains("CarPlay has no profile") {
+        Some("Unsupported CIC software version: the CIC menu offered no CarPlay install. Nothing was changed.".into())
+    } else {
+        Some("CIC install menu ran, but Install CarPlay was not completed. Plug the stick into the glovebox USB port and select Install CarPlay.".into())
+    }
+}
+
+fn aa_uninstall_summary(un: &str) -> String {
+    if ["PLUGIN_REMOVE_FAILED", "ALT_REMOVE_FAILED", "HDD_REMOVE_FAILED", "REMOUNT_RW_FAIL"]
+        .iter()
+        .any(|w| has_line(un, w))
+    {
+        "Android Auto was not fully removed. Plug the removal stick in once more.".to_string()
+    } else if has_line(un, "NOTHING_TO_REMOVE") {
+        "Android Auto was not installed on this CIC: nothing to remove.".to_string()
+    } else if has_line(un, "UNINSTALLED_REBOOTING") {
+        "Android Auto removed. The CIC restarted.".to_string()
+    } else {
+        "The Android Auto removal did not finish (ignition off or stick pulled too early?).".to_string()
+    }
+}
+
+fn aa_install_summary(aa: &str) -> String {
+    let rollback = if has_line(aa, "ROLLBACK_OK") {
+        " The installer rolled back all changes."
+    } else {
+        ""
+    };
+    if aa.contains("HmiMain distinto") {
+        "Unsupported CIC software (not C1A / C16A): Android Auto was not installed and nothing was changed.".to_string()
+    } else if has_line(aa, "DSP_PATCH_FAILED_UNKNOWN_DSP_IMAGE") {
+        format!("Unsupported CIC DSP image for this AAPlugin release.{rollback}")
+    } else if has_line(aa, "INSTALL_ERROR") {
+        format!("Android Auto installation failed.{rollback} Remake the stick and try again.")
+    } else if has_line(aa, "REMOTE_HMI=nicht") {
+        "Android Auto installed, but REMOTE_HMI = aktiv coding is missing in CIC / HU_CIC.".to_string()
+    } else if has_line(aa, "RESULT OK") {
+        "Android Auto is installed. Connect your phone via data cable and open Multimedia > Android Auto.".to_string()
+    } else {
+        "CIC ran the Android Auto installer. Inspect AAINSTALL.TXT below for details.".to_string()
+    }
+}
+
+fn android_auto_summary(reports: &BTreeMap<String, String>) -> Option<String> {
+    if menu_choice(reports) == "unaa" {
+        let menu = reports.get("INSTALL.TXT").map(String::as_str).unwrap_or("");
+        return Some(if has_line(menu, "UNINSTALLED aa") {
+            "Android Auto removed. The CIC restarted.".into()
+        } else if has_line(menu, "UNINSTALL_FAILED") {
+            "Android Auto was not fully removed. Plug the removal stick in once more.".into()
+        } else {
+            "The Android Auto removal did not finish (ignition off or stick pulled too early?).".into()
+        });
+    }
+    reports
+        .get("AAUNINSTALL.TXT")
+        .map(|un| aa_uninstall_summary(un))
+        .or_else(|| reports.get("AAINSTALL.TXT").map(|aa| aa_install_summary(aa)))
+}
+
+/// One line for CarPlay, one for Android Auto, then notes.
 fn summarize_cic_reports(
-    reports_upper: &BTreeMap<String, String>,
+    reports: &BTreeMap<String, String>,
     total_logs: usize,
     has_cicver: bool,
     has_aadump: bool,
 ) -> String {
-    let has_line = |text: &str, prefix: &str| {
-        text.lines()
-            .any(|l| l.trim_start().starts_with(prefix))
-    };
-
-    let mut summary = if let Some(rec) = reports_upper.get("CPLRECOVERY.TXT") {
-        if has_line(rec, "REMOVE_FAILED")
-            || has_line(rec, "CPL_PLUGIN_REMOVE_FAILED")
-            || has_line(rec, "REMOUNT_RW_FAIL")
-            || has_line(rec, "HDD_DIR_REMOVE_FAILED")
-        {
-            "CarPlay was not fully removed. Plug the recovery stick in once more or try another USB stick (USB 2.0, <= 32 GB).".to_string()
-        } else if has_line(rec, "NOTHING_TO_REMOVE") || has_line(rec, "ALREADY_CLEAN") {
-            "CarPlay was not installed on this CIC: nothing to remove.".to_string()
+    let mut lines: Vec<String> = [carplay_summary(reports), android_auto_summary(reports)]
+        .into_iter()
+        .flatten()
+        .collect();
+    if lines.is_empty() {
+        lines.push(if total_logs > 0 {
+            format!("Found {total_logs} log/text file(s) on the USB stick. Inspect the logs below.")
         } else {
-            "CarPlay removed. The CIC restarted and your coding remains intact.".to_string()
-        }
-    } else if let Some(cpl) = reports_upper.get("CPLINSTALL.TXT") {
-        if has_line(cpl, "DSP_PATCH_FAILED_UNKNOWN_DSP_IMAGE") {
-            "Unsupported CIC software version for this CarPlay release. Nothing was broken.".to_string()
-        } else if has_line(cpl, "CPL_PLUGIN_NO_SPACE") {
-            "Insufficient free space on the CIC for CPPlugin.".to_string()
-        } else if [
-            "NO_HELPER",
-            "HELPER_BAD",
-            "CPL_REMOUNT_RW_FAIL_NO_CHANGE",
-            "CPL_NO_PAYLOAD",
-            "CP_FAIL",
-            "VERIFY_FAIL",
-            "MV_FAIL",
-            "FINAL_FAIL",
-            "CPL_INSTALL_STOPPED",
-            "CPL_PLUGIN_WRITE_FAILED",
-            "CPL_NO_HDD_DIR",
-        ]
-        .iter()
-        .any(|w| has_line(cpl, w))
-        {
-            "CarPlay installation stopped partway through. Remake the stick and try again (or try another USB 2.0 stick <= 32 GB).".to_string()
-        } else if has_line(cpl, "WARNING no MFI") {
-            "CarPlay installed without MFi identity files: iPhone will not connect until certificate.p7b and identity.pk8 are installed.".to_string()
-        } else if has_line(cpl, "INSTALLED_REBOOTING")
-            || has_line(cpl, "INSTALLED_REBOOT_DEFERRED")
-            || has_line(cpl, "UP_TO_DATE_NO_REBOOT")
-        {
-            "CarPlay is installed. Connect iPhone to the glovebox USB port and open CD/Multimedia > CarPlay > Connect (requires REMOTE_HMI = aktiv).".to_string()
-        } else {
-            "CarPlay installer did not finish (ignition off or stick pulled too early?).".to_string()
-        }
-    } else if let Some(menu) = reports_upper.get("INSTALL.TXT") {
-        let screen = reports_upper
-            .get("INSTMENU.TXT")
-            .map(String::as_str)
-            .unwrap_or("");
-        if has_line(menu, "UNINSTALL_FAILED") {
-            "CarPlay was not fully removed via the CIC menu. Use the CarPlay recovery stick.".to_string()
-        } else if has_line(menu, "UNINSTALLED cpl") {
-            "CarPlay removed via the CIC menu. Your coding remains intact.".to_string()
-        } else if screen.contains("CarPlay has no profile") {
-            "Unsupported CIC software version: the CIC menu offered no CarPlay install. Nothing was changed.".to_string()
-        } else if (has_line(menu, "CHOICE cpl") || has_line(menu, "CHOICE both"))
-            && screen.contains("support: CIC Unsupported")
-            && has_line(menu, "INSTALLED_REBOOTING")
-        {
-            "Installed, but REMOTE_HMI = aktiv coding appears missing on the CIC.".to_string()
-        } else {
-            "CIC install menu ran, but Install CarPlay was not completed. Plug the stick into the glovebox USB port and select Install CarPlay.".to_string()
-        }
-    } else if let Some(un) = reports_upper.get("AAUNINSTALL.TXT") {
-        if ["PLUGIN_REMOVE_FAILED", "ALT_REMOVE_FAILED", "HDD_REMOVE_FAILED", "REMOUNT_RW_FAIL"]
-            .iter()
-            .any(|w| has_line(un, w))
-        {
-            "Android Auto was not fully removed. Plug the removal stick in once more.".to_string()
-        } else if has_line(un, "NOTHING_TO_REMOVE") {
-            "Android Auto was not installed on this CIC: nothing to remove.".to_string()
-        } else if has_line(un, "UNINSTALLED_REBOOTING") {
-            "Android Auto removed. The CIC restarted.".to_string()
-        } else {
-            "The Android Auto removal did not finish (ignition off or stick pulled too early?).".to_string()
-        }
-    } else if let Some(aa) = reports_upper.get("AAINSTALL.TXT") {
-        let rollback = if has_line(aa, "ROLLBACK_OK") {
-            " The installer rolled back all changes."
-        } else {
-            ""
-        };
-        if aa.contains("HmiMain distinto") {
-            "Unsupported CIC software (not C1A / C16A): Android Auto was not installed and nothing was changed.".to_string()
-        } else if has_line(aa, "DSP_PATCH_FAILED_UNKNOWN_DSP_IMAGE") {
-            format!("Unsupported CIC DSP image for this AAPlugin release.{rollback}")
-        } else if has_line(aa, "INSTALL_ERROR") {
-            format!("Android Auto installation failed.{rollback} Remake the stick and try again.")
-        } else if has_line(aa, "REMOTE_HMI=nicht") {
-            "Android Auto installed, but REMOTE_HMI = aktiv coding is missing in CIC / HU_CIC.".to_string()
-        } else if has_line(aa, "RESULT OK") {
-            "Android Auto is installed. Connect your phone via data cable and open Multimedia > Android Auto.".to_string()
-        } else {
-            "CIC ran the Android Auto installer. Inspect AAINSTALL.TXT below for details.".to_string()
-        }
-    } else if total_logs > 0 {
-        format!("Found {total_logs} log/text file(s) on the USB stick. Inspect the logs below.")
-    } else {
-        "No CIC install logs found on this USB stick yet. Plug the stick into the car after CIC finishes booting and wait for the automatic restart.".to_string()
-    };
-
+            "No CIC install logs found on this USB stick yet. Plug the stick into the car after CIC finishes booting and wait for the automatic restart.".into()
+        });
+    }
     if has_cicver {
-        summary.push_str(
-            " Note: CICVER dump folder detected — never share fs0.img publicly as it contains car-specific data.",
+        lines.push(
+            "Note: CICVER dump folder detected — never share fs0.img publicly as it contains car-specific data.".into(),
         );
     } else if has_aadump {
-        summary.push_str(" Note: AADUMP folder detected (CIC software dump for unsupported version).");
+        lines.push("Note: AADUMP folder detected (CIC software dump for unsupported version).".into());
     }
+    lines.join("\n")
+}
 
-    summary
+/// The files of a log folder. Upstream numbers a folder per run (`CPLOGS/1`, `CPLOGS/2`, ...): of
+/// these only the newest is read. `UNINSTALL` has one folder per plugin.
+fn log_dir_files(dir: &Path) -> Vec<(String, PathBuf)> {
+    let list = |dir: &Path| -> Vec<(String, PathBuf, bool)> {
+        let mut found: Vec<_> = fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| {
+                let kind = e.file_type().ok()?;
+                (kind.is_file() || kind.is_dir())
+                    .then(|| (e.file_name().to_string_lossy().into_owned(), e.path(), kind.is_dir()))
+            })
+            .collect();
+        found.sort();
+        found
+    };
+    let entries = list(dir);
+    let newest = entries
+        .iter()
+        .filter(|(_, _, is_dir)| *is_dir)
+        .filter_map(|(name, _, _)| name.parse::<u32>().ok())
+        .max();
+    let mut files = Vec::new();
+    for (name, path, is_dir) in entries {
+        if !is_dir {
+            files.push((name, path));
+        } else if name.parse::<u32>().map_or(true, |n| Some(n) == newest) {
+            files.extend(
+                list(&path)
+                    .into_iter()
+                    .filter(|(_, _, is_dir)| !is_dir)
+                    .map(|(file, path, _)| (format!("{name}/{file}"), path)),
+            );
+        }
+    }
+    files
 }
 
 /// Reads install reports and log files written back by the CIC head unit onto `usb_mount`.
@@ -744,7 +841,11 @@ pub fn read_cic_usb_logs(usb_mount: &Path, logger: &Logger) -> Result<CicStickRe
     let top_entries = fs::read_dir(&usb_root_canon)
         .map_err(|e| format!("Cannot read directory {}: {e}", usb_mount.display()))?;
 
-    for entry in top_entries.flatten() {
+    // Reports first: the logs must not use up the file limit before them.
+    let mut top_entries: Vec<_> = top_entries.flatten().collect();
+    top_entries.sort_by_key(|e| (e.path().is_dir(), e.file_name()));
+
+    for entry in top_entries {
         if collected.len() >= MAX_LOG_FILES {
             break;
         }
@@ -774,25 +875,17 @@ pub fn read_cic_usb_logs(usb_mount: &Path, logger: &Logger) -> Result<CicStickRe
                     .map(|mut it| it.next().is_some())
                     .unwrap_or(false);
             } else if is_cic_log_dir(&name) {
-                if let Ok(sub_entries) = fs::read_dir(&path) {
-                    for sub in sub_entries.flatten() {
-                        if collected.len() >= MAX_LOG_FILES {
-                            break;
+                for (sub_name, sub_path) in log_dir_files(&path) {
+                    if collected.len() >= MAX_LOG_FILES {
+                        break;
+                    }
+                    let rel = format!("{name}/{sub_name}");
+                    match read_truncated_utf8(&sub_path) {
+                        Ok(content) => {
+                            collected.insert(rel, content);
                         }
-                        let sub_path = sub.path();
-                        match fs::symlink_metadata(&sub_path) {
-                            Ok(m) if m.is_file() && !m.file_type().is_symlink() => {}
-                            _ => continue,
-                        }
-                        let sub_name = sub.file_name().to_string_lossy().into_owned();
-                        let rel = format!("{name}/{sub_name}");
-                        match read_truncated_utf8(&sub_path) {
-                            Ok(content) => {
-                                collected.insert(rel, content);
-                            }
-                            Err(e) => {
-                                logger.warn(LOG_SOURCE, format!("Skipping unreadable log {rel}: {e}"))
-                            }
+                        Err(e) => {
+                            logger.warn(LOG_SOURCE, format!("Skipping unreadable log {rel}: {e}"))
                         }
                     }
                 }
@@ -800,16 +893,34 @@ pub fn read_cic_usb_logs(usb_mount: &Path, logger: &Logger) -> Result<CicStickRe
         }
     }
 
-    // A stick used for both: only the later of the two Android Auto reports counts.
+    // A stick can carry reports of several runs. Drop those that a later one makes out of date. Equal
+    // times say nothing: a CIC without a set clock writes them.
     let modified = |name: &str| {
+        reports_upper.keys().find(|k| *k == name)?;
         fs::metadata(usb_root_canon.join(name))
             .and_then(|m| m.modified())
             .ok()
     };
-    if reports_upper.contains_key("AAINSTALL.TXT")
-        && modified("AAINSTALL.TXT") > modified("AAUNINSTALL.TXT")
+    let later = |a: &str, b: &str| matches!((modified(a), modified(b)), (Some(a), Some(b)) if a > b);
+    let choice = menu_choice(&reports_upper).to_string();
+    let mut outdated: Vec<&str> = Vec::new();
+    if later("AAINSTALL.TXT", "AAUNINSTALL.TXT") {
+        outdated.push("AAUNINSTALL.TXT");
+    }
+    if later("CPLINSTALL.TXT", "CPLRECOVERY.TXT")
+        || (matches!(choice.as_str(), "cpl" | "both" | "uncpl") && later("INSTALL.TXT", "CPLRECOVERY.TXT"))
     {
-        reports_upper.remove("AAUNINSTALL.TXT");
+        outdated.push("CPLRECOVERY.TXT");
+    }
+    // An installation without the menu after a removal with it.
+    if (choice == "uncpl" && later("CPLINSTALL.TXT", "INSTALL.TXT"))
+        || (choice == "unaa"
+            && (later("AAINSTALL.TXT", "INSTALL.TXT") || later("AAUNINSTALL.TXT", "INSTALL.TXT")))
+    {
+        outdated.push("INSTALL.TXT");
+    }
+    for name in outdated {
+        reports_upper.remove(name);
     }
 
     let has_install_log = !collected.is_empty();
@@ -1144,6 +1255,54 @@ mod tests {
         assert!(read_cic_usb_logs(&base, &logger).unwrap().status_summary.contains("removed"));
         at("AAINSTALL.TXT", "RESULT OK\n", 3_000_000);
         assert!(read_cic_usb_logs(&base, &logger).unwrap().status_summary.contains("is installed"));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn menu_reports_tell_what_happened_last() {
+        let base = temp_dir("menu-reports");
+        let logger = test_logger(&base);
+        let at = |name: &str, text: &str, secs: u64| {
+            let path = base.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, text).unwrap();
+            let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+            File::options().write(true).open(&path).unwrap().set_modified(time).unwrap();
+        };
+        let summary = || read_cic_usb_logs(&base, &logger).unwrap().status_summary;
+
+        // Both installed in one run: a line for each.
+        at("INSTALL.TXT", "CHOICE both\nCARPLAY_EXIT 0\nINSTALLED_REBOOTING\n", 1_000_000);
+        at("CPLINSTALL.TXT", "INSTALLED_REBOOT_DEFERRED\n", 1_000_000);
+        at("AAINSTALL.TXT", "RESULT OK\n", 1_000_000);
+        let both = summary();
+        assert!(both.contains("CarPlay is installed") && both.contains("Android Auto is installed"), "{both}");
+
+        // CarPlay removed with the menu; its old install report is still there.
+        at("INSTALL.TXT", "CHOICE uncpl\nUNINSTALLED cpl\nUNINSTALLED_REBOOTING\n", 1_000_000);
+        let removed = summary();
+        assert!(removed.contains("CarPlay removed") && removed.contains("Android Auto is installed"), "{removed}");
+        at("INSTALL.TXT", "CHOICE uncpl\nUNINSTALL_FAILED PLUGIN NOT REMOVED\n", 1_000_000);
+        assert!(summary().contains("not fully removed"));
+
+        // Android Auto removed with the menu.
+        at("INSTALL.TXT", "CHOICE unaa\nUNINSTALLED aa\n", 1_000_000);
+        let removed = summary();
+        assert!(removed.contains("CarPlay is installed") && removed.contains("Android Auto removed"), "{removed}");
+
+        // The recovery stick, later used for an installation again.
+        at("CPLRECOVERY.TXT", "=== CarPlay recovery / uninstall ===\nREMOVE_FAILED x\n=== CarPlay recovery / uninstall ===\n", 2_000_000);
+        assert!(summary().contains("CarPlay removed"));
+        at("CPLINSTALL.TXT", "INSTALLED_REBOOTING\n", 3_000_000);
+        assert!(summary().contains("CarPlay is installed"));
+
+        // Logs in numbered folders: the newest one.
+        at("CPLOGS/2/slog.txt", "two", 1);
+        at("CPLOGS/10/slog.txt", "ten", 1);
+        at("CPLOGS/10/core/dump", "x", 1);
+        let names: Vec<_> = read_cic_usb_logs(&base, &logger).unwrap().log_files.into_iter().map(|(n, _)| n).collect();
+        assert!(names.contains(&"CPLOGS/10/slog.txt".to_string()), "{names:?}");
+        assert!(!names.iter().any(|n| n.contains("/2/") || n.contains("core")), "{names:?}");
         let _ = fs::remove_dir_all(&base);
     }
 
