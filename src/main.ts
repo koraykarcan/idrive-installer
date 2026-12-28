@@ -139,7 +139,7 @@ async function bootstrap(): Promise<void> {
     guideState: { unit: null },
     unitStates: {
       entrynav2: createUnitViewState("entrynav2", "entrynav2_carplay"),
-      nbt: createUnitViewState("nbt", "nbt_jayjay"),
+      nbt: createUnitViewState("nbt", "nbt_valinet"),
       nbtevo: createUnitViewState("nbtevo", "nbtevo_carplay_adv"),
     },
     cicState: createCicViewState(),

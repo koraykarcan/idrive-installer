@@ -57,6 +57,7 @@ const translations = {
     identifyOpenPage: "{unit} sayfasını aç",
     identifyMapHint:
       "Kurulumdan önce uygulama üniteye bağlanıp bunu bir kez daha doğrular; uyuşmazsa hiçbir şey yazmaz.",
+    identifyEvoHint: "Paketler iDrive 5 ve 6 için. 2014-2015 yapımı bazı araçlardaki iDrive 4 yazılımlı NBT EVO desteklenmez. Emin değilseniz ENET kablosuyla kontrol edin, uyumsuzsa program kurulumu durdurur.",
     identifyCicHint:
       "CIC HIGH kurulumu USB bellekle yapılır. Araçtaki kurulum dosyası yazılım sürümünüzü ayrıca denetler.",
     identifyUnsupportedTitle: "Bu ünite desteklenmiyor",
@@ -97,6 +98,7 @@ const translations = {
     badgeCached: "Çevrimdışı hazır",
     badgeStable: "Normal (Stable)",
     badgePrerelease: "Deneme sürümü (Pre-release)",
+    badgeRecommended: "Önerilen",
     badgeMatch: "Uyumlu",
     badgeMismatch: "Uyumsuz — Kurulum Engellendi",
     badgeFat32: "FAT32",
@@ -185,7 +187,7 @@ const translations = {
     uninstallBtn: "Paketi Kaldır",
     uninstalling: "Kaldırılıyor...",
     rebootBtn: "Üniteyi Yeniden Başlat",
-    rebooting: "Yeniden başlatma gönderiliyor...",
+    rebooting: "Yeniden başlatılıyor...",
     rebootHint:
       "Ünite otomatik olarak yeniden başlatılmaz. Kurulum veya kaldırma sonrası hazır olduğunuzda manuel olarak yeniden başlatın.",
     prepareNbtUsbBtn: "NBT USB Belleğini Hazırla",
@@ -227,7 +229,8 @@ const translations = {
       "USB belleği araca takıp işlem tamamlandıktan sonra bilgisayarınıza geri takın ve CIC kayıtlarını okuyun.",
     cicReadLogsBtn: "Araçtan Dönünce Kayıtları Oku",
     readingCicLogs: "USB kayıtları okunuyor...",
-    cicNoLogs: "USB bellekte CIC kaydı bulunamadı.",
+    cicLogsPrivacyNote:
+      "Kayıtlarda şasi numarası (VIN), MAC adresleri ve telefon adları bulunabilir. Paylaşmadan önce kontrol edin.",
 
     // SSH Open View
     sshOpenTitle: "SSH Erişimi Aç",
@@ -349,6 +352,7 @@ const translations = {
     identifyOpenPage: "Open the {unit} page",
     identifyMapHint:
       "Before installing, the app connects to the unit and checks this again. If it doesn't match, nothing is written.",
+    identifyEvoHint: "The packages are for iDrive 5 and 6. An NBT EVO with iDrive 4 software, found in some 2014-2015 cars, is not supported. If you are not sure, check with the ENET cable; the app stops if it does not fit.",
     identifyCicHint:
       "CIC HIGH is installed from a USB stick. The installer in the car also checks your software version.",
     identifyUnsupportedTitle: "This head unit is not supported",
@@ -389,6 +393,7 @@ const translations = {
     badgeCached: "Cached offline",
     badgeStable: "Stable",
     badgePrerelease: "Pre-release",
+    badgeRecommended: "Recommended",
     badgeMatch: "Compatible",
     badgeMismatch: "Mismatch — Install Blocked",
     badgeFat32: "FAT32",
@@ -477,7 +482,7 @@ const translations = {
     uninstallBtn: "Uninstall Package",
     uninstalling: "Uninstalling...",
     rebootBtn: "Reboot Head Unit",
-    rebooting: "Sending reboot...",
+    rebooting: "Restarting...",
     rebootHint:
       "The head unit is never rebooted automatically. Trigger a reboot manually when you are ready.",
     prepareNbtUsbBtn: "Prepare NBT USB Stick",
@@ -519,7 +524,8 @@ const translations = {
       "After running the USB stick in the vehicle, plug it back into your computer and read the CIC logs.",
     cicReadLogsBtn: "Read Logs From USB",
     readingCicLogs: "Reading USB logs...",
-    cicNoLogs: "No CIC log files found on this USB drive.",
+    cicLogsPrivacyNote:
+      "The logs can contain the VIN, MAC addresses and phone names. Check them before sharing.",
 
     // SSH Open View
     sshOpenTitle: "Open SSH Access",

@@ -5,8 +5,8 @@ use crate::core::ssh::{posix_cksum, SshAuth, SshSession};
 use crate::core::usb::write_verified_file;
 use crate::releases::catalog::UnitFamily;
 use crate::units::{
-    detect_python3, parse_df_avail_kb, probe_ssh_unit, safe_segment, OperationResult,
-    SshConnectionParams,
+    complete_answer, detect_python3, parse_df_avail_kb, probe_ssh_unit, safe_segment,
+    OperationResult, SshConnectionParams,
 };
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
@@ -23,6 +23,10 @@ const UPDATE_MARK: &[u8] = b"NbtAndroidAutoUpdate";
 /// Optional SRM files (for units without REMOTE_HMI coding). Like upstream's default, never installed here.
 const SRM_GUARD: &str = "/var/opt/sys/libnbt_aa_guard.so";
 const SRM_FILES: [&str; 2] = [SRM_GUARD, "/var/opt/sys/srm.cfg"];
+/// SSH can answer on a board of the NBT that has no HMI data. Files written there would do nothing, and
+/// what is missing there says nothing about the installation.
+const NO_HMI_DATA: &str = "This is an NBT, but the board that answers over SSH has no HMI data folder (/var/opt/hmi/data/rw). \
+     If iDrive is still starting, wait 2 minutes and try again. Nothing was changed.";
 const USB_UPDATE_NAME: &str = "UPD12345.BIN";
 const SLOT_INFO: &str = "/fs/ram3/nbt-aa-slot-info";
 const SLOT_LINK: &str = "/fs/ram3/nbt-aa-slot";
@@ -50,6 +54,26 @@ enum ValidatedNbtPayload {
         plugin_files: Vec<(String, Vec<u8>, bool)>,
         runtime_files: Vec<(String, Vec<u8>, bool)>,
     },
+}
+
+/// Files in `RT_DIR` that belong to the slots or the user's settings, not to an old package.
+const RT_KEEP: [&str; 3] = ["slot", "vid.dpi", "disabled"];
+
+/// Quoted paths in `RT_DIR` with the names of the files that now live in `slot_dir`, except those
+/// that this package installs into `RT_DIR` itself.
+fn pre_slot_files(slot_dir: &str, installed: &[String]) -> Result<Vec<String>, String> {
+    let names: BTreeSet<&str> = installed
+        .iter()
+        .filter_map(|path| path.strip_prefix(slot_dir)?.strip_prefix('/'))
+        .filter(|rest| !rest.contains('/') && !RT_KEEP.contains(rest))
+        .chain(["VERSION"])
+        .collect();
+    names
+        .into_iter()
+        .map(|name| format!("{RT_DIR}/{name}"))
+        .filter(|path| !installed.contains(path))
+        .map(|path| quote_nbt_path(&path))
+        .collect()
 }
 
 fn safe_nbt_path(p: &str) -> bool {
@@ -396,8 +420,8 @@ async fn nbt_preflight(
         test -e '/dev/DisplayManager:0' && echo OK_DM; \
         test -d /var/opt/hmi/data/rw/Plugins/NbtAad && echo AAD; \
         test -d /opt/hmi/ID5 && echo EVO_SIGN; \
-        test -d /net/hu-omap && echo EVO_SIGN";
-    let out = session.exec(cmd, Duration::from_secs(20)).await?.stdout;
+        test -d /net/hu-omap && echo EVO_SIGN; echo IDI_ANSWER_END";
+    let out = complete_answer(session.exec(cmd, Duration::from_secs(20)).await?)?.stdout;
     let has = |k: &str| out.lines().any(|l| l.trim() == k);
 
     if !has("QNX") {
@@ -410,9 +434,12 @@ async fn nbt_preflight(
         );
     }
 
+    if !has("OK_HMI") {
+        return Err(NO_HMI_DATA.into());
+    }
+
     let mut warnings = Vec::new();
     for (flag, label, required) in [
-        ("OK_HMI", "HMI data directory (/var/opt/hmi/data/rw)", true),
         ("OK_NME", "Cinemo NmeCmdLine video decoder", true),
         ("OK_CINEMO", "Cinemo configuration", true),
         ("OK_DSI", "DSI library (iDrive controller)", false),
@@ -817,6 +844,13 @@ pub async fn install_nbt(
             // 4. Atomically swap plugin loader directory with backup (plugin.old)
             swap_plugin_folder(&session, &plugin_files, logger).await?;
 
+            // Packages from before the slots kept their programs in RT_DIR itself. Upstream's installer
+            // removes them once the new loader is in place; settings and logs stay.
+            let old_files = pre_slot_files(&slot_dir, &rt_paths)?;
+            let _ = session
+                .exec(&format!("rm -f {}", old_files.join(" ")), Duration::from_secs(15))
+                .await;
+
             // 5. Tidy flags (ensure vid.dpi exists, clear disabled flag)
             let _ = session
                 .exec(
@@ -909,6 +943,34 @@ pub async fn install_nbt(
     }
 }
 
+/// Whether something of the NBT packages is on the unit. An error when this board cannot tell.
+async fn is_nbt_installed(session: &SshSession) -> Result<bool, String> {
+    let out = session
+        .exec(
+            &format!(
+                "uname -s; test -d /opt/hmi/ID5 && echo EVO_SIGN; test -d /net/hu-omap && echo EVO_SIGN; \
+                 test -d /var/opt/hmi/data/rw && echo OK_HMI; \
+                 test -e '{RT_DIR}' && echo OURS; test -e '{PLUGIN_DIR}' && echo OURS; \
+                 test -e '{SRM_GUARD}' && echo OURS; echo IDI_ANSWER_END"
+            ),
+            Duration::from_secs(15),
+        )
+        .await?;
+    let check = complete_answer(out)?.stdout;
+    let has = |k: &str| check.lines().any(|l| l.trim() == k);
+
+    if !has("QNX") {
+        return Err("Refused: connected head unit is not QNX.".into());
+    }
+    if has("EVO_SIGN") {
+        return Err("Refused: head unit shows NBT EVO markers; aborting NBT uninstall.".into());
+    }
+    if !has("OK_HMI") {
+        return Err(NO_HMI_DATA.into());
+    }
+    Ok(has("OURS"))
+}
+
 pub async fn uninstall_nbt(
     params: &SshConnectionParams,
     logger: &Logger,
@@ -928,25 +990,7 @@ pub async fn uninstall_nbt(
         ));
     }
 
-    let check = session
-        .exec(
-            &format!(
-                "uname -s; test -d /opt/hmi/ID5 && echo EVO_SIGN; test -d /net/hu-omap && echo EVO_SIGN; \
-                 test -e '{RT_DIR}' && echo OURS; test -e '{PLUGIN_DIR}' && echo OURS; \
-                 test -e '{SRM_GUARD}' && echo OURS"
-            ),
-            Duration::from_secs(15),
-        )
-        .await?
-        .stdout;
-
-    if !check.lines().any(|l| l.trim() == "QNX") {
-        return Err("Refused: connected head unit is not QNX.".into());
-    }
-    if check.lines().any(|l| l.trim() == "EVO_SIGN") {
-        return Err("Refused: head unit shows NBT EVO markers; aborting NBT uninstall.".into());
-    }
-    if !check.lines().any(|l| l.trim() == "OURS") {
+    if !is_nbt_installed(&session).await? {
         logger.info(LOG_SRC, "NBT CarPlay/Android Auto is not installed on this unit.");
         return Ok(OperationResult {
             success: true,
@@ -1142,7 +1186,9 @@ fn write_and_verify_usb_file(
     Ok(OperationResult {
         success: true,
         message: format!(
-            "USB update {target_name} written and SHA-256 verified on {}. Eject safely and run iDrive > Settings > Software Update.",
+            "USB update {target_name} written and SHA-256 verified on {}. Eject safely and run iDrive > Settings > Software Update. \
+             iDrive then shows an error such as \"Operation currently not available\": this is expected. Take the stick out, \
+             lock the car, wait 10 to 30 minutes and switch the ignition on again.",
             usb_mount.display()
         ),
         verified: true,
@@ -1159,6 +1205,7 @@ fn write_and_verify_usb_file(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::ssh::fake::{block_on, connect, done, Step};
     use std::io::{Cursor, Write};
 
     fn make_zip(files: &[(&str, &[u8])]) -> Vec<u8> {
@@ -1311,6 +1358,23 @@ mod tests {
     }
 
     #[test]
+    fn only_old_copies_of_slot_files_are_removed_from_the_runtime_folder() {
+        let slot = format!("{RT_DIR}/slot-b");
+        let old_files = |names: &[&str]| pre_slot_files(&slot, &names.iter().map(|n| format!("{RT_DIR}/{n}")).collect::<Vec<_>>());
+        let quoted = |names: &[&str]| Ok(names.iter().map(|n| format!("'{RT_DIR}/{n}'")).collect::<Vec<_>>());
+        // Files below a folder of the slot, the slots' own files and settings, and files of this package stay.
+        assert_eq!(
+            old_files(&[
+                "slot-b/boot.sh", "slot-b/lib/native_service", "slot-b/slot", "slot-b/vid.dpi", "slot-b/disabled",
+                "slot-b/carplay.oem-icon.png", "carplay.oem-icon.png", "slot-bc/other", "wifi-firmware/a.bin",
+            ]),
+            quoted(&["VERSION", "boot.sh"])
+        );
+        assert_eq!(old_files(&["slot-b/VERSION", "slot-b/boot.sh"]), quoted(&["VERSION", "boot.sh"]));
+        assert_eq!(old_files(&["slot-b/boot.sh", "VERSION"]), quoted(&["boot.sh"]));
+    }
+
+    #[test]
     fn rejects_manifest_with_tampered_sha256_or_escape_path() {
         let plugin_so = b"ELF_FAKE_PLUGIN";
         let boot_sh = b"#!/bin/sh\n";
@@ -1378,6 +1442,71 @@ mod tests {
         assert!(validate_nbt_entries("nbt_jayjay", escape_entries)
             .unwrap_err()
             .contains("escapes allowed NBT directories"));
+    }
+
+    /// Runs both checks of the unit against one answer: preflight, then "is it installed?".
+    fn check_unit(
+        reply: impl Fn(&str) -> Vec<Step> + Send + 'static,
+    ) -> (Result<Vec<String>, String>, Result<bool, String>, Vec<String>) {
+        let logs = std::env::temp_dir().join(format!("idi-nbt-check-{}", std::process::id()));
+        let result = block_on(async {
+            let (session, seen) = connect(reply).await;
+            let preflight = nbt_preflight(&session, true, &Logger::new(logs.clone())).await;
+            let installed = is_nbt_installed(&session).await;
+            let commands = seen.commands.lock().unwrap().clone();
+            (preflight, installed, commands)
+        });
+        let _ = fs::remove_dir_all(&logs);
+        result
+    }
+
+    const GOOD_UNIT: &str = "QNX\n6.5.0\nOK_HMI\nOK_NME\nOK_CINEMO\nOK_DSI\nOK_DM\n";
+
+    #[test]
+    fn a_board_without_the_hmi_data_is_refused_before_any_write() {
+        let (preflight, installed, commands) =
+            check_unit(|_| done(0, "QNX\n6.5.0\nOK_NME\nOK_CINEMO\nIDI_ANSWER_END\n"));
+        assert_eq!(preflight.unwrap_err(), NO_HMI_DATA);
+        assert_eq!(installed.unwrap_err(), NO_HMI_DATA);
+        assert_eq!(commands.len(), 2);
+        assert!(!commands.iter().any(|c| c.contains("mkdir") || c.contains("touch")));
+    }
+
+    #[test]
+    fn a_cut_check_is_neither_a_good_unit_nor_nothing_installed() {
+        for (code, end) in [(143, ""), (0, ""), (143, "IDI_ANSWER_END\n")] {
+            let (preflight, installed, commands) =
+                check_unit(move |_| done(code, &format!("{GOOD_UNIT}{end}")));
+            for error in [preflight.unwrap_err(), installed.unwrap_err()] {
+                assert!(error.starts_with("The head unit gave no complete answer"), "{error}");
+            }
+            assert_eq!(commands.len(), 2);
+        }
+    }
+
+    #[test]
+    fn a_complete_check_accepts_the_unit() {
+        for (found, expected) in [("", false), ("OURS\n", true)] {
+            let (preflight, installed, _) = check_unit(move |command| {
+                done(0, &if command.contains("OK_WRITE") {
+                    "OK_WRITE\n".into()
+                } else {
+                    format!("{GOOD_UNIT}{found}IDI_ANSWER_END\n")
+                })
+            });
+            assert_eq!(preflight, Ok(vec![]));
+            assert_eq!(installed, Ok(expected));
+        }
+    }
+
+    /// Runs the read-only scripts on this computer, where none of their tests is true.
+    #[cfg(unix)]
+    #[test]
+    fn the_check_scripts_end_well_when_nothing_is_found() {
+        let (preflight, installed, commands) = check_unit(crate::core::ssh::fake::run_here);
+        assert!(preflight.unwrap_err().starts_with("Refused: connected head unit is not QNX"));
+        assert!(installed.unwrap_err().starts_with("Refused: connected head unit is not QNX"));
+        assert_eq!(commands.len(), 2);
     }
 
     #[test]

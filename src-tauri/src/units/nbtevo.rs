@@ -12,8 +12,12 @@ use crate::core::archive::{extract_archive_from_path, ArchiveEntry};
 use crate::core::http::sha256_hex;
 use crate::core::logger::Logger;
 use crate::core::ssh::{posix_cksum, SshAuth, SshSession};
-use crate::releases::catalog::UnitFamily;
-use crate::units::{probe_ssh_unit, safe_segment, OperationResult, SshConnectionParams};
+use crate::releases::catalog::{UnitFamily, CPA_FIRST_GUARDED_HUD};
+use crate::releases::parse_version;
+use crate::units::{
+    probe_ssh_unit, safe_segment, still_starting, NoTarget, OperationResult, SshConnectionParams,
+    EVO_NEEDS_ID5,
+};
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -66,6 +70,9 @@ const AA_PLUGIN_FILES: [&str; 5] = [
     "NbtAad_ALL_Texts.zip",
     "libNbtAad.so",
 ];
+/// Written by CarPlay Advanced Settings 2.0 and later.
+const CPA_RECORD: &str = "/var/opt/hmi/data/rw/carplaymenu/install_record";
+const CPA_CLUSTERHUD_USER: &str = "/var/opt/hmi/data/rw/clusterhud/users/carplay";
 const CARPLAY_CFG: &str = "/var/opt/conn/carplay";
 
 /// iDrive 6 signature in `HmiMain3D` (knob tilts handled by iDrive 6 itself).
@@ -83,7 +90,7 @@ const ID6_TAILS: [[u8; 4]; 4] = [
 
 /// Represents how to reach `hu-omap` from the current SSH node (`hu-omap` directly or via `hu-jacinto`).
 #[derive(Debug, Clone)]
-struct OmapTarget {
+pub(crate) struct OmapTarget {
     /// Empty when directly on `hu-omap`, or `"on -f hu-omap "` when SSH is on `hu-jacinto`.
     on_prefix: String,
     /// Empty when directly on `hu-omap`, or `"/net/hu-omap"` when SSH is on `hu-jacinto`.
@@ -99,7 +106,7 @@ impl OmapTarget {
         }
     }
 
-    fn ksh_cmd(&self, script: &str) -> String {
+    pub(crate) fn ksh_cmd(&self, script: &str) -> String {
         format!("{}/bin/ksh -c '{}'", self.on_prefix, script)
     }
 }
@@ -425,19 +432,24 @@ async fn connect_and_probe_nbtevo(
 }
 
 /// Detects whether SSH is on `hu-omap` directly or on `hu-jacinto` bridging to `hu-omap`.
-async fn detect_omap_target(session: &SshSession) -> Result<OmapTarget, String> {
+pub(crate) async fn detect_omap_target(session: &SshSession) -> Result<OmapTarget, NoTarget> {
     let out = session
         .exec(
             "echo S=$(uname -s); echo N=$(uname -n); \
              test -d /opt/hmi/ID5 && echo EVO_ID5; \
              test -d /net/hu-omap/fs/sda0/opt/hmi/ID5 && echo EVO_ID5; \
              test -d /net/hu-omap && echo EVO_OMAP; \
-             ls -d /net/hu-intel* >/dev/null 2>&1 && echo NBT_INTEL",
+             ls -d /net/hu-intel* >/dev/null 2>&1 && echo NBT_INTEL; \
+             echo IDI_ANSWER_END",
             Duration::from_secs(20),
         )
-        .await?
-        .stdout;
+        .await
+        .and_then(crate::units::complete_answer)
+        .map_err(NoTarget::NoAnswer)?;
+    omap_target(&out.stdout).map_err(NoTarget::WrongUnit)
+}
 
+fn omap_target(out: &str) -> Result<OmapTarget, String> {
     let val = |k: &str| {
         out.lines()
             .find_map(|l| l.trim().strip_prefix(k))
@@ -469,15 +481,9 @@ async fn detect_omap_target(session: &SshSession) -> Result<OmapTarget, String> 
             on_prefix: "on -f hu-omap ".into(),
             fs_prefix: "/net/hu-omap".into(),
         }),
-        ("hu-jacinto", false) if omap => Err(
-            "This is an NBT EVO without iDrive 5 or 6 software (likely iDrive 4, software 001.xxx). \
-             NBT EVO packages require iDrive 5 or 6. Nothing was written."
-                .into(),
-        ),
-        ("hu-jacinto", false) if !intel => Err(format!(
-            "Could not tell yet whether this is an NBT or an NBT EVO (node {full_node}: no hu-intel and no hu-omap board seen). \
-             Wait until iDrive has fully started (about 2 minutes after ignition) and try again. Nothing was written."
-        )),
+        ("hu-omap", false) => Err(EVO_NEEDS_ID5.into()),
+        ("hu-jacinto", false) if omap => Err(EVO_NEEDS_ID5.into()),
+        ("hu-jacinto", false) if !intel => Err(still_starting(&full_node)),
         (_, true) => Err(format!(
             "Unexpected NBT EVO board '{full_node}' (HMI folder found). Nothing was written."
         )),
@@ -600,6 +606,75 @@ async fn unstage_dir(session: &SshSession, omap: &OmapTarget, dir: &str) {
         .await;
 }
 
+/// The `VERSION=` line of upstream's script.
+fn script_version(script: &[u8]) -> Option<semver::Version> {
+    String::from_utf8_lossy(script)
+        .lines()
+        .find_map(|l| l.strip_prefix("VERSION="))
+        .and_then(parse_version)
+}
+
+fn has_hud_guard(version: Option<&semver::Version>) -> bool {
+    is_at_least(version, CPA_FIRST_GUARDED_HUD)
+}
+
+/// False when either version cannot be read.
+fn is_at_least(version: Option<&semver::Version>, first: &str) -> bool {
+    match (version, parse_version(first)) {
+        (Some(v), Some(first)) => v.cmp_precedence(&first).is_ge(),
+        _ => false,
+    }
+}
+
+/// What CarPlay Advanced Settings left on the unit.
+#[derive(Debug, PartialEq, Eq)]
+struct CpaState {
+    /// `None` without a record: installed before 2.0, or not at all.
+    version: Option<semver::Version>,
+    clusterhud: bool,
+}
+
+/// The empty `echo` keeps a record without a final line break apart from what follows it.
+fn cpa_state_script() -> String {
+    format!(
+        "if [ -e {CPA_RECORD} ]; then echo RECORD; /bin/cat {CPA_RECORD} || exit 1; echo; fi; echo RECORD_END; \
+         [ -e {CPA_CLUSTERHUD_USER} ] && echo CHS_ON; echo STATE_END"
+    )
+}
+
+/// Reads the output of `cpa_state_script`; anything incomplete is an error, never "nothing there".
+fn parse_cpa_state(exit_code: i32, stdout: &str) -> Result<CpaState, String> {
+    let lines: Vec<&str> = stdout.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    let record_end = lines.iter().rposition(|l| *l == "RECORD_END");
+    let (0, Some(record_end), Some(&"STATE_END")) = (exit_code, record_end, lines.last()) else {
+        return Err(format!(
+            "Could not read from the head unit which CarPlay Advanced Settings is installed (exit {exit_code}). \
+             Try again. Nothing was changed."
+        ));
+    };
+    let (record, rest) = lines.split_at(record_end);
+    let version = if record.contains(&"RECORD") {
+        let version = record.iter().find_map(|l| l.strip_prefix("version=")).and_then(parse_version);
+        Some(version.ok_or(
+            "The head unit has a record of CarPlay Advanced Settings, but its version cannot be read. \
+             It is not clear which release can remove it completely. Nothing was changed.",
+        )?)
+    } else {
+        None
+    };
+    Ok(CpaState { version, clusterhud: rest.contains(&"CHS_ON") })
+}
+
+/// An older uninstaller does not know everything that a newer release put on the unit.
+fn uninstaller_too_old(script: &[u8], state: &CpaState) -> bool {
+    let knows_clusterhud = String::from_utf8_lossy(script).contains("clusterhud");
+    (state.clusterhud && !knows_clusterhud)
+        || state
+            .version
+            .as_ref()
+            .is_some_and(|i| script_version(script).is_none_or(|s| s.cmp_precedence(i).is_lt()))
+}
+
 async fn install_carplay_adv(
     session: &SshSession,
     omap: &OmapTarget,
@@ -686,7 +761,13 @@ async fn install_carplay_adv(
         .await
     {
         Ok(d) if !d.is_empty() => sha256_hex(&d),
-        _ => "missing".into(),
+        Ok(_) => "missing".into(),
+        // The file is there (checked above). Without its checksum, a listed build would look unlisted.
+        Err(e) => {
+            return Err(format!(
+                "Could not read the head unit's CarPlay library ({e}). Nothing was written."
+            ))
+        }
     };
 
     let script_str = String::from_utf8_lossy(&rel.script);
@@ -695,6 +776,7 @@ async fn install_carplay_adv(
     } else {
         supported_as(&supported_table(&script_str), &hmi_sum, &conn_sum)
     };
+    let version = script_version(&rel.script);
     let (kind, mode) = match (id6, &software) {
         (true, _) => ("id6", "hud"),
         (false, Some(_)) => ("id5", "full"),
@@ -725,6 +807,13 @@ async fn install_carplay_adv(
             );
             details.push(format!("Build: iDrive 5 unlisted {hmi_sum} (mode: hud)"));
         }
+    }
+
+    if mode == "hud" && !has_hud_guard(version.as_ref()) {
+        return Err(format!(
+            "This release does not protect this head unit against a restart loop. \
+             Choose {CPA_FIRST_GUARDED_HUD} or newer. Nothing was installed."
+        ));
     }
 
     // 2. Local pre-install backup of all files that may be modified
@@ -1231,9 +1320,18 @@ async fn uninstall_aa(
     let run_cmd = omap.ksh_cmd(&format!(
         "/bin/ksh {AA_UPLOAD}/run.sh > {AA_UPLOAD}/run.log 2>&1 < /dev/null; R=$?; cat {AA_UPLOAD}/run.log; exit $R"
     ));
-    let exec_out = session.exec(&run_cmd, Duration::from_secs(300)).await;
+    let exec_out = match session.exec(&run_cmd, Duration::from_secs(300)).await {
+        Ok(out) => out,
+        // Keep the staging folder: the script may still be running on the unit.
+        Err(e) => {
+            return Err(format!(
+                "The link dropped while the head unit was removing Android Auto ({e}). \
+                 It finishes by itself: wait 2 minutes, then check the unit."
+            ));
+        }
+    };
+
     unstage_dir(session, omap, AA_UPLOAD).await;
-    let exec_out = exec_out?;
 
     if exec_out.exit_code == 0 && exec_out.stdout.contains("NOT_INSTALLED") {
         let msg = "Android Auto (NBT-AAD) is not installed: nothing to remove.";
@@ -1307,6 +1405,18 @@ async fn uninstall_carplay_adv(
     rel: &CarPlayAdvRelease,
     logger: &Logger,
 ) -> Result<OperationResult, String> {
+    let out = session
+        .exec(&omap.ksh_cmd(&cpa_state_script()), Duration::from_secs(15))
+        .await?;
+    let state = parse_cpa_state(out.exit_code, &out.stdout)?;
+    if uninstaller_too_old(&rel.script, &state) {
+        return Err(
+            "The chosen release is older than the installed one and would leave files behind. \
+             Choose the installed release or a newer one. Nothing was changed."
+                .into(),
+        );
+    }
+
     let prep = session
         .exec(
             &omap.ksh_cmd(&format!("rm -rf {CPA_STAGE}; mkdir -p {CPA_STAGE}")),
@@ -1587,6 +1697,74 @@ mod tests {
     }
 
     #[test]
+    fn hud_mode_needs_a_release_with_the_restart_guard() {
+        let guarded = |line: &str| has_hud_guard(script_version(line.as_bytes()).as_ref());
+        for old in ["VERSION=1.5.3", "VERSION=2.0.0-beta.19", "echo no version", "VERSION=x"] {
+            assert!(!guarded(old), "{old}");
+        }
+        for new in ["#!/bin/sh\nVERSION=2.0.0-rc.1\n", "VERSION=2.0.0-rc.10", "VERSION=2.0.0", "VERSION=2.1.0-beta.1"] {
+            assert!(guarded(new), "{new}");
+        }
+        assert!(!is_at_least(parse_version("2.0.0").as_ref(), "not a version"));
+    }
+
+    #[test]
+    fn an_older_uninstaller_is_refused() {
+        let old = b"VERSION=1.5.3\n";
+        let new = b"VERSION=2.0.0-rc.1\nCLUSTERHUD_HOME=/x/clusterhud\n";
+        let too_old = |script: &[u8], version: &str, clusterhud: bool| {
+            uninstaller_too_old(script, &CpaState { version: parse_version(version), clusterhud })
+        };
+        assert!(too_old(old, "2.0.0-rc.1", true));
+        assert!(too_old(old, "", true));
+        assert!(!too_old(new, "2.0.0-rc.1", true));
+        assert!(!too_old(new, "2.0.0-beta.19", false));
+        assert!(!too_old(new, "2.0.0-rc.1+build.7", false));
+        assert!(!too_old(old, "", false));
+    }
+
+    #[test]
+    fn an_unreadable_state_is_never_taken_for_nothing_installed() {
+        let state = |version: &str, clusterhud| Ok(CpaState { version: parse_version(version), clusterhud });
+        assert_eq!(parse_cpa_state(0, "RECORD_END\nSTATE_END\n"), state("", false));
+        assert_eq!(parse_cpa_state(0, "RECORD_END\nCHS_ON\nSTATE_END\n"), state("", true));
+        assert_eq!(
+            parse_cpa_state(0, "RECORD\nversion=2.0.0-rc.1\nnote=CHS_ON\nCHS_ON\n\nRECORD_END\nSTATE_END\n"),
+            state("2.0.0-rc.1", false)
+        );
+        for (exit_code, cut) in [(0, ""), (0, "RECORD_END\n"), (0, "RECORD\nversion=2.0.0\n"), (1, "RECORD_END\nSTATE_END\n")] {
+            assert!(parse_cpa_state(exit_code, cut).unwrap_err().starts_with("Could not read"), "{cut}");
+        }
+        for damaged in ["RECORD\n\nRECORD_END\nSTATE_END\n", "RECORD\nversion=?\n\nRECORD_END\nSTATE_END\n"] {
+            assert!(parse_cpa_state(0, damaged).unwrap_err().contains("its version cannot be read"), "{damaged}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_state_script_prints_what_the_parser_expects() {
+        let dir = std::env::temp_dir().join(format!("cpa-state-{}", std::process::id()));
+        let (record, user) = (dir.join("install_record"), dir.join("carplay"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = cpa_state_script()
+            .replace(CPA_RECORD, record.to_str().unwrap())
+            .replace(CPA_CLUSTERHUD_USER, user.to_str().unwrap());
+        assert!(!script.contains('\''), "runs inside single quotes on the unit");
+        let run = || {
+            let out = std::process::Command::new("/bin/sh").args(["-c", &script]).output().unwrap();
+            parse_cpa_state(out.status.code().unwrap(), &String::from_utf8_lossy(&out.stdout))
+        };
+        assert_eq!(run(), Ok(CpaState { version: None, clusterhud: false }));
+        std::fs::write(&user, b"").unwrap();
+        std::fs::write(&record, b"mode=hud\nversion=2.0.0").unwrap(); // no final line break
+        assert_eq!(run(), Ok(CpaState { version: parse_version("2.0.0"), clusterhud: true }));
+        std::fs::remove_file(&record).unwrap();
+        std::fs::create_dir(&record).unwrap(); // there, but `cat` fails
+        assert!(run().unwrap_err().starts_with("Could not read"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn cpa_command_runs_wholly_on_omap() {
         let cmd = on_unit_cpa_cmd("on -f hu-omap ", "install --yes");
         let inside = cmd
@@ -1596,5 +1774,52 @@ mod tests {
         assert!(inside.contains("> /fs/sda1/opt/carplay-advanced-upload/run.log"));
         assert!(inside.ends_with("exit $R"));
         assert!(!inside.contains('\''));
+    }
+
+    #[test]
+    fn an_unreadable_carplay_library_is_not_taken_for_an_unlisted_build() {
+        use crate::core::ssh::fake;
+        let logs = std::env::temp_dir().join(format!("idi-cpa-library-{}", std::process::id()));
+        let (result, commands) = fake::block_on(async {
+            let (session, seen) = fake::connect(|command| match command {
+                c if c == format!("cat '{CONN_LIB}'") => vec![fake::Step::Eof, fake::Step::Close],
+                c if c.starts_with("cat ") => fake::done(0, "hmi"),
+                c if c.contains("echo CARPLAY_SW") => fake::done(0, "CARPLAY_SW\n"),
+                _ => fake::done(0, ""),
+            })
+            .await;
+            let omap = OmapTarget { on_prefix: String::new(), fs_prefix: String::new() };
+            let rel = CarPlayAdvRelease { script: b"VERSION=1.5.3\n".to_vec(), plugin: Vec::new() };
+            let result = install_carplay_adv(&session, &omap, &rel, &Logger::new(logs.clone())).await;
+            let commands = seen.commands.lock().unwrap().clone();
+            (result, commands)
+        });
+        let _ = std::fs::remove_dir_all(&logs);
+        let error = result.unwrap_err();
+        assert!(error.starts_with("Could not read the head unit's CarPlay library"), "{error}");
+        assert!(commands.last().unwrap().starts_with("cat "), "{commands:?}");
+    }
+
+    #[test]
+    fn a_dropped_link_keeps_the_running_aa_uninstaller() {
+        use crate::core::ssh::{fake, posix_cksum};
+        let logs = std::env::temp_dir().join(format!("idi-aa-uninstall-{}", std::process::id()));
+        let script = aa_uninstall_script();
+        let sum = format!("{} {} x", posix_cksum(script.as_bytes()), script.len());
+        let (result, commands) = fake::block_on(async {
+            let (session, seen) = fake::connect(move |command| match command {
+                c if c.contains("/run.log") => vec![fake::Step::Eof, fake::Step::Close],
+                c if c.starts_with("cksum") => fake::done(0, &sum),
+                _ => fake::done(0, ""),
+            })
+            .await;
+            let omap = OmapTarget { on_prefix: String::new(), fs_prefix: String::new() };
+            let result = uninstall_aa(&session, &omap, &Logger::new(logs.clone())).await;
+            let commands = seen.commands.lock().unwrap().clone();
+            (result, commands)
+        });
+        let _ = std::fs::remove_dir_all(&logs);
+        assert!(result.unwrap_err().starts_with("The link dropped while the head unit was removing"));
+        assert!(commands.last().unwrap().contains("/run.log"), "{commands:?}");
     }
 }

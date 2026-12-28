@@ -78,6 +78,8 @@ export interface ReleaseInfo {
   asset: ReleaseAssetInfo;
   uninstall_asset?: ReleaseAssetInfo | null;
   cached_locally: boolean;
+  /** The release to preselect: stable, or the first one that is safe. */
+  recommended: boolean;
   cached_path: string | null;
 }
 
@@ -115,21 +117,11 @@ export interface OperationResult {
   details: string[];
 }
 
-interface CicStickLogFile {
-  name?: string;
-  filename?: string;
-  path?: string;
-  content?: string;
-}
-
 export interface CicStickReport {
-  mount_point?: string;
-  summary?: string;
-  found_files?: string[];
-  files?: CicStickLogFile[];
-  logs?: Array<CicStickLogFile | string>;
-  raw_text?: string;
-  [key: string]: unknown;
+  has_install_log: boolean;
+  status_summary: string;
+  /** File name and content. */
+  log_files: Array<[string, string]>;
 }
 
 // --- Tauri Command Wrappers ---
@@ -278,9 +270,10 @@ export function uninstallSshPackage(
 
 export function rebootUnit(
   params: SshConnectionParams | null,
+  unit: UnitFamily,
   gatewayIp: string | null
 ): Promise<OperationResult> {
-  return invoke<OperationResult>("reboot_unit_cmd", { params, gatewayIp });
+  return invoke<OperationResult>("reboot_unit_cmd", { params, unit, gatewayIp });
 }
 
 export function prepareNbtUsb(

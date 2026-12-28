@@ -38,6 +38,19 @@ pub struct LogEntry {
     pub message: String,
 }
 
+/// Output of a head unit can hold control characters, which a terminal would obey when it shows the log file.
+fn printable(message: &str) -> String {
+    let mut text = String::with_capacity(message.len());
+    for c in message.chars() {
+        match c {
+            '\n' | '\t' => text.push(c),
+            c if c.is_control() => text.extend(c.escape_default()),
+            c => text.push(c),
+        }
+    }
+    text
+}
+
 struct LoggerInner {
     entries: VecDeque<LogEntry>,
     file: Option<File>,
@@ -81,7 +94,7 @@ impl Logger {
             timestamp: Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
             level,
             source: source.to_string(),
-            message: message.into(),
+            message: printable(&message.into()),
         };
 
         if let Ok(mut guard) = self.inner.lock() {
@@ -157,5 +170,22 @@ impl Logger {
             );
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn control_characters_do_not_reach_the_log() {
+        let dir = std::env::temp_dir().join(format!("idi-logger-{}", std::process::id()));
+        let logger = Logger::new(dir.clone());
+        logger.info("test", "a\x1b[2Jb\rc\u{9b}31m\0\ttab\nline \u{e7}");
+        let clean = "a\\u{1b}[2Jb\\rc\\u{9b}31m\\u{0}\ttab\nline \u{e7}";
+        assert_eq!(logger.snapshot()[0].message, clean);
+        let file = std::fs::read_to_string(logger.log_file_path()).unwrap();
+        assert!(file.ends_with(&format!("[INFO] [test] {clean}\n")), "{file:?}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

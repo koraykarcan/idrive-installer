@@ -124,7 +124,9 @@ function finderBanner(result: FinderResult, props: IdentifyViewProps): HTMLEleme
     case "supported":
       return supportedBanner(
         result.unit,
-        result.unit === "cic" ? t("identifyCicHint") : t("identifyMapHint"),
+        result.unit === "cic"
+          ? t("identifyCicHint")
+          : t(result.unit === "nbtevo" ? "identifyEvoHint" : "identifyMapHint"),
         () => props.onOpenUnit(result.unit)
       );
     case "unsupported":
@@ -476,6 +478,7 @@ function renderCableCard(
       el("div", { className: "banner banner-danger" }, [
         el("div", { className: "banner-title", text: t("identifyUnsupportedTitle") }),
         el("div", { text: `${t("identifyUnknownSystem")} ${probe.os_info}` }),
+        ...probe.warnings.map((w) => el("div", { text: backendText(w) })),
       ])
     );
   }
