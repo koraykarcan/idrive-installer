@@ -12,6 +12,9 @@ use crate::core::archive::{extract_archive_from_path, ArchiveEntry};
 use crate::core::logger::Logger;
 use crate::core::ssh::{SshAuth, SshSession};
 use crate::releases::catalog::UnitFamily;
+use crate::units::entrynav2_job::{
+    installed, remote, run_job, JobKind, BUSY, DRYRUN, SPACE, UNINSTALLER,
+};
 use crate::units::{
     parse_df_avail_kb, probe_ssh_unit, safe_segment, OperationResult, SshConnectionParams,
 };
@@ -28,7 +31,6 @@ const ENTRYNAV2_LIBS: &str = "/usr/local/lib:/opt/hmi/lib:/usr/lib:/lib";
 const CARPLAY_STAGE: &str = "/tmp/carplay-stage";
 const CARPLAY_BACKUP: &str = "/var/local/data/CarPlay/.install-backup";
 const CARPLAY_PLUGIN: &str = "/opt/hmi/data/ro/Plugins/EntryCarPlay";
-const CARPLAY_RUNLOG: &str = "/tmp/entrynav2-carplay-run.log";
 const CARPLAY_MIN_FREE_KB: u64 = 8 * 1024;
 
 // EntryNav2-Android-Auto (Jiraiya43/EntryNav2-Android-Auto) remote paths & limits
@@ -37,6 +39,8 @@ const AA_DIR: &str = "/opt/aa";
 const AA_PLUGIN: &str = "/opt/hmi/data/ro/Plugins/EntryAad";
 const AA_DATA: &str = "/var/local/data/AA";
 const AA_MIN_FREE_KB: u64 = 16 * 1024;
+/// Started in front of a command that changes files: it goes on when the cable comes off.
+const KEEP_GOING: &str = "trap '' HUP INT TERM PIPE;";
 const AA_REQUIRED_BINARIES: [&str; 3] = [
     "opt/aa/entry-aad",
     "opt/aa/aa-supervisor",
@@ -135,8 +139,12 @@ async fn install_carplay(
         .to_string();
     logger.info(LOG_SOURCE, format!("Head unit software: {sw}"));
 
-    // Check whether EntryNav2-CarPlay is already installed
-    if carplay_is_installed(&session).await? {
+    let before = installed(&session).await?;
+    if before.busy {
+        return Err(BUSY.into());
+    }
+    // An interrupted installation can have all files, but nothing to remove them with: install again.
+    if before.complete {
         let on_car = read_remote_md5s(&session, &validated.expected_installed).await?;
         let same = count_matching_md5s(&validated.expected_installed, &on_car);
         if same == validated.expected_installed.len() {
@@ -160,18 +168,17 @@ async fn install_carplay(
                 ],
             });
         }
-        return Err(
-            "Another Apple CarPlay version is already installed on this head unit. Run Uninstall first (which restores backed-up files), then install again."
-                .into(),
+    }
+    if before.any {
+        logger.info(
+            LOG_SOURCE,
+            "CarPlay is already on this head unit: updating. Settings and pairings stay.",
         );
     }
 
-    // Check free space on /
-    let free_kb = check_root_free_space_kb(&session, CARPLAY_MIN_FREE_KB).await?;
-    logger.info(
-        LOG_SOURCE,
-        format!("Free space on /: {} MB (minimum {} MB)", free_kb / 1024, CARPLAY_MIN_FREE_KB / 1024),
-    );
+    let unpacked: usize = validated.entries.iter().map(|e| e.data.len()).sum();
+    let space = session.exec(&remote(SPACE, &[]), Duration::from_secs(30)).await?;
+    check_carplay_space(&space.stdout, unpacked as u64 / 1024 + 1)?;
 
     // Stage all validated files into /tmp/carplay-stage (RAM/tmpfs) using verified uploads
     logger.info(
@@ -183,7 +190,7 @@ async fn install_carplay(
     );
     let prep = session
         .exec(
-            &format!("rm -rf '{CARPLAY_STAGE}' && mkdir -p '{CARPLAY_STAGE}'"),
+            &format!("mkdir -p '{CARPLAY_STAGE}'"),
             Duration::from_secs(15),
         )
         .await?;
@@ -194,24 +201,29 @@ async fn install_carplay(
         ));
     }
 
-    let install_result = run_carplay_staged_install(&session, &validated, logger).await;
-    if install_result.is_err() {
-        let _ = session
-            .exec(
-                &format!("rm -rf '{CARPLAY_STAGE}' '{CARPLAY_RUNLOG}'"),
-                Duration::from_secs(15),
-            )
-            .await;
-    }
-    let notes = install_result?;
+    let notes = match stage_carplay(&session, &validated, logger).await {
+        Ok(notes) => notes,
+        Err(e) => {
+            remove_carplay_stage(&session).await;
+            return Err(e);
+        }
+    };
 
-    // Clean up staging area
-    let _ = session
-        .exec(
-            &format!("rm -rf '{CARPLAY_STAGE}' '{CARPLAY_RUNLOG}'"),
-            Duration::from_secs(15),
-        )
-        .await;
+    logger.info(
+        LOG_SOURCE,
+        "Installing. The head unit goes on by itself if the cable comes off; keep the ignition on.",
+    );
+    let session = run_carplay_job(session, params, JobKind::Install, logger).await?;
+
+    // The job has compared every file already. This reads them back once more, from the outside.
+    let on_car = read_remote_md5s(&session, &validated.expected_installed).await?;
+    let same = count_matching_md5s(&validated.expected_installed, &on_car);
+    if same != validated.expected_installed.len() {
+        return Err(format!(
+            "Post-install verification failed: only {same} of {} files matched expected MD5 on flash. Do not restart the head unit; install again.",
+            validated.expected_installed.len()
+        ));
+    }
 
     let mut details = vec![
         format!("Software: {sw}"),
@@ -223,6 +235,9 @@ async fn install_carplay(
         format!("Backup created at {CARPLAY_BACKUP}"),
         "Reboot the head unit, pair iPhone via Bluetooth for audio, then open iDrive > Media > Apple CarPlay.".into(),
     ];
+    if before.any {
+        details.push("Updated over the installed version. Settings and pairings were kept.".into());
+    }
     for n in notes {
         details.push(format!("Compatibility note: {n}"));
     }
@@ -242,7 +257,72 @@ async fn install_carplay(
     })
 }
 
-async fn run_carplay_staged_install(
+async fn remove_carplay_stage(session: &SshSession) {
+    let _ = session
+        .exec(&format!("rm -rf '{CARPLAY_STAGE}'"), Duration::from_secs(15))
+        .await;
+}
+
+/// Runs the job and tidies up, unless the job may still need its files.
+async fn run_carplay_job(
+    session: SshSession,
+    params: &SshConnectionParams,
+    kind: JobKind,
+    logger: &Logger,
+) -> Result<SshSession, String> {
+    let auth = SshAuth::from(params);
+    match run_job(session, &auth, kind, logger).await {
+        Ok(session) => {
+            remove_carplay_stage(&session).await;
+            Ok(session)
+        }
+        Err(e) => {
+            if !e.keep_stage {
+                if let Ok(session) = SshSession::connect(&auth).await {
+                    remove_carplay_stage(&session).await;
+                }
+            }
+            Err(e.message)
+        }
+    }
+}
+
+/// Reads the output of `space.sh`. /tmp holds the package and a copy of the installed version for the
+/// way back. iDrive can keep the old plugin open, so its space on / is not free after the removal.
+fn check_carplay_space(out: &str, unpacked_kb: u64) -> Result<(), String> {
+    let section = |name: &str| {
+        out.split("@@")
+            .find_map(|part| part.strip_prefix(name)?.strip_prefix('\n'))
+            .unwrap_or("")
+    };
+    let used_kb: u64 = section("used")
+        .lines()
+        .filter_map(|l| l.split_whitespace().next()?.parse::<u64>().ok())
+        .sum();
+    for (name, path, need_kb) in [
+        ("tmp", "/tmp", unpacked_kb + used_kb + 2048),
+        ("root", "/", CARPLAY_MIN_FREE_KB.max(unpacked_kb + 1024)),
+        ("data", "/var/local/data", 1024),
+    ] {
+        match parse_df_avail_kb(section(name)) {
+            Some(kb) if kb < need_kb => {
+                return Err(format!(
+                    "Not enough free space on {path}: {} MB available, {} MB required. Nothing was written.",
+                    kb / 1024,
+                    need_kb.div_ceil(1024)
+                ))
+            }
+            None if name == "root" => {
+                return Err("Could not determine free space on /. Nothing was written.".into())
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// Uploads the package to /tmp and lets it check the head unit. Changes nothing on the unit.
+async fn stage_carplay(
     session: &SshSession,
     validated: &ValidatedCarPlayArchive,
     logger: &Logger,
@@ -271,61 +351,35 @@ async fn run_carplay_staged_install(
     let compat_out = session.exec(&compat_cmd, Duration::from_secs(90)).await?;
     let combined_compat = format!("{}\n{}", compat_out.stdout, compat_out.stderr);
     let notes = parse_carplay_compat_verdict(&combined_compat)?;
+    if compat_out.exit_code != 0 {
+        return Err(format!(
+            "Head unit compatibility check did not finish (exit {}). Nothing was installed. Reboot the head unit and try again.",
+            compat_out.exit_code
+        ));
+    }
     for n in &notes {
         logger.warn(LOG_SOURCE, format!("Compatibility warning: {n}"));
     }
     logger.success(LOG_SOURCE, "Compatibility check passed.");
 
-    // Dry-run rehearsal of upstream install.sh in safe mode
-    let installer_cmd = format!(
-        "sh '{CARPLAY_STAGE}/deploy/install.sh' --stage '{CARPLAY_STAGE}/install-root' --mode safe"
-    );
-    logger.info(LOG_SOURCE, "Running upstream installer dry-run rehearsal...");
+    rehearse_carplay(session, JobKind::Install, logger).await?;
+    Ok(notes)
+}
+
+async fn rehearse_carplay(session: &SshSession, kind: JobKind, logger: &Logger) -> Result<(), String> {
+    logger.info(LOG_SOURCE, "Running the upstream scripts as a dry run...");
     let dry = session
-        .exec(&format!("{installer_cmd} --dry-run"), Duration::from_secs(60))
+        .exec(&remote(DRYRUN, &kind.vars()), Duration::from_secs(90))
         .await?;
     if dry.exit_code != 0 {
         return Err(format!(
-            "Installer dry-run failed (exit {}): {}. Nothing was modified.",
+            "Dry run failed (exit {}): {}. Nothing was changed.",
             dry.exit_code,
             last_non_empty_lines(&format!("{}\n{}", dry.stdout, dry.stderr), 3)
         ));
     }
-    logger.success(LOG_SOURCE, "Installer dry-run passed.");
-
-    // Actual install in safe mode (backs up modified files into CARPLAY_BACKUP and leaves uninstall.sh)
-    logger.info(
-        LOG_SOURCE,
-        format!(
-            "Installing into {CARPLAY_PLUGIN} and /opt/carplay (backups saved to {CARPLAY_BACKUP})..."
-        ),
-    );
-    let run_cmd = detached_command(&installer_cmd, CARPLAY_RUNLOG);
-    let run = session.exec(&run_cmd, Duration::from_secs(300)).await?;
-    if run.exit_code != 0 {
-        return Err(format!(
-            "Installer failed (exit {}): {}. Run Uninstall to restore backed-up files, then reboot the head unit.",
-            run.exit_code,
-            last_non_empty_lines(&format!("{}\n{}", run.stdout, run.stderr), 4)
-        ));
-    }
-
-    // Post-install verification: read back MD5 of every installed file from flash
-    logger.info(LOG_SOURCE, "Verifying installed files on flash via md5sum...");
-    let on_car = read_remote_md5s(session, &validated.expected_installed).await?;
-    let same = count_matching_md5s(&validated.expected_installed, &on_car);
-    if same != validated.expected_installed.len() {
-        return Err(format!(
-            "Post-install verification failed: only {same} of {} files matched expected MD5 on flash. Run Uninstall, reboot, and retry.",
-            validated.expected_installed.len()
-        ));
-    }
-    logger.success(
-        LOG_SOURCE,
-        format!("Verified {same}/{} files on flash.", validated.expected_installed.len()),
-    );
-
-    Ok(notes)
+    logger.success(LOG_SOURCE, "Dry run passed.");
+    Ok(())
 }
 
 async fn uninstall_carplay(
@@ -334,7 +388,11 @@ async fn uninstall_carplay(
 ) -> Result<OperationResult, String> {
     let (session, fp) = connect_and_probe_entrynav2(params, logger).await?;
 
-    if !carplay_is_installed(&session).await? {
+    let before = installed(&session).await?;
+    if before.busy {
+        return Err(BUSY.into());
+    }
+    if !before.any {
         logger.info(
             LOG_SOURCE,
             "EntryNav2 Apple CarPlay is not installed; nothing to remove.",
@@ -345,46 +403,39 @@ async fn uninstall_carplay(
             verified: true,
             requires_reboot: false,
             host_key_fingerprint: Some(fp),
-            details: vec![format!("No backup manifest found at {CARPLAY_BACKUP}/manifest.txt")],
+            details: vec![format!("Found neither {CARPLAY_PLUGIN} nor {CARPLAY_BACKUP}/manifest.txt")],
         });
     }
 
-    let script = format!("sh '{CARPLAY_BACKUP}/uninstall.sh'");
-    logger.info(LOG_SOURCE, "Running upstream uninstaller dry-run rehearsal...");
-    let dry = session
-        .exec(&format!("{script} --dry-run"), Duration::from_secs(60))
+    // Used when the unit has no uninstaller of its own.
+    let _ = session
+        .exec(&format!("rm -rf '{CARPLAY_STAGE}'"), Duration::from_secs(15))
         .await?;
-    if dry.exit_code != 0 {
-        return Err(format!(
-            "Uninstaller dry-run failed (exit {}): {}. Nothing was changed.",
-            dry.exit_code,
-            last_non_empty_lines(&format!("{}\n{}", dry.stdout, dry.stderr), 3)
-        ));
+    session
+        .upload_verified(
+            &format!("{CARPLAY_STAGE}/deploy/uninstall.sh"),
+            crate::units::entrynav2_job::unix(UNINSTALLER).as_bytes(),
+            true,
+        )
+        .await?;
+    if let Err(e) = rehearse_carplay(&session, JobKind::Uninstall, logger).await {
+        remove_carplay_stage(&session).await;
+        return Err(e);
     }
 
     logger.info(
         LOG_SOURCE,
         "Removing EntryNav2 Apple CarPlay and restoring backed-up files...",
     );
-    let run = session
-        .exec(&detached_command(&script, CARPLAY_RUNLOG), Duration::from_secs(300))
-        .await?;
+    let session = run_carplay_job(session, params, JobKind::Uninstall, logger).await?;
     let left = session
         .exec(
-            "test -e /opt/carplay/carplayd && echo CP_LEFT",
+            "test -e /opt/carplay/carplayd && echo CP_LEFT; echo CP_CHECKED",
             Duration::from_secs(10),
         )
         .await?;
-    let _ = session
-        .exec(&format!("rm -f '{CARPLAY_RUNLOG}'"), Duration::from_secs(10))
-        .await;
-
-    if run.exit_code != 0 || left.stdout.contains("CP_LEFT") {
-        return Err(format!(
-            "Could not remove EntryNav2 Apple CarPlay (exit {}): {}. Restart the head unit and try again.",
-            run.exit_code,
-            last_non_empty_lines(&format!("{}\n{}", run.stdout, run.stderr), 4)
-        ));
+    if left.stdout.contains("CP_LEFT") || !left.stdout.contains("CP_CHECKED") {
+        return Err("Could not remove EntryNav2 Apple CarPlay. Restart the head unit and try again.".into());
     }
 
     logger.success(
@@ -401,18 +452,9 @@ async fn uninstall_carplay(
         details: vec![
             "Removed /opt/carplay and EntryCarPlay plugin.".into(),
             "Restored all backed-up system files.".into(),
+            "Removed the CarPlay pairings.".into(),
         ],
     })
-}
-
-async fn carplay_is_installed(session: &SshSession) -> Result<bool, String> {
-    let out = session
-        .exec(
-            &format!("test -f '{CARPLAY_BACKUP}/manifest.txt' && echo CP_INSTALLED"),
-            Duration::from_secs(10),
-        )
-        .await?;
-    Ok(out.stdout.contains("CP_INSTALLED"))
 }
 
 // ---------------------------------------------------------------------------
@@ -505,7 +547,7 @@ async fn install_aa(
             validated.expected_installed.len()
         ),
         format!("Installed into {AA_DIR} and {AA_PLUGIN}"),
-        "After reboot: iDrive > Media > Android Auto > Start Android Auto (pair phone by Bluetooth first).".into(),
+        "After reboot: iDrive > Media > Android Auto > Start Android Auto. Pair the phone by Bluetooth after that, not before.".into(),
     ];
     if usb_only {
         details.push(
@@ -612,7 +654,7 @@ async fn run_aa_staged_install(
         format!("Remounting / read-write and copying files to {AA_DIR} and {AA_PLUGIN}..."),
     );
     let install_cmd = format!(
-        "mount -o remount,rw / || exit 3; \
+        "{KEEP_GOING} mount -o remount,rw / || exit 3; \
          (mkdir -p '{AA_PLUGIN}' '{AA_DIR}' && rm -f '{AA_PLUGIN}'/* '{AA_DIR}'/* && cd '{AA_STAGE}' && \
           cp opt/hmi/data/ro/Plugins/EntryAad/* '{AA_PLUGIN}/' && cp opt/aa/* '{AA_DIR}/' && \
           chmod 755 '{AA_DIR}/entry-aad' '{AA_DIR}/aa-supervisor' '{AA_PLUGIN}/libEntryAad.so' && \
@@ -696,7 +738,7 @@ async fn uninstall_aa(
         format!("Remounting / read-write and removing {AA_DIR}, {AA_PLUGIN}, and {AA_DATA}..."),
     );
     let rm_cmd = format!(
-        "mount -o remount,rw / || exit 3; rm -rf '{AA_PLUGIN}' '{AA_DIR}'; R=$?; sync; mount -o remount,ro / 2>/dev/null; rm -rf '{AA_DATA}'; exit $R"
+        "{KEEP_GOING} mount -o remount,rw / || exit 3; rm -rf '{AA_PLUGIN}' '{AA_DIR}'; R=$?; sync; mount -o remount,ro / 2>/dev/null; rm -rf '{AA_DATA}'; exit $R"
     );
     let rm_out = session.exec(&rm_cmd, Duration::from_secs(60)).await?;
     if rm_out.exit_code == 3 {
@@ -784,9 +826,19 @@ async fn connect_and_probe_entrynav2(
     Ok((session, fp))
 }
 
+/// Size minus used, as the Android Auto project counts it: root may also use the reserved blocks, which
+/// `Available` leaves out.
+fn parse_df_unused_kb(out: &str) -> Option<u64> {
+    let fields: Vec<&str> = out.lines().skip(1).flat_map(str::split_whitespace).collect();
+    let percent = fields.iter().position(|f| f.ends_with('%') && f.len() > 1)?;
+    let size: u64 = fields.get(percent.checked_sub(3)?)?.parse().ok()?;
+    let used: u64 = fields.get(percent - 2)?.parse().ok()?;
+    size.checked_sub(used)
+}
+
 async fn check_root_free_space_kb(session: &SshSession, min_kb: u64) -> Result<u64, String> {
     let df = session.exec("df -k /", Duration::from_secs(15)).await?;
-    match parse_df_avail_kb(&df.stdout) {
+    match parse_df_unused_kb(&df.stdout) {
         Some(kb) if kb < min_kb => Err(format!(
             "Not enough free space on /: {} MB available, {} MB required. Nothing was written.",
             kb / 1024,
@@ -844,10 +896,6 @@ fn count_md5sum_c_oks(output: &str) -> usize {
         .lines()
         .filter(|l| l.trim_end().ends_with(": OK"))
         .count()
-}
-
-fn detached_command(cmd: &str, log_path: &str) -> String {
-    format!("{cmd} > '{log_path}' 2>&1 < /dev/null; R=$?; cat '{log_path}'; exit $R")
 }
 
 fn last_non_empty_lines(text: &str, max_lines: usize) -> String {
@@ -1345,11 +1393,29 @@ mod tests {
     }
 
     #[test]
+    fn carplay_needs_space_for_the_way_back() {
+        let df = |kb: u64| format!("Filesystem 1K-blocks Used Available Use% Mounted on\n/dev/x\n 500000 1 {kb} 1% /\n");
+        let out = |tmp: u64, root: u64| {
+            format!("@@tmp\n{}@@root\n{}@@data\n{}@@used\n6000\t/opt/carplay\n2000\t/x\n", df(tmp), df(root), df(9000))
+        };
+        assert!(check_carplay_space(&out(20048, 11024), 10000).is_ok());
+        assert!(check_carplay_space(&out(20047, 11024), 10000).unwrap_err().contains("on /tmp:"));
+        assert!(check_carplay_space(&out(20048, 11023), 10000).unwrap_err().contains("on /:"));
+        assert!(check_carplay_space(&out(90000, 5000), 100).unwrap_err().contains("8 MB required"));
+        assert!(check_carplay_space("", 100).is_err());
+    }
+
+    #[test]
     fn parses_df_output() {
         let normal = "Filesystem           1K-blocks      Used Available Use% Mounted on\n/dev/mmcblk0p2          512000    300000    212000  59% /\n";
         assert_eq!(parse_df_avail_kb(normal), Some(212000));
 
         let wrapped = "Filesystem           1K-blocks      Used Available Use% Mounted on\n/dev/mapper/very-long-root-device\n                        512000    300000     65536  87% /\n";
         assert_eq!(parse_df_avail_kb(wrapped), Some(65536));
+
+        // 5% reserved blocks count as free.
+        let reserved = "Filesystem 1K-blocks Used Available Use% Mounted on\n/dev/x\n 512000 300000 186400 62% /\n";
+        assert_eq!(parse_df_unused_kb(reserved), Some(212000));
+        assert_eq!(parse_df_unused_kb("df: /: not found"), None);
     }
 }
