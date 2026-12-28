@@ -775,6 +775,9 @@ mod tests {
         links_among_the_settings_lead_nowhere
         backup_that_is_a_link_is_refused
         data_folders_that_are_links_are_refused
+        a_backup_folder_with_links_inside_is_refused
+        records_that_are_no_plain_files_are_refused
+        a_carplay_conf_that_is_no_file_is_refused
         only_one_of_many_starters_gets_the_lock
         old_locks_do_not_block
         a_job_of_the_other_app_keeps_the_lock

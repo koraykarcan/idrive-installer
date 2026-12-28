@@ -272,14 +272,29 @@ verify_install() {
     return $VERIFY
 }
 
+refuse() {
+    echo "ERROR: refused, nothing was changed: $1"
+    finish 1 unchanged
+}
+
+# Root would read, write and remove in another place, or wait forever for a pipe.
+check_plain() {
+    [ ! -L "$1" ] || refuse "$1 is a link"
+    [ ! -e "$1" ] || [ -f "$1" ] || [ -d "$1" ] || refuse "$1 is neither a file nor a folder"
+}
+
 prepare() {
     step backup running
-    # Everything below would read, write and remove in another place. No release makes links of these.
-    for l in "$DATA" "$BACKUP"; do
-        [ -L "$l" ] || continue
-        echo "ERROR: refused, nothing was changed: $l is a link"
-        finish 1 unchanged
-    done
+    check_plain "$DATA"
+    check_plain "$BACKUP"
+    # install.sh of every release makes only plain files and folders in there. It writes to all of the names
+    # again if the manifest is missing. They differ, so look at each one: there are about 20.
+    if [ -d "$BACKUP" ]; then
+        (cd "$BACKUP" && find .) > "$JOB/tree1" || refuse "$BACKUP cannot be read"
+        while IFS= read -r f; do
+            check_plain "$BACKUP/${f#./}"
+        done < "$JOB/tree1"
+    fi
     HAD_INSTALL=0
     have_install && HAD_INSTALL=1
     if ! cp "$STAGE/uninstall.sh" "$JOB/uninstall.sh" || ! snapshot_settings || ! save_rollback; then
@@ -292,6 +307,8 @@ prepare() {
 }
 
 do_install() {
+    # A link to a file is not a setting of ours, but it stays and is not written.
+    [ -f "$DATA/carplay.conf" ] || check_plain "$DATA/carplay.conf"
     prepare
     step install running
     if [ "$HAD_INSTALL" = 1 ]; then
