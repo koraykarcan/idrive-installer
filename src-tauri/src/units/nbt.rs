@@ -52,17 +52,23 @@ enum ValidatedNbtPayload {
     },
 }
 
-/// Quoted paths in `RT_DIR` with the names of the files that now live in `slot_dir`.
-fn pre_slot_files<'a>(
-    slot_dir: &str,
-    installed: impl Iterator<Item = &'a str>,
-) -> Result<Vec<String>, String> {
-    let prefix = format!("{slot_dir}/");
-    installed
-        .filter(|path| path.starts_with(&prefix))
-        .filter_map(|path| path.rsplit('/').next())
+/// Files in `RT_DIR` that belong to the slots or the user's settings, not to an old package.
+const RT_KEEP: [&str; 3] = ["slot", "vid.dpi", "disabled"];
+
+/// Quoted paths in `RT_DIR` with the names of the files that now live in `slot_dir`, except those
+/// that this package installs into `RT_DIR` itself.
+fn pre_slot_files(slot_dir: &str, installed: &[String]) -> Result<Vec<String>, String> {
+    let names: BTreeSet<&str> = installed
+        .iter()
+        .filter_map(|path| path.strip_prefix(slot_dir)?.strip_prefix('/'))
+        .filter(|rest| !rest.contains('/') && !RT_KEEP.contains(rest))
         .chain(["VERSION"])
-        .map(|name| quote_nbt_path(&format!("{RT_DIR}/{name}")))
+        .collect();
+    names
+        .into_iter()
+        .map(|name| format!("{RT_DIR}/{name}"))
+        .filter(|path| !installed.contains(path))
+        .map(|path| quote_nbt_path(&path))
         .collect()
 }
 
@@ -761,8 +767,6 @@ pub async fn install_nbt(
                 }
             }
 
-            let runtime_names: Vec<String> = runtime_files.iter().map(|(p, _, _)| p.clone()).collect();
-
             // 1. Mark slot unproven before writing
             let mark_path = format!("{slot_dir}/{SLOT_MARK}");
             let proven_path = format!("{slot_dir}/{SLOT_PROVEN}");
@@ -835,7 +839,7 @@ pub async fn install_nbt(
 
             // Packages from before the slots kept their programs in RT_DIR itself. Upstream's installer
             // removes them once the new loader is in place; settings and logs stay.
-            let old_files = pre_slot_files(&slot_dir, runtime_names.iter().map(String::as_str))?;
+            let old_files = pre_slot_files(&slot_dir, &rt_paths)?;
             let _ = session
                 .exec(&format!("rm -f {}", old_files.join(" ")), Duration::from_secs(15))
                 .await;
@@ -1333,6 +1337,23 @@ mod tests {
             stale_names(". .. boot.sh version unproven old_program\n", &package, slot),
             ["old_program"]
         );
+    }
+
+    #[test]
+    fn only_old_copies_of_slot_files_are_removed_from_the_runtime_folder() {
+        let slot = format!("{RT_DIR}/slot-b");
+        let old_files = |names: &[&str]| pre_slot_files(&slot, &names.iter().map(|n| format!("{RT_DIR}/{n}")).collect::<Vec<_>>());
+        let quoted = |names: &[&str]| Ok(names.iter().map(|n| format!("'{RT_DIR}/{n}'")).collect::<Vec<_>>());
+        // Files below a folder of the slot, the slots' own files and settings, and files of this package stay.
+        assert_eq!(
+            old_files(&[
+                "slot-b/boot.sh", "slot-b/lib/native_service", "slot-b/slot", "slot-b/vid.dpi", "slot-b/disabled",
+                "slot-b/carplay.oem-icon.png", "carplay.oem-icon.png", "slot-bc/other", "wifi-firmware/a.bin",
+            ]),
+            quoted(&["VERSION", "boot.sh"])
+        );
+        assert_eq!(old_files(&["slot-b/VERSION", "slot-b/boot.sh"]), quoted(&["VERSION", "boot.sh"]));
+        assert_eq!(old_files(&["slot-b/boot.sh", "VERSION"]), quoted(&["boot.sh"]));
     }
 
     #[test]
