@@ -52,6 +52,20 @@ enum ValidatedNbtPayload {
     },
 }
 
+/// Quoted paths in `RT_DIR` with the names of the files that now live in `slot_dir`.
+fn pre_slot_files<'a>(
+    slot_dir: &str,
+    installed: impl Iterator<Item = &'a str>,
+) -> Result<Vec<String>, String> {
+    let prefix = format!("{slot_dir}/");
+    installed
+        .filter(|path| path.starts_with(&prefix))
+        .filter_map(|path| path.rsplit('/').next())
+        .chain(["VERSION"])
+        .map(|name| quote_nbt_path(&format!("{RT_DIR}/{name}")))
+        .collect()
+}
+
 fn safe_nbt_path(p: &str) -> bool {
     let inside = [RT_DIR, PLUGIN_DIR, SLOT_LINK, UPDATE_DIR]
         .iter()
@@ -747,6 +761,8 @@ pub async fn install_nbt(
                 }
             }
 
+            let runtime_names: Vec<String> = runtime_files.iter().map(|(p, _, _)| p.clone()).collect();
+
             // 1. Mark slot unproven before writing
             let mark_path = format!("{slot_dir}/{SLOT_MARK}");
             let proven_path = format!("{slot_dir}/{SLOT_PROVEN}");
@@ -816,6 +832,13 @@ pub async fn install_nbt(
 
             // 4. Atomically swap plugin loader directory with backup (plugin.old)
             swap_plugin_folder(&session, &plugin_files, logger).await?;
+
+            // Packages from before the slots kept their programs in RT_DIR itself. Upstream's installer
+            // removes them once the new loader is in place; settings and logs stay.
+            let old_files = pre_slot_files(&slot_dir, runtime_names.iter().map(String::as_str))?;
+            let _ = session
+                .exec(&format!("rm -f {}", old_files.join(" ")), Duration::from_secs(15))
+                .await;
 
             // 5. Tidy flags (ensure vid.dpi exists, clear disabled flag)
             let _ = session
@@ -1142,7 +1165,9 @@ fn write_and_verify_usb_file(
     Ok(OperationResult {
         success: true,
         message: format!(
-            "USB update {target_name} written and SHA-256 verified on {}. Eject safely and run iDrive > Settings > Software Update.",
+            "USB update {target_name} written and SHA-256 verified on {}. Eject safely and run iDrive > Settings > Software Update. \
+             iDrive then shows an error such as \"Operation currently not available\": this is expected. Take the stick out, \
+             lock the car, wait 10 to 30 minutes and switch the ignition on again.",
             usb_mount.display()
         ),
         verified: true,

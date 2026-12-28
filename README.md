@@ -26,7 +26,7 @@ Each package fits one head unit only. The quickest way to tell is the name of th
 | Map name | Head unit | Years (approx.) | Supported |
 |---|---|---|---|
 | **Next** | NBT (iDrive 4) | 2012–2018 | Yes |
-| **Evo** | NBT EVO (iDrive 4 / 5 / 6) | 2014 and later | Yes |
+| **Evo** | NBT EVO (iDrive 5 / 6) | 2014 and later | Yes, except iDrive 4 software |
 | **Way** | EntryNav2 (Entry Evo) | 2016 and later | Yes |
 | **Premium** | CIC HIGH (iDrive 3) | 2008–2016 | Yes |
 | **Route** | EntryNav, first generation | 2013–2017 | No |

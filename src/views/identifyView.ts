@@ -123,7 +123,9 @@ function finderBanner(result: FinderResult, props: IdentifyViewProps): HTMLEleme
     case "supported":
       return supportedBanner(
         result.unit,
-        result.unit === "cic" ? t("identifyCicHint") : t("identifyMapHint"),
+        result.unit === "cic"
+          ? t("identifyCicHint")
+          : t(result.unit === "nbtevo" ? "identifyEvoHint" : "identifyMapHint"),
         () => props.onOpenUnit(result.unit)
       );
     case "unsupported":

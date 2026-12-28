@@ -12,7 +12,8 @@ use crate::core::archive::{extract_archive_from_path, ArchiveEntry};
 use crate::core::http::sha256_hex;
 use crate::core::logger::Logger;
 use crate::core::ssh::{posix_cksum, SshAuth, SshSession};
-use crate::releases::catalog::UnitFamily;
+use crate::releases::catalog::{UnitFamily, CPA_FIRST_GUARDED_HUD};
+use crate::releases::parse_version;
 use crate::units::{probe_ssh_unit, safe_segment, OperationResult, SshConnectionParams};
 use std::collections::HashMap;
 use std::io::Write;
@@ -66,6 +67,9 @@ const AA_PLUGIN_FILES: [&str; 5] = [
     "NbtAad_ALL_Texts.zip",
     "libNbtAad.so",
 ];
+/// Written by CarPlay Advanced Settings 2.0 and later.
+const CPA_RECORD: &str = "/var/opt/hmi/data/rw/carplaymenu/install_record";
+const CPA_CLUSTERHUD_USER: &str = "/var/opt/hmi/data/rw/clusterhud/users/carplay";
 const CARPLAY_CFG: &str = "/var/opt/conn/carplay";
 
 /// iDrive 6 signature in `HmiMain3D` (knob tilts handled by iDrive 6 itself).
@@ -600,6 +604,29 @@ async fn unstage_dir(session: &SshSession, omap: &OmapTarget, dir: &str) {
         .await;
 }
 
+/// The `VERSION=` line of upstream's script.
+fn script_version(script: &[u8]) -> Option<semver::Version> {
+    String::from_utf8_lossy(script)
+        .lines()
+        .find_map(|l| l.strip_prefix("VERSION="))
+        .and_then(parse_version)
+}
+
+fn has_hud_guard(version: Option<&semver::Version>) -> bool {
+    version.is_some_and(|v| Some(v) >= parse_version(CPA_FIRST_GUARDED_HUD).as_ref())
+}
+
+/// An older uninstaller does not know everything that a newer release put on the unit.
+fn uninstaller_too_old(script: &[u8], state: &str) -> bool {
+    let installed = state
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("version="))
+        .and_then(parse_version);
+    let knows_clusterhud = String::from_utf8_lossy(script).contains("clusterhud");
+    (state.contains("CHS_ON") && !knows_clusterhud)
+        || installed.is_some_and(|i| script_version(script).is_none_or(|s| s < i))
+}
+
 async fn install_carplay_adv(
     session: &SshSession,
     omap: &OmapTarget,
@@ -695,6 +722,7 @@ async fn install_carplay_adv(
     } else {
         supported_as(&supported_table(&script_str), &hmi_sum, &conn_sum)
     };
+    let version = script_version(&rel.script);
     let (kind, mode) = match (id6, &software) {
         (true, _) => ("id6", "hud"),
         (false, Some(_)) => ("id5", "full"),
@@ -725,6 +753,13 @@ async fn install_carplay_adv(
             );
             details.push(format!("Build: iDrive 5 unlisted {hmi_sum} (mode: hud)"));
         }
+    }
+
+    if mode == "hud" && !has_hud_guard(version.as_ref()) {
+        return Err(format!(
+            "This release does not protect this head unit against a restart loop. \
+             Choose {CPA_FIRST_GUARDED_HUD} or newer. Nothing was installed."
+        ));
     }
 
     // 2. Local pre-install backup of all files that may be modified
@@ -1307,6 +1342,23 @@ async fn uninstall_carplay_adv(
     rel: &CarPlayAdvRelease,
     logger: &Logger,
 ) -> Result<OperationResult, String> {
+    let state = session
+        .exec(
+            &omap.ksh_cmd(&format!(
+                "/bin/cat {CPA_RECORD} 2>/dev/null; [ -e {CPA_CLUSTERHUD_USER} ] && echo CHS_ON; true"
+            )),
+            Duration::from_secs(15),
+        )
+        .await?
+        .stdout;
+    if uninstaller_too_old(&rel.script, &state) {
+        return Err(
+            "The chosen release is older than the installed one and would leave files behind. \
+             Choose the installed release or a newer one. Nothing was changed."
+                .into(),
+        );
+    }
+
     let prep = session
         .exec(
             &omap.ksh_cmd(&format!("rm -rf {CPA_STAGE}; mkdir -p {CPA_STAGE}")),
@@ -1584,6 +1636,28 @@ mod tests {
             CpaUninstall::Failed("ERROR: Cannot remount / writable.".into())
         );
         assert!(matches!(cpa_uninstall_outcome(0, ""), CpaUninstall::Failed(_)));
+    }
+
+    #[test]
+    fn hud_mode_needs_a_release_with_the_restart_guard() {
+        let guarded = |line: &str| has_hud_guard(script_version(line.as_bytes()).as_ref());
+        for old in ["VERSION=1.5.3", "VERSION=2.0.0-beta.19", "echo no version", "VERSION=x"] {
+            assert!(!guarded(old), "{old}");
+        }
+        for new in ["#!/bin/sh\nVERSION=2.0.0-rc.1\n", "VERSION=2.0.0-rc.10", "VERSION=2.0.0", "VERSION=2.1.0-beta.1"] {
+            assert!(guarded(new), "{new}");
+        }
+    }
+
+    #[test]
+    fn an_older_uninstaller_is_refused() {
+        let old = b"VERSION=1.5.3\n";
+        let new = b"VERSION=2.0.0-rc.1\nCLUSTERHUD_HOME=/x/clusterhud\n";
+        assert!(uninstaller_too_old(old, "version=2.0.0-rc.1\nmode=hud\nCHS_ON\n"));
+        assert!(uninstaller_too_old(old, "CHS_ON\n"));
+        assert!(!uninstaller_too_old(new, "version=2.0.0-rc.1\nCHS_ON\n"));
+        assert!(!uninstaller_too_old(new, "version=2.0.0-beta.19\n"));
+        assert!(!uninstaller_too_old(old, ""));
     }
 
     #[test]

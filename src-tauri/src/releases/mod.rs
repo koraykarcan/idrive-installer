@@ -10,6 +10,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::RwLock;
 
+/// Long enough for the known problems that projects list below their news.
+const MAX_NOTES_CHARS: usize = 8000;
+
 const RELEASE_CACHE_TTL: Duration = Duration::from_secs(300);
 
 /// This app's own repository.
@@ -47,6 +50,9 @@ pub struct ReleaseInfo {
     pub uninstall_asset: Option<ReleaseAssetInfo>,
     pub cached_locally: bool,
     pub cached_path: Option<String>,
+    /// The release most people should install; the app preselects it.
+    #[serde(default)]
+    pub recommended: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -220,7 +226,7 @@ fn filter_gh_releases(
                 .as_deref()
                 .unwrap_or_default()
                 .chars()
-                .take(1200)
+                .take(MAX_NOTES_CHARS)
                 .collect(),
             asset: asset.into(),
             uninstall_asset: rel
@@ -230,9 +236,37 @@ fn filter_gh_releases(
                 .map(Into::into),
             cached_locally: cached,
             cached_path: cached.then(|| local.to_string_lossy().into_owned()),
+            recommended: false,
         });
     }
+    mark_recommended(pkg, &mut out);
     Ok(out)
+}
+
+/// Reads "v2.0.0-rc.1" or "2.0.0-rc.1".
+pub fn parse_version(text: &str) -> Option<semver::Version> {
+    semver::Version::parse(text.trim().trim_start_matches('v')).ok()
+}
+
+/// Marks the newest stable release, or the newest one of a project that has none. For a package with
+/// a `first_safe_version` it is the highest version from there on.
+fn mark_recommended(pkg: &PackageCatalogItem, releases: &mut [ReleaseInfo]) {
+    let pick = match pkg.first_safe_version.and_then(parse_version) {
+        Some(safe) => releases
+            .iter()
+            .enumerate()
+            .filter_map(|(i, r)| Some((parse_version(&r.tag_name)?, i)))
+            .filter(|(v, _)| *v >= safe)
+            .max()
+            .map(|(_, i)| i),
+        None => releases
+            .iter()
+            .position(|r| r.channel == ReleaseChannel::Stable)
+            .or(if releases.is_empty() { None } else { Some(0) }),
+    };
+    if let Some(i) = pick {
+        releases[i].recommended = true;
+    }
 }
 
 /// Fetches releases from GitHub API using a shared `reqwest::Client` and in-memory ETag/TTL cache,
@@ -472,6 +506,7 @@ fn scan_offline_cache(cache_root: &Path, pkg: &PackageCatalogItem) -> Vec<Releas
                 uninstall_asset: None,
                 cached_locally: true,
                 cached_path: Some(p.to_string_lossy().into_owned()),
+                recommended: false,
             });
         }
         for r in &mut releases {
@@ -479,6 +514,7 @@ fn scan_offline_cache(cache_root: &Path, pkg: &PackageCatalogItem) -> Vec<Releas
         }
         found.append(&mut releases);
     }
+    mark_recommended(pkg, &mut found);
     found
 }
 
@@ -563,6 +599,32 @@ mod tests {
         assert_eq!(classify_channel("v1.3.0-beta.1", "Beta 1", true), ReleaseChannel::Beta);
         assert_eq!(classify_channel("v1.3.0-rc.1", "RC 1", true), ReleaseChannel::Prerelease);
         assert_eq!(classify_channel("v1.3.0", "Preview", true), ReleaseChannel::Prerelease);
+    }
+
+    #[test]
+    fn recommends_stable_then_newest_and_never_an_unsafe_release() {
+        let pick = |id: &str, tags: &[(&str, bool)]| {
+            let list: Vec<GhRelease> = tags
+                .iter()
+                .map(|(tag, prerelease)| {
+                    serde_json::from_value(serde_json::json!({
+                        "tag_name": tag, "name": tag, "published_at": null, "prerelease": prerelease,
+                        "draft": false, "html_url": "", "body": null,
+                        "assets": [{ "name": "carplay.zip", "browser_download_url": "", "size": 1, "digest": null }]
+                    }))
+                    .unwrap()
+                })
+                .collect();
+            let out = filter_gh_releases(&list, find_package(id).unwrap(), Path::new("/none"), id, true, true, true).unwrap();
+            assert!(out.iter().filter(|r| r.recommended).count() <= 1);
+            out.into_iter().find(|r| r.recommended).map(|r| r.tag_name)
+        };
+        assert_eq!(pick("entrynav2_carplay", &[("v0.4.4-beta.4", true), ("v0.4.3", false), ("v0.4.2", false)]).as_deref(), Some("v0.4.3"));
+        assert_eq!(pick("nbt_jayjay", &[("v2026.12.14", true), ("v2026.12.08", true)]).as_deref(), Some("v2026.12.14"));
+        let cpa = [("v1.5.5", true), ("v2.0.0-rc.1", true), ("v2.0.0-beta.19", true), ("v1.5.3", false)];
+        assert_eq!(pick("nbtevo_carplay_adv", &cpa).as_deref(), Some("v2.0.0-rc.1"));
+        assert_eq!(pick("nbtevo_carplay_adv", &cpa[2..]), None);
+        assert_eq!(pick("nbtevo_aa", &[]), None);
     }
 
     #[test]

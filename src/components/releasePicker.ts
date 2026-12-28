@@ -18,6 +18,8 @@ export interface ReleasePickerState {
   includeStable: boolean;
   includeBeta: boolean;
   includePrerelease: boolean;
+  /** The app ticked the pre-release box itself, because the recommended release is one. */
+  prereleaseShownByApp: boolean;
   loadingReleases: boolean;
   releasesLoadedForPkg: string | null;
   releasesOffline: boolean;
@@ -37,6 +39,7 @@ export function createReleasePickerState(
     includeStable: true,
     includeBeta: true,
     includePrerelease: false,
+    prereleaseShownByApp: false,
     loadingReleases: false,
     releasesLoadedForPkg: null,
     releasesOffline: false,
@@ -85,8 +88,18 @@ function ensureValidSelectedTag(state: ReleasePickerState): ReleaseInfo | null {
   const visible = filterReleasesByChannel(state);
   const current = visible.find((r) => r.tag_name === state.selectedReleaseTag);
   if (current) return current;
-  state.selectedReleaseTag = visible[0]?.tag_name ?? null;
-  return visible[0] ?? null;
+  const next = visible.find((r) => r.recommended) ?? visible[0] ?? null;
+  state.selectedReleaseTag = next?.tag_name ?? null;
+  return next;
+}
+
+/** Some projects publish only pre-releases; without this their list looks empty. */
+function showRecommendedChannel(state: ReleasePickerState): void {
+  const recommended = state.releases.find((r) => r.recommended);
+  if (recommended?.channel === "prerelease" && !state.includePrerelease) {
+    state.includePrerelease = true;
+    state.prereleaseShownByApp = true;
+  }
 }
 
 export async function loadReleasesForState(
@@ -110,6 +123,7 @@ export async function loadReleasesForState(
     state.releases = resp.releases;
     state.releasesOffline = resp.offline;
     state.releasesLoadedForPkg = reqPkgId;
+    showRecommendedChannel(state);
     ensureValidSelectedTag(state);
   } catch (err) {
     if (reqPkgId !== state.selectedPackageId) return;
@@ -166,6 +180,10 @@ export function renderReleasePickerCard(
       state.selectedPackageId = pkg.id;
       state.releasesLoadedForPkg = null;
       state.releases = [];
+      if (state.prereleaseShownByApp) {
+        state.includePrerelease = false;
+        state.prereleaseShownByApp = false;
+      }
       state.selectedReleaseTag = null;
       state.releasesError = null;
       state.downloadMessage = null;
@@ -231,6 +249,7 @@ export function renderReleasePickerCard(
         }),
         mkChannelCheck(t("channelPrerelease"), state.includePrerelease, (v) => {
           state.includePrerelease = v;
+          state.prereleaseShownByApp = false;
         }),
       ]),
     ])
@@ -288,6 +307,9 @@ export function renderReleasePickerCard(
           className: channelBadgeClass(rel.channel),
           text: channelLabel(rel.channel),
         }),
+        rel.recommended
+          ? el("span", { className: "badge badge-success", text: t("badgeRecommended") })
+          : null,
         rel.cached_locally
           ? el("span", {
               className: "badge badge-success",

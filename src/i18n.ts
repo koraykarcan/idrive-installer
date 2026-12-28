@@ -42,6 +42,7 @@ const translations = {
     identifyOpenPage: "{unit} sayfasını aç",
     identifyMapHint:
       "Kurulumdan önce uygulama üniteye bağlanıp bunu bir kez daha doğrular; uyuşmazsa hiçbir şey yazmaz.",
+    identifyEvoHint: "Paketler iDrive 5 ve 6 için. 2014-2015 yapımı bazı araçlardaki iDrive 4 yazılımlı NBT EVO desteklenmez. Emin değilseniz ENET kablosuyla kontrol edin, uyumsuzsa program kurulumu durdurur.",
     identifyCicHint:
       "CIC HIGH kurulumu USB bellekle yapılır. Araçtaki kurulum dosyası yazılım sürümünüzü ayrıca denetler.",
     identifyUnsupportedTitle: "Bu ünite desteklenmiyor",
@@ -82,6 +83,7 @@ const translations = {
     badgeCached: "Çevrimdışı hazır",
     badgeStable: "Normal (Stable)",
     badgePrerelease: "Deneme sürümü (Pre-release)",
+    badgeRecommended: "Önerilen",
     badgeMatch: "Uyumlu",
     badgeMismatch: "Uyumsuz — Kurulum Engellendi",
     badgeFat32: "FAT32",
@@ -319,6 +321,7 @@ const translations = {
     identifyOpenPage: "Open the {unit} page",
     identifyMapHint:
       "Before installing, the app connects to the unit and checks this again. If it doesn't match, nothing is written.",
+    identifyEvoHint: "The packages are for iDrive 5 and 6. An NBT EVO with iDrive 4 software, found in some 2014-2015 cars, is not supported. If you are not sure, check with the ENET cable; the app stops if it does not fit.",
     identifyCicHint:
       "CIC HIGH is installed from a USB stick. The installer in the car also checks your software version.",
     identifyUnsupportedTitle: "This head unit is not supported",
@@ -359,6 +362,7 @@ const translations = {
     badgeCached: "Cached offline",
     badgeStable: "Stable",
     badgePrerelease: "Pre-release",
+    badgeRecommended: "Recommended",
     badgeMatch: "Compatible",
     badgeMismatch: "Mismatch — Install Blocked",
     badgeFat32: "FAT32",
