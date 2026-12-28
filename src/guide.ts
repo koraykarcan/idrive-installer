@@ -151,8 +151,8 @@ export const GUIDES: Record<UnitFamily, UnitGuide> = {
             "If you have CarPlay 0.4.2-beta.6 or newer, update with a USB stick from the CarPlay menu in the car. Your settings are kept.",
           ],
           [
-            "Bu uygulamayla güncellemek için önce \"{uninstallBtn}\" gerekir. Bu, CarPlay ayarlarını ve telefon eşleştirmelerini siler. Ayarlarınızı önce not edin.",
-            "To update with this app you must first press \"{uninstallBtn}\". That erases the CarPlay settings and phone pairings, so note your settings first.",
+            "Bu uygulamayla güncellemek için yeni sürümü seçip kurun. Program önce \"{uninstallBtn}\" isterse ayarlarınızı not edin: paketi kaldırmak CarPlay ayarlarını ve telefon eşleştirmelerini siler.",
+            "To update with this app, choose the new release and install it. If the app asks for \"{uninstallBtn}\" first, note your settings: removing the package erases the CarPlay settings and phone pairings.",
           ],
         ],
       },
@@ -372,8 +372,8 @@ export const GUIDES: Record<UnitFamily, UnitGuide> = {
             "Open the NBT EVO page and choose Apple CarPlay or Android Auto.",
           ],
           [
-            "CarPlay Advanced Settings için \"{channelPrerelease}\" kutusunu işaretleyip 2.0.0-rc.1 veya daha yenisini seçin. Daha eskilerde, iDrive 6 için kullanılan kurulumda açılış koruması yoktur: ünite sürekli yeniden başlarsa paket kendini kapatamaz.",
-            "For CarPlay Advanced Settings, tick \"{channelPrerelease}\" and choose 2.0.0-rc.1 or newer. Older ones have no startup protection in the installation used on iDrive 6: if the head unit keeps restarting, the package cannot switch itself off.",
+            "CarPlay Advanced Settings için \"{channelPrerelease}\" kutusu işaretli olsun, 2.0.0-rc.1 veya daha yenisini seçin. Daha eskilerde, iDrive 6 için kullanılan kurulumda açılış koruması yoktur: ünite sürekli yeniden başlarsa paket kendini kapatamaz.",
+            "For CarPlay Advanced Settings, make sure \"{channelPrerelease}\" is ticked and choose 2.0.0-rc.1 or newer. Older ones have no startup protection in the installation used on iDrive 6: if the head unit keeps restarting, the package cannot switch itself off.",
           ],
           PRE_DOWNLOAD,
         ],
