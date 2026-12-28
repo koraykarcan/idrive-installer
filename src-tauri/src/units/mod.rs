@@ -97,7 +97,7 @@ pub(crate) const ANSWER_END: &str = "IDI_ANSWER_END";
 
 /// A unit that is shutting down can kill such a script. What is missing then says nothing about the unit.
 pub(crate) fn complete_answer(out: ExecOutput) -> Result<ExecOutput, String> {
-    if out.exit_code == 0 && out.stdout.trim_end().ends_with(ANSWER_END) {
+    if out.exit_code == 0 && out.stdout.trim_end().lines().last() == Some(ANSWER_END) {
         return Ok(out);
     }
     Err(format!(
@@ -322,6 +322,8 @@ mod tests {
             (128, "QNX hu 6.5.0 x86pc x86\n---MARKER---\nHAS_NBT_RW\n"),
             (0, "QNX hu 6.5.0 x86pc x86\n---MARKER---\nHAS_NBT_RW\n"),
             (143, "QNX hu 6.5.0 x86pc x86\n---MARKER---\nIDI_ANSWER_END\n"),
+            // The command line itself, and not its answer.
+            (0, "uname -a; echo '---MARKER---'; echo IDI_ANSWER_END\n"),
         ] {
             let error = probe_answer(code, cut).unwrap_err();
             assert!(error.starts_with(&format!("The head unit gave no complete answer (exit {code}).")), "{error}");

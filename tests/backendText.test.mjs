@@ -65,5 +65,12 @@ test("no message has two translations", () => {
 
 test("a changed host key is recognised in the message of the Rust side", () => {
   assert.ok(isHostKeyMismatchError(HOST_KEY_MISMATCH));
-  assert.ok(!isHostKeyMismatchError("SSH handshake timed out"));
+  // The text of a head unit must not look like a changed key.
+  for (const other of [
+    "SSH handshake timed out",
+    "Remote mkdir/cat failed (exit 1) for /tmp/x: host key fingerprint tofu",
+    `Installer failed (exit 1): ${HOST_KEY_MISMATCH}`,
+  ]) {
+    assert.ok(!isHostKeyMismatchError(other), other);
+  }
 });

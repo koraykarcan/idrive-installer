@@ -130,24 +130,14 @@ export function createUnitViewState(
   };
 }
 
+/** The new key in a host key error. Any other key in it is the old one. */
 function extractHostKeyFingerprint(errMsg: string): string | null {
-  const presented = errMsg.match(/presented\s+(SHA256:[A-Za-z0-9+/=_-]+)/);
-  if (presented) return presented[1];
-  const shaMatch = errMsg.match(/SHA256:[A-Za-z0-9+/=_-]+/);
-  if (shaMatch) return shaMatch[0];
-  const hexMatch = errMsg.match(/([0-9a-fA-F]{2}:){15,31}[0-9a-fA-F]{2}/);
-  if (hexMatch) return hexMatch[0];
-  return null;
+  return errMsg.match(/head unit presented (SHA256:[A-Za-z0-9+/=]+)/)?.[1] ?? null;
 }
 
+/** Only the start counts: the rest of an error can hold text that comes from the head unit. */
 export function isHostKeyMismatchError(errMsg: string): boolean {
-  const lower = errMsg.toLowerCase();
-  return (
-    lower.includes("host_key_mismatch") ||
-    lower.includes("host key") ||
-    lower.includes("fingerprint") ||
-    lower.includes("tofu")
-  );
+  return errMsg.startsWith("HOST_KEY_MISMATCH:");
 }
 
 function buildSshParams(state: UnitViewState): SshConnectionParams {
@@ -487,23 +477,26 @@ export function renderUnitView(
       el("div", { className: "banner-title", text: t("tofuWarningTitle") }),
       el("div", { className: "mono", text: backendText(state.tofuErrorDetail) }),
     ]);
-    const acceptBtn = el("button", {
-      className: "btn btn-sm btn-primary",
-      text: t("tofuAcceptBtn"),
-      attrs: {
-        type: "button",
-        style: "align-self: flex-start; margin-top: 6px;",
-      },
-    });
-    acceptBtn.addEventListener("click", () => {
-      state.expectedHostKey = state.tofuCandidateKey ?? "";
-      state.tofuCandidateKey = null;
-      state.tofuErrorDetail = null;
-      state.probeError = null;
-      state.opError = null;
-      rerender();
-    });
-    tofuBox.appendChild(acceptBtn);
+    const newKey = state.tofuCandidateKey;
+    if (newKey) {
+      const acceptBtn = el("button", {
+        className: "btn btn-sm btn-primary",
+        text: t("tofuAcceptBtn"),
+        attrs: {
+          type: "button",
+          style: "align-self: flex-start; margin-top: 6px;",
+        },
+      });
+      acceptBtn.addEventListener("click", () => {
+        state.expectedHostKey = newKey;
+        state.tofuCandidateKey = null;
+        state.tofuErrorDetail = null;
+        state.probeError = null;
+        state.opError = null;
+        rerender();
+      });
+      tofuBox.appendChild(acceptBtn);
+    }
     step1.appendChild(tofuBox);
   }
 
