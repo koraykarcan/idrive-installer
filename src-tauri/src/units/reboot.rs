@@ -2,7 +2,7 @@
 
 use crate::core::ssh::{SshSession, COMMAND_REFUSED};
 use crate::releases::catalog::UnitFamily;
-use crate::units::nbtevo::detect_omap_target;
+use crate::units::nbtevo::{detect_omap_target, NoTarget};
 use crate::units::probe_ssh_unit;
 use std::time::Duration;
 
@@ -37,6 +37,7 @@ impl SshRestart {
     }
 }
 
+pub const CIC_HAS_NO_SSH: &str = "CIC HIGH has no SSH.";
 const NO_ANSWER: &str = "The head unit did not answer over SSH before the restart.";
 
 /// systemd stops BMW's services first, which can take a few minutes.
@@ -83,9 +84,10 @@ async fn restart(session: &SshSession, unit: UnitFamily, pause: Duration) -> Ssh
         }
         UnitFamily::Nbtevo => match detect_omap_target(session).await {
             Ok(omap) => (omap.ksh_cmd(NBTEVO), omap.ksh_cmd("true")),
-            Err(e) => return SshRestart::Refused(e),
+            Err(NoTarget::NoAnswer(e)) => return SshRestart::Failed(e),
+            Err(NoTarget::WrongUnit(e)) => return SshRestart::Refused(e),
         },
-        UnitFamily::Cic => return SshRestart::Refused("CIC HIGH has no SSH.".into()),
+        UnitFamily::Cic => return SshRestart::Refused(CIC_HAS_NO_SSH.into()),
     };
     // Only a unit that answers now can be seen to go down below.
     if !answers(session, &are_you_there).await {
@@ -152,6 +154,7 @@ fn judge(reply: Result<(i32, String), String>, still_up: bool) -> SshRestart {
 mod tests {
     use super::*;
     use crate::core::ssh::fake::{block_on, connect, done, Seen, Step};
+    use crate::units::ANSWER_END;
     use std::sync::atomic::{AtomicBool, Ordering};
 
     const EN2_PROBE: &str = "Linux entrynav 3.8.13 armv7l GNU/Linux\n---MARKER---\nHAS_EN2\n";
@@ -172,7 +175,7 @@ mod tests {
                     asked.store(true, Ordering::SeqCst);
                     reply()
                 } else if command.starts_with("uname") || command.starts_with("echo S=") {
-                    done(0, probe)
+                    done(0, &format!("{probe}{ANSWER_END}\n"))
                 } else {
                     done(if asked.load(Ordering::SeqCst) { after } else { 0 }, "")
                 }
@@ -238,6 +241,38 @@ mod tests {
             assert!(matches!(result, SshRestart::Refused(_)), "{unit:?}: {result:?}");
             assert!(!seen.commands.lock().unwrap().iter().any(|c| is_restart(c)));
         }
+    }
+
+    #[test]
+    fn a_unit_that_cannot_be_identified_for_lack_of_an_answer_leaves_the_other_way_open() {
+        let cut: [fn() -> Vec<Step>; 4] = [
+            || vec![Step::Disconnect],
+            || done(143, ""),
+            || done(128, "S=QNX\n"),
+            || done(0, "S=QNX\nN=hu-jacinto\n"),
+        ];
+        for unit in [UnitFamily::Entrynav2, UnitFamily::Nbt, UnitFamily::Nbtevo] {
+            for reply in cut {
+                block_on(async {
+                    let (session, seen) =
+                        connect(move |command| if command == "true" { done(0, "") } else { reply() }).await;
+                    let result = restart(&session, unit, Duration::ZERO).await;
+                    assert!(matches!(result, SshRestart::Failed(_)), "{unit:?}: {result:?}");
+                    assert!(!seen.commands.lock().unwrap().iter().any(|c| is_restart(c)));
+                });
+            }
+        }
+    }
+
+    /// Runs the read-only script on this computer, where none of its tests is true.
+    #[cfg(unix)]
+    #[test]
+    fn the_nbtevo_script_ends_well_when_nothing_is_found() {
+        block_on(async {
+            let (session, _) = connect(crate::core::ssh::fake::run_here).await;
+            let result = restart(&session, UnitFamily::Nbtevo, Duration::ZERO).await;
+            assert!(matches!(&result, SshRestart::Refused(e) if e.starts_with("Expected QNX")), "{result:?}");
+        });
     }
 
     #[test]

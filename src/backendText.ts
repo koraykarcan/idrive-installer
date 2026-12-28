@@ -24,6 +24,7 @@ const TURKISH: ReadonlyArray<[RegExp, string]> = [
   [/^The head unit accepted the restart\. .*$/s, "Ünite yeniden başlatmayı kabul etti. Ekran yaklaşık 3 dakika siyah kalabilir."],
   [/^SSH connection closed before the head unit reported .*$/s, "Bağlantı, ünite sonucu bildirmeden kesildi. Kabloyu kontrol edin, 2 dakika bekleyip üniteyi yeniden kontrol edin."],
   [/^The head unit refused to run a command over SSH.*$/s, "Ünite SSH üzerinden komut çalıştırmayı reddetti."],
+  [/^The head unit gave no complete answer \(exit (-?\d+)\)\..*$/s, "Ünite eksik yanıt verdi (çıkış kodu $1). Açılıyor veya kapanıyor olabilir: 2 dakika bekleyip tekrar deneyin. Ünitede hiçbir şey değiştirilmedi."],
   [/^Remote mkdir\/cat failed \(exit (-?\d+)\) for (.+?): (.*)$/s, "Dosya üniteye yazılamadı: $2 (çıkış kodu $1). $3"],
   [/^(?:Failed to open SSH channel|SSH exec error|Upload stream error): (.*)$/s, "SSH bağlantısı üzerinden komut çalıştırılamadı: $1"],
   [/^The link dropped while the head unit was (?:installing|removing).*$/s, "Ünite işlemi yaparken bağlantı kesildi. İşlem kendi kendine biter: 2 dakika bekleyip üniteyi yeniden kontrol edin."],

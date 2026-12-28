@@ -104,6 +104,23 @@ impl OmapTarget {
     }
 }
 
+/// Why `detect_omap_target` found no target.
+#[derive(Debug)]
+pub(crate) enum NoTarget {
+    /// The unit did not answer, or not completely. It can still be the right one.
+    NoAnswer(String),
+    /// The answer shows another unit, or one that cannot be identified yet.
+    WrongUnit(String),
+}
+
+impl From<NoTarget> for String {
+    fn from(why: NoTarget) -> Self {
+        match why {
+            NoTarget::NoAnswer(message) | NoTarget::WrongUnit(message) => message,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 struct CarPlayAdvRelease {
     script: Vec<u8>,
@@ -425,19 +442,24 @@ async fn connect_and_probe_nbtevo(
 }
 
 /// Detects whether SSH is on `hu-omap` directly or on `hu-jacinto` bridging to `hu-omap`.
-pub(crate) async fn detect_omap_target(session: &SshSession) -> Result<OmapTarget, String> {
+pub(crate) async fn detect_omap_target(session: &SshSession) -> Result<OmapTarget, NoTarget> {
     let out = session
         .exec(
             "echo S=$(uname -s); echo N=$(uname -n); \
              test -d /opt/hmi/ID5 && echo EVO_ID5; \
              test -d /net/hu-omap/fs/sda0/opt/hmi/ID5 && echo EVO_ID5; \
              test -d /net/hu-omap && echo EVO_OMAP; \
-             ls -d /net/hu-intel* >/dev/null 2>&1 && echo NBT_INTEL",
+             ls -d /net/hu-intel* >/dev/null 2>&1 && echo NBT_INTEL; \
+             echo IDI_ANSWER_END",
             Duration::from_secs(20),
         )
-        .await?
-        .stdout;
+        .await
+        .and_then(crate::units::complete_answer)
+        .map_err(NoTarget::NoAnswer)?;
+    omap_target(&out.stdout).map_err(NoTarget::WrongUnit)
+}
 
+fn omap_target(out: &str) -> Result<OmapTarget, String> {
     let val = |k: &str| {
         out.lines()
             .find_map(|l| l.trim().strip_prefix(k))
