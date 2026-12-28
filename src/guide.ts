@@ -61,12 +61,12 @@ const PROBLEM_CONNECTION_LOST = {
     "The installation may be half done, so do not restart the head unit. Fix the cable, wait 2 minutes, press \"{probeBtn}\" and install again. If it still fails, ask on the project's page before you restart.",
   ],
 } as const;
-/** The EntryNav2 CarPlay job runs on the head unit by itself; Android Auto is installed from here. */
+/** On EntryNav2 the job runs on the head unit by itself, for CarPlay and for Android Auto. */
 const PROBLEM_CONNECTION_LOST_ENTRYNAV2 = {
   problem: PROBLEM_CONNECTION_LOST.problem,
   answer: [
-    "CarPlay'de ünite kurulumu kendi başına sürdürür. Kontağı kapatmayın, üniteyi yeniden başlatmayın, kabloyu yeniden takın: program kendisi yeniden bağlanır. Program vazgeçerse kontağı 5 dakika daha açık tutun, sonra yeniden bağlanıp \"{probeBtn}\" ve \"{installBtn}\" düğmelerine basın: sürüm zaten kuruluysa program bunu söyler. Android Auto'da da 5 dakika bekleyin, yeniden bağlanıp yeniden kurun.",
-    "With CarPlay, the head unit goes on with the installation by itself. Leave the ignition on, do not restart the head unit, and plug the cable back in: the app reconnects by itself. If the app gives up, keep the ignition on for 5 more minutes, then connect again, press \"{probeBtn}\" and \"{installBtn}\": the app tells you if the release is already installed. With Android Auto, also wait 5 minutes, connect again and install again.",
+    "Ünite kurulumu kendi başına sürdürür. Kontağı kapatmayın, üniteyi yeniden başlatmayın, kabloyu yeniden takın: program kendisi yeniden bağlanır. Program vazgeçerse kontağı 5 dakika daha açık tutun, sonra yeniden bağlanıp \"{probeBtn}\" düğmesine basın ve paketi yeniden kurun. Bağlantı dosyalar daha gönderilirken koptuysa da yeniden kurmak doğrudur.",
+    "The head unit goes on with the installation by itself. Leave the ignition on, do not restart the head unit, and plug the cable back in: the app reconnects by itself. If the app gives up, keep the ignition on for 5 more minutes, then connect again, press \"{probeBtn}\" and install again. Installing again is also right if the connection dropped while files were still being sent.",
   ],
 } as const;
 
@@ -297,8 +297,8 @@ export const GUIDES: Record<UnitFamily, UnitGuide> = {
         title: ["Paketi kaldırma", "Removing the package"],
         steps: [
           [
-            "Kablo ve SSH varsa NBT sayfasında \"{uninstallBtn}\" düğmesine basın, sonra üniteyi yeniden başlatın.",
-            "With the cable and SSH, press \"{uninstallBtn}\" on the NBT page, then restart the head unit.",
+            "Kablo ve SSH varsa NBT sayfasında \"{probeBtn}\" düğmesine basın, onay kutusunu işaretleyin, \"{uninstallBtn}\" düğmesine basın, sonra üniteyi yeniden başlatın.",
+            "With the cable and SSH, on the NBT page press \"{probeBtn}\", tick the confirmation box, press \"{uninstallBtn}\", then restart the head unit.",
           ],
           [
             "valinet paketini SSH olmadan arabadan da kaldırabilirsiniz: Ayarlar > Sistem > Uninstall. Sonra üniteyi yeniden başlatın.",
