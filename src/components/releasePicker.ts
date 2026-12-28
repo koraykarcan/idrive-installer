@@ -18,8 +18,11 @@ export interface ReleasePickerState {
   includeStable: boolean;
   includeBeta: boolean;
   includePrerelease: boolean;
-  /** The app ticked the pre-release box itself, because the recommended release is one. */
-  prereleaseShownByApp: boolean;
+  /**
+   * Who last set the pre-release box for this package. The app ticks it when the recommended release
+   * is one, but never against the user's choice.
+   */
+  prereleaseSetBy: "app" | "user" | null;
   loadingReleases: boolean;
   releasesLoadedForPkg: string | null;
   releasesOffline: boolean;
@@ -39,7 +42,7 @@ export function createReleasePickerState(
     includeStable: true,
     includeBeta: true,
     includePrerelease: false,
-    prereleaseShownByApp: false,
+    prereleaseSetBy: null,
     loadingReleases: false,
     releasesLoadedForPkg: null,
     releasesOffline: false,
@@ -96,9 +99,13 @@ function ensureValidSelectedTag(state: ReleasePickerState): ReleaseInfo | null {
 /** Some projects publish only pre-releases; without this their list looks empty. */
 function showRecommendedChannel(state: ReleasePickerState): void {
   const recommended = state.releases.find((r) => r.recommended);
-  if (recommended?.channel === "prerelease" && !state.includePrerelease) {
+  if (
+    recommended?.channel === "prerelease" &&
+    !state.includePrerelease &&
+    state.prereleaseSetBy !== "user"
+  ) {
     state.includePrerelease = true;
-    state.prereleaseShownByApp = true;
+    state.prereleaseSetBy = "app";
   }
 }
 
@@ -180,10 +187,8 @@ export function renderReleasePickerCard(
       state.selectedPackageId = pkg.id;
       state.releasesLoadedForPkg = null;
       state.releases = [];
-      if (state.prereleaseShownByApp) {
-        state.includePrerelease = false;
-        state.prereleaseShownByApp = false;
-      }
+      if (state.prereleaseSetBy === "app") state.includePrerelease = false;
+      state.prereleaseSetBy = null;
       state.selectedReleaseTag = null;
       state.releasesError = null;
       state.downloadMessage = null;
@@ -249,7 +254,7 @@ export function renderReleasePickerCard(
         }),
         mkChannelCheck(t("channelPrerelease"), state.includePrerelease, (v) => {
           state.includePrerelease = v;
-          state.prereleaseShownByApp = false;
+          state.prereleaseSetBy = "user";
         }),
       ]),
     ])
