@@ -89,7 +89,7 @@ const ID6_TAILS: [[u8; 4]; 4] = [
 
 /// Represents how to reach `hu-omap` from the current SSH node (`hu-omap` directly or via `hu-jacinto`).
 #[derive(Debug, Clone)]
-struct OmapTarget {
+pub(crate) struct OmapTarget {
     /// Empty when directly on `hu-omap`, or `"on -f hu-omap "` when SSH is on `hu-jacinto`.
     on_prefix: String,
     /// Empty when directly on `hu-omap`, or `"/net/hu-omap"` when SSH is on `hu-jacinto`.
@@ -105,8 +105,25 @@ impl OmapTarget {
         }
     }
 
-    fn ksh_cmd(&self, script: &str) -> String {
+    pub(crate) fn ksh_cmd(&self, script: &str) -> String {
         format!("{}/bin/ksh -c '{}'", self.on_prefix, script)
+    }
+}
+
+/// Why `detect_omap_target` found no target.
+#[derive(Debug)]
+pub(crate) enum NoTarget {
+    /// The unit did not answer, or not completely. It can still be the right one.
+    NoAnswer(String),
+    /// The answer shows another unit, or one that cannot be identified yet.
+    WrongUnit(String),
+}
+
+impl From<NoTarget> for String {
+    fn from(why: NoTarget) -> Self {
+        match why {
+            NoTarget::NoAnswer(message) | NoTarget::WrongUnit(message) => message,
+        }
     }
 }
 
@@ -431,19 +448,24 @@ async fn connect_and_probe_nbtevo(
 }
 
 /// Detects whether SSH is on `hu-omap` directly or on `hu-jacinto` bridging to `hu-omap`.
-async fn detect_omap_target(session: &SshSession) -> Result<OmapTarget, String> {
+pub(crate) async fn detect_omap_target(session: &SshSession) -> Result<OmapTarget, NoTarget> {
     let out = session
         .exec(
             "echo S=$(uname -s); echo N=$(uname -n); \
              test -d /opt/hmi/ID5 && echo EVO_ID5; \
              test -d /net/hu-omap/fs/sda0/opt/hmi/ID5 && echo EVO_ID5; \
              test -d /net/hu-omap && echo EVO_OMAP; \
-             ls -d /net/hu-intel* >/dev/null 2>&1 && echo NBT_INTEL",
+             ls -d /net/hu-intel* >/dev/null 2>&1 && echo NBT_INTEL; \
+             echo IDI_ANSWER_END",
             Duration::from_secs(20),
         )
-        .await?
-        .stdout;
+        .await
+        .and_then(crate::units::complete_answer)
+        .map_err(NoTarget::NoAnswer)?;
+    omap_target(&out.stdout).map_err(NoTarget::WrongUnit)
+}
 
+fn omap_target(out: &str) -> Result<OmapTarget, String> {
     let val = |k: &str| {
         out.lines()
             .find_map(|l| l.trim().strip_prefix(k))
@@ -1308,9 +1330,18 @@ async fn uninstall_aa(
     let run_cmd = omap.ksh_cmd(&format!(
         "/bin/ksh {AA_UPLOAD}/run.sh > {AA_UPLOAD}/run.log 2>&1 < /dev/null; R=$?; cat {AA_UPLOAD}/run.log; exit $R"
     ));
-    let exec_out = session.exec(&run_cmd, Duration::from_secs(300)).await;
+    let exec_out = match session.exec(&run_cmd, Duration::from_secs(300)).await {
+        Ok(out) => out,
+        // Keep the staging folder: the script may still be running on the unit.
+        Err(e) => {
+            return Err(format!(
+                "The link dropped while the head unit was removing Android Auto ({e}). \
+                 It finishes by itself: wait 2 minutes, then check the unit."
+            ));
+        }
+    };
+
     unstage_dir(session, omap, AA_UPLOAD).await;
-    let exec_out = exec_out?;
 
     if exec_out.exit_code == 0 && exec_out.stdout.contains("NOT_INSTALLED") {
         let msg = "Android Auto (NBT-AAD) is not installed: nothing to remove.";
@@ -1753,5 +1784,28 @@ mod tests {
         assert!(inside.contains("> /fs/sda1/opt/carplay-advanced-upload/run.log"));
         assert!(inside.ends_with("exit $R"));
         assert!(!inside.contains('\''));
+    }
+
+    #[test]
+    fn a_dropped_link_keeps_the_running_aa_uninstaller() {
+        use crate::core::ssh::{fake, posix_cksum};
+        let logs = std::env::temp_dir().join(format!("idi-aa-uninstall-{}", std::process::id()));
+        let script = aa_uninstall_script();
+        let sum = format!("{} {} x", posix_cksum(script.as_bytes()), script.len());
+        let (result, commands) = fake::block_on(async {
+            let (session, seen) = fake::connect(move |command| match command {
+                c if c.contains("/run.log") => vec![fake::Step::Eof, fake::Step::Close],
+                c if c.starts_with("cksum") => fake::done(0, &sum),
+                _ => fake::done(0, ""),
+            })
+            .await;
+            let omap = OmapTarget { on_prefix: String::new(), fs_prefix: String::new() };
+            let result = uninstall_aa(&session, &omap, &Logger::new(logs.clone())).await;
+            let commands = seen.commands.lock().unwrap().clone();
+            (result, commands)
+        });
+        let _ = std::fs::remove_dir_all(&logs);
+        assert!(result.unwrap_err().starts_with("The link dropped while the head unit was removing"));
+        assert!(commands.last().unwrap().contains("/run.log"), "{commands:?}");
     }
 }
