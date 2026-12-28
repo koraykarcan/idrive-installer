@@ -468,6 +468,7 @@ function renderCableCard(
       el("div", { className: "banner banner-danger" }, [
         el("div", { className: "banner-title", text: t("identifyUnsupportedTitle") }),
         el("div", { text: `${t("identifyUnknownSystem")} ${probe.os_info}` }),
+        ...probe.warnings.map((w) => el("div", { text: backendText(w) })),
       ])
     );
   }
