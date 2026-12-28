@@ -140,9 +140,10 @@ function extractHostKeyFingerprint(errMsg: string): string | null {
   return null;
 }
 
-function isHostKeyMismatchError(errMsg: string): boolean {
+export function isHostKeyMismatchError(errMsg: string): boolean {
   const lower = errMsg.toLowerCase();
   return (
+    lower.includes("host_key_mismatch") ||
     lower.includes("host key") ||
     lower.includes("fingerprint") ||
     lower.includes("tofu")
@@ -894,14 +895,21 @@ export function renderUnitView(
     rebootBtn.disabled = state.busyAction !== null;
     rebootBtn.addEventListener("click", async () => {
       state.busyAction = "reboot";
+      state.tofuCandidateKey = null;
+      state.tofuErrorDetail = null;
       state.opError = null;
       state.opResult = null;
       rerender();
       try {
         const sshParams = state.host.trim() ? buildSshParams(state) : null;
-        state.opResult = await rebootUnit(sshParams, state.gatewayIp);
+        state.opResult = await rebootUnit(sshParams, state.unit, state.gatewayIp);
       } catch (err) {
-        state.opError = formatError(err);
+        const msg = formatError(err);
+        state.opError = msg;
+        if (isHostKeyMismatchError(msg)) {
+          state.tofuErrorDetail = msg;
+          state.tofuCandidateKey = extractHostKeyFingerprint(msg);
+        }
       } finally {
         state.busyAction = null;
         rerender();

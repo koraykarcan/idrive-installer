@@ -278,9 +278,10 @@ export function uninstallSshPackage(
 
 export function rebootUnit(
   params: SshConnectionParams | null,
+  unit: UnitFamily,
   gatewayIp: string | null
 ): Promise<OperationResult> {
-  return invoke<OperationResult>("reboot_unit_cmd", { params, gatewayIp });
+  return invoke<OperationResult>("reboot_unit_cmd", { params, unit, gatewayIp });
 }
 
 export function prepareNbtUsb(
