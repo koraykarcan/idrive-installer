@@ -80,11 +80,13 @@ const NBTEVO: &str = "D=/var/opt/hmi/data/rw/carplaymenu; T=; N=; \
     rm -f $D/boot_pending; [ -d $D ] && echo 1 > $D/restart_asked; \
     sync; $N $T appreset || exit 1; sleep 20; echo IDI_STILL_UP";
 
-pub async fn restart_over_ssh(session: &SshSession, unit: UnitFamily) -> SshRestart {
-    restart(session, unit, PROBE_PAUSE).await
+/// `taken` is true from the moment an EntryNav2 may be going down, also if this future is dropped then. No
+/// other unit can have a job of this app.
+pub async fn restart_over_ssh(session: &SshSession, unit: UnitFamily, taken: &mut bool) -> SshRestart {
+    restart(session, unit, PROBE_PAUSE, taken).await
 }
 
-async fn restart(session: &SshSession, unit: UnitFamily, pause: Duration) -> SshRestart {
+async fn restart(session: &SshSession, unit: UnitFamily, pause: Duration, taken: &mut bool) -> SshRestart {
     // Without a working link, the checks below could not tell a wrong unit from no answer.
     if !answers(session, "true").await {
         return no_clear_answer(unit, NO_ANSWER.into());
@@ -118,6 +120,7 @@ async fn restart(session: &SshSession, unit: UnitFamily, pause: Duration) -> Ssh
     if !answers(session, &are_you_there).await {
         return SshRestart::Failed(NO_ANSWER.into());
     }
+    *taken = unit == UnitFamily::Entrynav2;
     let reply = session
         .exec(&command, Duration::from_secs(60))
         .await
@@ -125,7 +128,20 @@ async fn restart(session: &SshSession, unit: UnitFamily, pause: Duration) -> Ssh
     let printed = |marker| reply.as_ref().is_ok_and(|(_, out)| out.contains(marker));
     let still_up =
         printed(STILL_UP) || printed(NO_TOOL) || keeps_answering(session, &are_you_there, pause).await;
+    if still_up && did_not_begin(&reply) {
+        *taken = false;
+    }
     judge(reply, still_up)
+}
+
+/// Whether the reply of an EntryNav2 proves that no restart began: the command did not run, or it ended with
+/// its own `exit 1` after both ways to restart failed. Another code can come from a shell that systemd has
+/// stopped.
+fn did_not_begin(reply: &Result<(i32, String), String>) -> bool {
+    match reply {
+        Err(e) => e.starts_with(COMMAND_REFUSED),
+        Ok((code, out)) => *code == 1 && !out.contains(ACCEPTED),
+    }
 }
 
 fn wrong_unit(expected: UnitFamily, detected: Option<UnitFamily>) -> String {
@@ -198,6 +214,17 @@ mod tests {
     /// Restarts a unit that identifies as `probe` and answers the restart command with `reply`. After
     /// that, `true` ends with `after`, or the unit is gone.
     fn run(unit: UnitFamily, probe: &'static str, reply: fn() -> Vec<Step>, after: u32) -> (SshRestart, Seen) {
+        let (result, seen, _) = run_and_mark(unit, probe, reply, after);
+        (result, seen)
+    }
+
+    /// Also returns whether the unit may be going down.
+    fn run_and_mark(
+        unit: UnitFamily,
+        probe: &'static str,
+        reply: fn() -> Vec<Step>,
+        after: u32,
+    ) -> (SshRestart, Seen, bool) {
         block_on(async {
             let asked = AtomicBool::new(false);
             let (session, seen) = connect(move |command| {
@@ -213,7 +240,8 @@ mod tests {
                 }
             })
             .await;
-            (restart(&session, unit, Duration::from_millis(10)).await, seen)
+            let mut taken = false;
+            (restart(&session, unit, Duration::from_millis(10), &mut taken).await, seen, taken)
         })
     }
 
@@ -251,10 +279,44 @@ mod tests {
     }
 
     #[test]
+    fn an_entrynav2_may_be_going_down_unless_it_proves_that_it_is_not() {
+        let mark = |reply, after| run_and_mark(UnitFamily::Entrynav2, EN2_PROBE, reply, after).2;
+        let may_go_down: [fn() -> Vec<Step>; 7] = [
+            || done(0, "IDI_ACCEPTED\nIDI_STILL_UP\n"),
+            // The other command took the restart.
+            || done(0, "IDI_STILL_UP\n"),
+            || done(0, ""),
+            // systemd stopped the shell.
+            || done(143, ""),
+            || done(1, "IDI_ACCEPTED\n"),
+            // As after the 60 seconds: nobody knows.
+            || vec![Step::Eof, Step::Close],
+            || vec![Step::Disconnect],
+        ];
+        for reply in may_go_down {
+            assert!(mark(reply, 0), "{:?}", reply().len());
+        }
+        for did_not_begin in [|| done(1, ""), || vec![Step::Refuse]] {
+            assert!(!mark(did_not_begin, 0));
+            // It proves nothing if the unit is gone after that.
+            assert!(mark(did_not_begin, 1));
+        }
+        // These cannot have a job of this app, and the next car may be an EntryNav2.
+        for (unit, probe) in [(UnitFamily::Nbt, NBT_PROBE), (UnitFamily::Nbtevo, EVO_TARGET)] {
+            for (reply, after) in [(may_go_down[2], 0), (may_go_down[6], 1)] {
+                assert!(!run_and_mark(unit, probe, reply, after).2);
+            }
+        }
+        // Nothing was sent.
+        let (result, _, taken) = run_and_mark(UnitFamily::Entrynav2, NBT_PROBE, may_go_down[2], 0);
+        assert!(matches!(result, SshRestart::Refused(_)) && !taken);
+    }
+
+    #[test]
     fn a_unit_that_does_not_answer_before_the_restart_gets_no_command() {
         block_on(async {
             let (session, seen) = connect(|_| done(1, "")).await;
-            let result = restart(&session, UnitFamily::Nbt, Duration::ZERO).await;
+            let result = restart(&session, UnitFamily::Nbt, Duration::ZERO, &mut false).await;
             assert!(matches!(result, SshRestart::Failed(_)));
             assert!(!seen.commands.lock().unwrap().iter().any(|c| is_restart(c)));
         });
@@ -308,7 +370,7 @@ mod tests {
                 block_on(async {
                     let (session, seen) =
                         connect(move |command| if command == "true" { done(0, "") } else { reply() }).await;
-                    let result = restart(&session, unit, Duration::ZERO).await;
+                    let result = restart(&session, unit, Duration::ZERO, &mut false).await;
                     // An EntryNav2 could be busy with a job.
                     let open = matches!(result, SshRestart::Failed(_));
                     assert_eq!(open, unit != UnitFamily::Entrynav2, "{unit:?}: {result:?}");
@@ -327,7 +389,7 @@ mod tests {
                 _ => done(0, ""),
             })
             .await;
-            let result = restart(&session, UnitFamily::Entrynav2, Duration::ZERO).await;
+            let result = restart(&session, UnitFamily::Entrynav2, Duration::ZERO, &mut false).await;
             assert!(!seen.commands.lock().unwrap().iter().any(|c| is_restart(c)), "{result:?}");
             result
         })
@@ -358,7 +420,7 @@ mod tests {
     fn an_entrynav2_that_runs_no_command_is_not_reset_either() {
         block_on(async {
             let (session, _) = connect(|_| vec![Step::Refuse]).await;
-            let result = restart(&session, UnitFamily::Entrynav2, Duration::ZERO).await;
+            let result = restart(&session, UnitFamily::Entrynav2, Duration::ZERO, &mut false).await;
             assert!(matches!(result, SshRestart::Refused(_)), "{result:?}");
         });
     }
@@ -369,7 +431,7 @@ mod tests {
     fn the_nbtevo_script_ends_well_when_nothing_is_found() {
         block_on(async {
             let (session, _) = connect(crate::core::ssh::fake::run_here).await;
-            let result = restart(&session, UnitFamily::Nbtevo, Duration::ZERO).await;
+            let result = restart(&session, UnitFamily::Nbtevo, Duration::ZERO, &mut false).await;
             assert!(matches!(&result, SshRestart::Refused(e) if e.starts_with("Expected QNX")), "{result:?}");
         });
     }

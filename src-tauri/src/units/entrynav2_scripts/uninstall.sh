@@ -196,11 +196,16 @@ check_records() {
         [ -z "$line" ] || known_dir "$line" || refuse_line "$DIRS_LOG" "$line"
     done < "$DIRS_LOG"
 }
-for _link in "$DATA_DIR" "$BACKUP_DIR"; do
-    if [ -L "$_link" ]; then
-        echo "uninstall.sh: refused, nothing was changed: $_link is a link" >&2
-        exit 1
+for _path in "$DATA_DIR" "$BACKUP_DIR" "$MANIFEST" "$DIRS_LOG"; do
+    if [ -L "$_path" ]; then
+        _what="is a link"
+    elif [ -e "$_path" ] && [ ! -f "$_path" ] && [ ! -d "$_path" ]; then
+        _what="is neither a file nor a folder"
+    else
+        continue
     fi
+    echo "uninstall.sh: refused, nothing was changed: $_path $_what" >&2
+    exit 1
 done
 if [ -f "$MANIFEST" ]; then
     check_records

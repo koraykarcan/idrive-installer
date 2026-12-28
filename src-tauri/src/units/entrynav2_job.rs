@@ -195,12 +195,14 @@ impl Restarting {
     /// Runs `gateway_reboot_hu`. Goes with it into its blocking task, which does not end when nobody waits for
     /// it any more.
     pub fn over_gateway(mut self, reset: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
-        self.taken = true;
+        let before = std::mem::replace(&mut self.taken, true);
         let result = reset();
         // After any other error the request may have arrived.
-        self.taken = !result.as_ref().is_err_and(|e| {
+        if result.as_ref().is_err_and(|e| {
             e.starts_with("Cannot reach HSFZ gateway") || e.starts_with("Head unit refused reset")
-        });
+        }) {
+            self.taken = before;
+        }
         result
     }
 }
@@ -652,6 +654,16 @@ mod tests {
                 assert_eq!(Following::start().is_err(), arrived, "{answer:?}");
             });
         }
+        // What the head unit took over SSH before that stays true, and a further restart can be tried.
+        for error in ["Cannot reach HSFZ gateway x", "Head unit refused reset (UDS NRC 0x22)"] {
+            with_own_work(OwnWork::NONE, || {
+                let mut restarting = Restarting::start().unwrap();
+                restarting.taken = true;
+                restarting.over_gateway(|| Err(error.into())).unwrap_err();
+                assert!(Following::start().is_err());
+                assert!(Restarting::start().is_some());
+            });
+        }
         let ends = || own_work().going_down_until.is_some_and(|t| t <= Instant::now() + GOING_DOWN);
         with_own_work(OwnWork::NONE, || {
             let _ = std::panic::catch_unwind(|| Restarting::start().unwrap().over_gateway(|| panic!("in the task")));
@@ -763,6 +775,9 @@ mod tests {
         links_among_the_settings_lead_nowhere
         backup_that_is_a_link_is_refused
         data_folders_that_are_links_are_refused
+        a_backup_folder_with_links_inside_is_refused
+        records_that_are_no_plain_files_are_refused
+        a_carplay_conf_that_is_no_file_is_refused
         only_one_of_many_starters_gets_the_lock
         old_locks_do_not_block
         a_job_of_the_other_app_keeps_the_lock

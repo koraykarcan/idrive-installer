@@ -538,6 +538,98 @@ test_data_folders_that_are_links_are_refused() {
     check_not [ -e "$R/opt/carplay" ]
 }
 
+# refused_install PATH WHAT: the job stops before its first change and names the path.
+refused_install() {
+    tree > "$T/before"
+    upload 2
+    job install 1 "1 unchanged"
+    check grep -q "^ERROR: refused, nothing was changed: $1 $2\$" "$JOB/log"
+    no_private_copies
+    tree > "$T/after"
+    check diff "$T/before" "$T/after"
+}
+
+# What install.sh writes to again when a backup folder has lost its manifest.
+test_a_backup_folder_with_links_inside_is_refused() {
+    upload 1
+    job install 1 "0 installed"
+    cp -R "$BACKUP" "$T/backup"
+    mkdir "$T/elsewhere"
+    echo keep > "$T/elsewhere/keep"
+    for _name in manifest.txt created_dirs.txt uninstall.sh files files/opt/hmi pipe; do
+        rm -rf "${BACKUP:?}"
+        cp -R "$T/backup" "$BACKUP"
+        rm "$BACKUP/manifest.txt"
+        mkdir -p "$BACKUP/files/opt"
+        _what='is a link'
+        case $_name in
+            pipe) _name=manifest.txt; _what='is neither a file nor a folder'; mkfifo "$BACKUP/$_name" ;;
+            files*) rm -rf "${BACKUP:?}/$_name"; ln -s "$T/elsewhere" "$BACKUP/$_name" ;;
+            created_dirs.txt) rm "$BACKUP/$_name"; ln -s "$T/elsewhere/keep" "$BACKUP/$_name" ;;
+            # These lead to a file that is not there yet.
+            *) rm -f "$BACKUP/$_name"; ln -s "$T/elsewhere/new" "$BACKUP/$_name" ;;
+        esac
+        refused_install "$BACKUP/$_name" "$_what"
+        check [ "$(ls "$T/elsewhere")" = keep ]
+        check [ "$(cat "$T/elsewhere/keep")" = keep ]
+    done
+    # The backup of the user is still there.
+    check cmp "$T/backup/uninstall.sh" "$BACKUP/uninstall.sh"
+
+    # The same folder without a manifest is no problem.
+    rm -rf "${BACKUP:?}"
+    cp -R "$T/backup" "$BACKUP"
+    rm "$BACKUP/manifest.txt"
+    upload 2
+    job install 1 "0 installed"
+}
+
+test_records_that_are_no_plain_files_are_refused() {
+    upload 1
+    job install 1 "0 installed"
+    upload 1
+    for _name in manifest.txt created_dirs.txt; do
+        mv "$BACKUP/$_name" "$T/$_name"
+        for _kind in link nowhere pipe; do
+            _what='is a link'
+            case $_kind in
+                # With lines that would pass.
+                link) ln -s "$T/$_name" "$BACKUP/$_name" ;;
+                nowhere) ln -s "$T/nowhere" "$BACKUP/$_name" ;;
+                pipe) mkfifo "$BACKUP/$_name"; _what='is neither a file nor a folder' ;;
+            esac
+            tree > "$T/before"
+            if sh "$STAGE/uninstall.sh" > "$T/log" 2>&1; then fail "accepted: $_name $_kind"; fi
+            check grep -q "refused, nothing was changed: $BACKUP/$_name $_what" "$T/log"
+            tree > "$T/after"
+            check diff "$T/before" "$T/after"
+            rm "$BACKUP/$_name"
+        done
+        mv "$T/$_name" "$BACKUP/$_name"
+    done
+    job uninstall 0 "0 removed"
+}
+
+# install.sh makes carplay.conf if there is none, and writes wherever a link leads.
+test_a_carplay_conf_that_is_no_file_is_refused() {
+    mkdir -p "$DATA"
+    ln -s "$T/new" "$DATA/carplay.conf"
+    refused_install "$DATA/carplay.conf" 'is a link'
+    check_not [ -e "$T/new" ]
+    rm "$DATA/carplay.conf"
+    mkfifo "$DATA/carplay.conf"
+    refused_install "$DATA/carplay.conf" 'is neither a file nor a folder'
+    rm "$DATA/carplay.conf"
+    upload 1
+    job install 1 "0 installed"
+    # Removing CarPlay removes the link too.
+    rm "$DATA/carplay.conf"
+    ln -s "$T/nowhere" "$DATA/carplay.conf"
+    upload 1
+    job uninstall 0 "0 removed"
+    check_not [ -L "$DATA/carplay.conf" ]
+}
+
 # A new staging folder can be made, so nobody has the lock.
 lock_is_free() {
     unit stage.sh > "$T/free" 2>/dev/null && grep -q '^@@end$' "$T/free"
