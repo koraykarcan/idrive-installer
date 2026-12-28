@@ -3,6 +3,7 @@ pub mod catalog;
 use crate::core::http::{build_http_client, download_verified_with_client, sha256_file};
 use catalog::{find_package, PackageCatalogItem};
 use serde::{Deserialize, Serialize};
+use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -248,17 +249,33 @@ pub fn parse_version(text: &str) -> Option<semver::Version> {
     semver::Version::parse(text.trim().trim_start_matches('v')).ok()
 }
 
+/// Sorts tags by age where no date is known: "v0.4.10" after "v0.4.9", "v2.0.0-rc.1" before "v2.0.0",
+/// and dates such as "v2026.12.08" or "v2026.12.25.154-x", which are not valid SemVer.
+fn tag_order(tag: &str) -> (Vec<u64>, Option<semver::Prerelease>, String) {
+    let version = tag.trim_start_matches(|c: char| !c.is_ascii_digit());
+    let version = version.split('+').next().unwrap_or_default();
+    let end = version.find(|c: char| c != '.' && !c.is_ascii_digit()).unwrap_or(version.len());
+    let (numbers, suffix) = version.split_at(end);
+    let numbers = numbers
+        .split('.')
+        .filter(|n| !n.is_empty())
+        .map(|n| n.parse().unwrap_or(u64::MAX))
+        .collect();
+    let suffix = semver::Prerelease::new(suffix.trim_start_matches('-')).ok();
+    (numbers, suffix, tag.to_string())
+}
+
 /// Marks the newest stable release, or the newest one of a project that has none. For a package with
-/// a `first_safe_version` it is the highest version from there on.
+/// a `first_safe_version` only versions from there on count, and the highest one wins.
 fn mark_recommended(pkg: &PackageCatalogItem, releases: &mut [ReleaseInfo]) {
-    let pick = match pkg.first_safe_version.and_then(parse_version) {
+    let pick = match pkg.first_safe_version {
         Some(safe) => releases
             .iter()
             .enumerate()
-            .filter_map(|(i, r)| Some((parse_version(&r.tag_name)?, i)))
-            .filter(|(v, _)| *v >= safe)
+            .filter_map(|(i, r)| Some((r.channel == ReleaseChannel::Stable, parse_version(&r.tag_name)?, i)))
+            .filter(|(_, v, _)| parse_version(safe).is_some_and(|safe| *v >= safe))
             .max()
-            .map(|(_, i)| i),
+            .map(|(_, _, i)| i),
         None => releases
             .iter()
             .position(|r| r.channel == ReleaseChannel::Stable)
@@ -514,6 +531,8 @@ fn scan_offline_cache(cache_root: &Path, pkg: &PackageCatalogItem) -> Vec<Releas
         }
         found.append(&mut releases);
     }
+    // `read_dir` has no order of its own, and the first stable release is the recommended one.
+    found.sort_by_cached_key(|r| (Reverse(tag_order(&r.tag_name)), r.asset.name.clone()));
     mark_recommended(pkg, &mut found);
     found
 }
@@ -624,6 +643,8 @@ mod tests {
         let cpa = [("v1.5.5", true), ("v2.0.0-rc.1", true), ("v2.0.0-beta.19", true), ("v1.5.3", false)];
         assert_eq!(pick("nbtevo_carplay_adv", &cpa).as_deref(), Some("v2.0.0-rc.1"));
         assert_eq!(pick("nbtevo_carplay_adv", &cpa[2..]), None);
+        let later = [("v2.1.0-beta.1", true), ("v2.0.1-rc.1", true), ("v2.0.0", false), ("v2.0.0-rc.1", true), ("v1.5.3", false)];
+        assert_eq!(pick("nbtevo_carplay_adv", &later).as_deref(), Some("v2.0.0"));
         assert_eq!(pick("nbtevo_aa", &[]), None);
     }
 
@@ -664,5 +685,27 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].asset.name, "AAPlugin-1.1.3.zip");
         assert_eq!(found[0].uninstall_asset.as_ref().unwrap().name, "AAPlugin-Uninstaller-1.1.3.zip");
+    }
+
+    #[test]
+    fn offline_cache_lists_the_newest_release_first() {
+        let root = std::env::temp_dir().join(format!("idrive-cache-order-{}", std::process::id()));
+        let scan = |id: &str, tags: &[&str]| {
+            for tag in tags {
+                let dir = root.join(id).join(tag);
+                fs::create_dir_all(&dir).unwrap();
+                fs::write(dir.join("package.zip"), b"a").unwrap();
+            }
+            let found = scan_offline_cache(&root, find_package(id).unwrap());
+            let recommended = found.iter().find(|r| r.recommended).unwrap().tag_name.clone();
+            (found.into_iter().map(|r| r.tag_name).collect::<Vec<_>>(), recommended)
+        };
+        let semver = scan("entrynav2_carplay", &["v0.4.9", "v0.4.10", "v0.4.11-beta.10", "v0.4.3", "v0.4.11-beta.9"]);
+        let dates = scan("nbt_valinet", &["v2026.12.14", "v2026.12.08", "v2026.12.25.154-x", "v2026.9.30", "v2026.12.25"]);
+        let _ = fs::remove_dir_all(&root);
+        assert_eq!(semver.0, ["v0.4.11-beta.10", "v0.4.11-beta.9", "v0.4.10", "v0.4.9", "v0.4.3"]);
+        assert_eq!(semver.1, "v0.4.10");
+        assert_eq!(dates.0, ["v2026.12.25.154-x", "v2026.12.25", "v2026.12.14", "v2026.12.08", "v2026.9.30"]);
+        assert_eq!(dates.1, "v2026.12.25.154-x");
     }
 }
