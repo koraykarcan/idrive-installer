@@ -14,7 +14,7 @@ const UPLOAD_CHUNK_BYTES: usize = 32 * 1024;
 const UPLOAD_STREAM_TIMEOUT: Duration = Duration::from_secs(120);
 /// Enough of the error output of an upload to show the reason.
 const MAX_UPLOAD_STDERR_BYTES: usize = 1024;
-/// How long the exit status may follow the end of the output.
+/// How long the last messages of a command that has ended may take: see `CommandEnd`.
 const EXIT_STATUS_GRACE: Duration = Duration::from_secs(5);
 /// Closing a channel must not wait for a dead link.
 const CHANNEL_CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
@@ -53,8 +53,17 @@ pub struct ExecOutput {
 
 /// How a remote command ended. The exit status may arrive before or after the end of the output, and
 /// it never arrives when the link drops. A missing status must not look like success.
+///
+/// Without input, the end of the output shows that the command has ended, so its status must follow soon.
+/// Some servers never report one, and some keep the channel open. A long command that sends all its output
+/// to a file must print something after it.
+///
+/// With input (`cat > file`), the end of the output shows nothing: it can come at the start, while the
+/// unit still has to receive and write everything. Only the status counts then. The output just explains
+/// a failure, so success needs nothing more, and after a failure the reason may still follow.
 #[derive(Default)]
 struct CommandEnd {
+    has_input: bool,
     exit_code: Option<i32>,
     eof: bool,
     refused: bool,
@@ -74,13 +83,18 @@ impl CommandEnd {
             ChannelMsg::Close => self.closed = true,
             _ => {}
         }
-        self.closed || self.refused || (self.eof && self.exit_code.is_some())
+        let complete = match self.exit_code {
+            Some(code) if self.has_input => code == 0,
+            Some(_) => self.eof,
+            None => false,
+        };
+        self.closed || self.refused || complete
     }
 
-    /// The next message of the command, or `None` at its end. Some servers end the output and never
-    /// report a status, so the wait after that is short, unless the command still gets its input.
-    async fn next(&mut self, ch: &mut ChannelReadHalf, sending: bool) -> Option<ChannelMsg> {
-        let msg = if self.eof && !sending {
+    /// The next message of the command, or `None` at its end.
+    async fn next(&mut self, ch: &mut ChannelReadHalf) -> Option<ChannelMsg> {
+        let ended = if self.has_input { self.exit_code.is_some() } else { self.eof };
+        let msg = if ended {
             tokio::time::timeout(EXIT_STATUS_GRACE, ch.wait()).await.ok()??
         } else {
             ch.wait().await?
@@ -92,8 +106,8 @@ impl CommandEnd {
         if self.refused {
             return Err(format!("{COMMAND_REFUSED}."));
         }
-        // A status alone is not enough: output that came after it may be lost.
-        self.exit_code.filter(|_| self.eof || self.closed).ok_or_else(|| {
+        // Without input, a status alone is not enough: output that came after it may be lost.
+        self.exit_code.filter(|_| self.has_input || self.eof || self.closed).ok_or_else(|| {
             "SSH connection closed before the head unit reported the result of a command".to_string()
         })
     }
@@ -332,7 +346,7 @@ impl SshSession {
         mut on_msg: impl FnMut(ChannelMsg) -> Result<(), String>,
     ) -> Option<Result<i32, String>> {
         let mut channel = None;
-        let mut end = CommandEnd::default();
+        let mut end = CommandEnd { has_input: input.is_some(), ..Default::default() };
 
         let result = tokio::time::timeout(timeout, async {
             let opened = self.handle.channel_open_session().await.map_err(|e| match e {
@@ -357,7 +371,7 @@ impl SshSession {
             loop {
                 tokio::select! {
                     biased;
-                    msg = end.next(read, sending) => match msg {
+                    msg = end.next(read) => match msg {
                         Some(msg) => on_msg(msg)?,
                         None => break,
                     },
@@ -677,6 +691,8 @@ pub(crate) mod fake {
             let command = String::from_utf8_lossy(data).into_owned();
             self.seen.commands.lock().unwrap().push(command.clone());
             if command.contains("cat > ") && !self.takes_no_input {
+                // Some servers end the output here already, because `cat > file` does not use it.
+                session.eof(id)?;
                 self.uploads.push((id, command));
             } else {
                 self.play(id, &command, session);
@@ -758,7 +774,11 @@ mod tests {
     }
 
     fn ended(messages: &[ChannelMsg]) -> (usize, Result<i32, String>) {
-        let mut end = CommandEnd::default();
+        ended_with(false, messages)
+    }
+
+    fn ended_with(has_input: bool, messages: &[ChannelMsg]) -> (usize, Result<i32, String>) {
+        let mut end = CommandEnd { has_input, ..Default::default() };
         let read = messages.iter().take_while(|m| !end.note(m)).count();
         (read, end.code())
     }
@@ -796,6 +816,36 @@ mod tests {
         assert_eq!(ended(&[status(), ChannelMsg::Close]).1, Ok(0));
         assert_eq!(ended(&[killed(), ChannelMsg::Eof]).1, Ok(128));
         assert_eq!(ended(&[ChannelMsg::Eof, killed()]).1, Ok(128));
+    }
+
+    #[test]
+    fn with_input_only_the_status_counts() {
+        use ChannelMsg::{Close, Eof, Failure};
+        let status = |exit_status| ChannelMsg::ExitStatus { exit_status };
+        let reason = || ChannelMsg::ExtendedData { data: "full".into(), ext: 1 };
+        let upload = |messages: &[ChannelMsg]| ended_with(true, messages);
+
+        // Success needs nothing more, wherever the output ends.
+        assert_eq!(upload(&[status(0)]), (0, Ok(0)));
+        assert_eq!(upload(&[Eof, status(0)]), (1, Ok(0)));
+        // A failure is read up to the Close, so its reason counts in every order.
+        for all in [
+            [status(1), reason(), Eof, Close],
+            [status(1), Eof, reason(), Close],
+            [reason(), status(1), Eof, Close],
+            [reason(), Eof, status(1), Close],
+            [Eof, status(1), reason(), Close],
+            [Eof, reason(), status(1), Close],
+        ] {
+            assert_eq!(upload(&all), (3, Ok(1)), "{all:?}");
+            // The link can drop, or no Close arrives.
+            assert_eq!(upload(&all[..3]), (3, Ok(1)), "{all:?}");
+        }
+        // Without a status nothing is known.
+        for cut in [vec![], vec![Eof], vec![reason(), Eof], vec![Close], vec![Eof, Close]] {
+            assert!(upload(&cut).1.unwrap_err().contains("before the head unit reported"), "{cut:?}");
+        }
+        assert!(upload(&[Failure]).1.unwrap_err().starts_with(COMMAND_REFUSED));
     }
 
     use super::fake::{block_on, connect, connect_without_input, done, Step};
@@ -904,15 +954,50 @@ mod tests {
     }
 
     #[test]
-    fn output_that_ends_before_the_input_does_not_stop_an_upload() {
+    fn a_unit_may_write_for_long_after_the_output_and_the_input_have_ended() {
         block_on(async {
             let late = EXIT_STATUS_GRACE + Duration::from_secs(1);
-            let (session, _) = connect_without_input(move |_| {
+            let data = vec![7; 3 * 1024 * 1024];
+            let sum = format!("{} {} x", posix_cksum(&data), data.len());
+            let (slow, _) = connect(move |command| match command {
+                c if c.contains("cat > ") => vec![Step::Wait(late), Step::Exit(0), Step::Close],
+                c if c.starts_with("cksum") => done(0, &sum),
+                _ => done(0, ""),
+            })
+            .await;
+            // Here the input never ends.
+            let (stuck, _) = connect_without_input(move |_| {
                 vec![Step::Eof, Step::Wait(late), Step::Exit(1), Step::Close]
             })
             .await;
-            let error = session.upload_verified("/tmp/x", &[7; 1024], false).await.unwrap_err();
-            assert!(error.contains("(exit 1)"), "{error}");
+            let (slow, stuck) = tokio::join!(
+                slow.upload_verified("/tmp/x", &data, false),
+                stuck.upload_verified("/tmp/x", &data, false)
+            );
+            slow.unwrap();
+            assert!(stuck.unwrap_err().contains("(exit 1)"));
+        });
+    }
+
+    #[test]
+    fn the_reason_of_a_failed_upload_may_follow_its_status() {
+        block_on(async {
+            let failed = |last: fn() -> Step| {
+                connect(move |_| {
+                    vec![Step::Exit(1), Step::Err("No space left on device\n".into()), last()]
+                })
+            };
+            let (closed, _) = failed(|| Step::Close).await;
+            // Not every server closes the channel in time.
+            let (open, _) = failed(|| Step::Wait(LONG)).await;
+            let start = Instant::now();
+            let (closed, open) = tokio::join!(
+                closed.upload_verified("/tmp/x", b"hello", false),
+                open.upload_verified("/tmp/x", b"hello", false)
+            );
+            let error = "Remote mkdir/cat failed (exit 1) for /tmp/x: No space left on device";
+            assert_eq!((closed.unwrap_err().as_str(), open.unwrap_err().as_str()), (error, error));
+            assert!(start.elapsed() < LONG / 2);
         });
     }
 
@@ -940,7 +1025,7 @@ mod tests {
             .await;
             let start = Instant::now();
             session.upload_verified("/tmp/x", b"hello", false).await.unwrap();
-            assert!(start.elapsed() < LONG);
+            assert!(start.elapsed() < EXIT_STATUS_GRACE);
         });
     }
 }
