@@ -118,6 +118,11 @@ export function renderCicView(
   const { card: step1, selectedRelease } = renderReleasePickerCard(state, {
     title: t("cicStep1Title"),
     packages: cicPackages,
+    // A CarPlay key must not end up on an Android Auto stick, or the other way round.
+    onPackageSelected: () => {
+      state.certPath = null;
+      state.keyPath = null;
+    },
     rerender,
   });
   const links = repoLinks(cicPackages);
@@ -128,6 +133,7 @@ export function renderCicView(
   // =========================================================================
   // STEP 2: Certificate & Key Files
   // =========================================================================
+  const isCarPlay = state.selectedPackageId === "cic_carplay";
   const step2 = el("section", { className: "card" });
   step2.appendChild(
     el("div", { className: "card-header" }, [
@@ -138,10 +144,7 @@ export function renderCicView(
   step2.appendChild(
     el("div", {
       className: "banner banner-info",
-      text:
-        state.selectedPackageId === "cic_carplay"
-          ? t("cicCertCpNote")
-          : t("cicCertAaNote"),
+      text: isCarPlay ? t("cicCertCpNote") : t("cicCertAaNote"),
     })
   );
 
@@ -149,7 +152,7 @@ export function renderCicView(
     renderFilePickerRow({
       label: t("certPathLabel"),
       value: state.certPath,
-      extensions: ["pem", "crt", "cer", "der", "p7b", "bin"],
+      extensions: ["pem", "crt", "cer", "der", "bin", ...(isCarPlay ? ["p7b"] : [])],
       clearable: true,
       onChange: (v) => {
         state.certPath = v;
@@ -161,7 +164,7 @@ export function renderCicView(
     renderFilePickerRow({
       label: t("keyPathLabel"),
       value: state.keyPath,
-      extensions: ["pem", "key", "der", "pk8", "bin"],
+      extensions: ["pem", "key", "der", "bin", ...(isCarPlay ? ["pk8"] : [])],
       clearable: true,
       onChange: (v) => {
         state.keyPath = v;
@@ -335,6 +338,9 @@ export function renderCicView(
       )
     );
     if (logs.length > 0) {
+      step4.appendChild(
+        el("div", { className: "banner banner-warn", text: t("cicLogsPrivacyNote") })
+      );
       step4.appendChild(
         el("div", {
           className: "notes-box",

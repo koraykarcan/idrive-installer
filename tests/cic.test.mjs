@@ -1,0 +1,144 @@
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import { createServer } from "vite";
+
+/** Just enough of a page to build the view and use its controls. */
+class FakeElement extends EventTarget {
+  children = [];
+  attributes = {};
+  constructor(tag, text = "") {
+    super();
+    this.tag = tag;
+    this.textContent = text;
+  }
+  setAttribute(name, value) {
+    this.attributes[name] = value;
+  }
+  appendChild(child) {
+    this.children.push(child);
+    return child;
+  }
+  replaceChildren() {
+    this.children = [];
+  }
+  all() {
+    return [this, ...this.children.flatMap((c) => c.all())];
+  }
+}
+
+let vite;
+let cic;
+let backendText;
+let setLang;
+let offered = [];
+
+before(async () => {
+  globalThis.document = {
+    documentElement: {},
+    createElement: (tag) => new FakeElement(tag),
+    createTextNode: (text) => new FakeElement("#text", text),
+  };
+  globalThis.window = {
+    __TAURI_INTERNALS__: {
+      invoke: async (command, args) => {
+        if (command === "plugin:dialog|open") {
+          offered.push(args.options.filters[0].extensions);
+          return "/picked";
+        }
+        return { releases: [], offline: false };
+      },
+    },
+  };
+  vite = await createServer({
+    configFile: false,
+    logLevel: "error",
+    server: { middlewareMode: true, ws: false, watch: null },
+    optimizeDeps: { noDiscovery: true },
+  });
+  cic = await vite.ssrLoadModule("/src/views/cicView.ts");
+  ({ backendText } = await vite.ssrLoadModule("/src/backendText.ts"));
+  ({ setLang } = await vite.ssrLoadModule("/src/i18n.ts"));
+});
+
+after(() => vite.close());
+
+const pkg = (id, feature) => ({
+  id, unit: "cic", features: [feature], name: id, repo: "", author: "", license: "",
+});
+const catalog = [pkg("cic_aa", "android_auto"), pkg("cic_carplay", "carplay")];
+
+function page(state) {
+  const container = new FakeElement("div");
+  cic.renderCicView(container, state, catalog, () => {});
+  return container.all();
+}
+
+/** A state whose releases and drives count as loaded, so that rendering starts nothing. */
+function loadedState(packageId) {
+  const state = cic.createCicViewState();
+  return Object.assign(state, {
+    selectedPackageId: packageId,
+    releasesLoadedForPkg: packageId,
+    usbLoadedOnce: true,
+  });
+}
+
+const click = async (element) => {
+  element.dispatchEvent(new Event("click"));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+};
+
+test("MFi file types are offered for CarPlay only", async () => {
+  setLang("en");
+  for (const [id, mfi] of [["cic_aa", false], ["cic_carplay", true]]) {
+    offered = [];
+    for (const browse of page(loadedState(id)).filter((e) => e.textContent === "Browse...")) await click(browse);
+    const [cert, key] = offered;
+    assert.equal(cert.includes("p7b"), mfi, id);
+    assert.equal(key.includes("pk8"), mfi, id);
+    assert.ok(cert.includes("crt") && key.includes("key"));
+  }
+});
+
+test("another package starts without the chosen certificate and key", async () => {
+  const state = loadedState("cic_carplay");
+  Object.assign(state, { certPath: "/mfi/certificate.p7b", keyPath: "/mfi/identity.pk8" });
+  await click(page(state).find((e) => e.tag === "button" && e.textContent === "Android Auto"));
+  assert.equal(state.selectedPackageId, "cic_aa");
+  assert.equal(state.certPath, null);
+  assert.equal(state.keyPath, null);
+});
+
+test("a privacy note stands above the logs", () => {
+  const state = loadedState("cic_aa");
+  state.cicLogsReport = { has_install_log: true, status_summary: "x", log_files: [["AAINSTALL.TXT", "log"]] };
+  const elements = page(state);
+  const note = elements.findIndex((e) => e.textContent.includes("VIN"));
+  assert.ok(note >= 0 && note < elements.findIndex((e) => e.className === "notes-box"));
+  state.cicLogsReport.log_files = [];
+  assert.ok(!page(state).some((e) => e.textContent.includes("VIN")));
+});
+
+test("CIC reports reach Turkish users in Turkish", () => {
+  setLang("tr");
+  // The English texts are the ones in src-tauri/src/units/cic.rs.
+  const cases = [
+    ["CarPlay removed. The CIC restarted and your coding remains intact.", /^CarPlay kaldırıldı\. CIC yeniden başladı/],
+    ["CarPlay removed. Restart the CIC by hand: hold the volume knob for about 25 seconds.", /^CarPlay kaldırıldı\. CIC'yi elle/],
+    ["CarPlay was not installed on this CIC: nothing to remove.", /^Bu CIC'de CarPlay kurulu değildi/],
+    ["CarPlay was not installed on the CIC when the CIC menu last ran.", /^CIC menüsü son açıldığında CIC'de CarPlay kurulu değildi\.$/],
+    ["Android Auto was not installed on the CIC when the CIC menu last ran.", /^CIC menüsü son açıldığında CIC'de Android Auto kurulu değildi\.$/],
+    ["Android Auto was not installed on this CIC: nothing to remove.", /^Bu CIC'de Android Auto kurulu değildi/],
+    ["The reports on this stick do not show whether CarPlay is installed now. Check it on the CIC.", /şu anda CarPlay kurulu mu anlaşılmıyor/],
+    ["The CarPlay removal did not finish (ignition off or stick pulled too early?).", /^CarPlay kaldırma işlemi tamamlanmadı/],
+    ["The Android Auto removal did not finish (ignition off or stick pulled too early?).", /^Android Auto kaldırma işlemi tamamlanmadı/],
+    ["CarPlay installer did not finish (ignition off or stick pulled too early?).", /^CarPlay kurulumu tamamlanmadı/],
+    ["The Android Auto installer did not finish. Plug the stick in once more or see the logs below.", /^Android Auto kurulumu tamamlanmadı/],
+    ["Unsupported CIC DSP image for this AAPlugin release. The installer rolled back all changes.", /uyumlu değil\. .*geri aldı\.$/],
+    ["Unsupported CIC DSP image for this AAPlugin release.", /uyumlu değil\.$/],
+    ["Android Auto installation failed. The installer rolled back all changes. Remake the stick and try again.", /^Android Auto kurulamadı\. .*geri aldı\. Belleği/],
+    ["Android Auto installation failed. Remake the stick and try again.", /^Android Auto kurulamadı\. Belleği/],
+  ];
+  for (const [message, turkish] of cases) assert.match(backendText(message), turkish);
+  setLang("en");
+});
