@@ -1,10 +1,10 @@
+# From EntryNav2-CarPlay (https://github.com/oguzkarcan/EntryNav2-CarPlay), GPL-3.0. Changes: NOTICE.md.
 # install.sh refuses to run, even as a preview, while a manifest exists.
 if have_install; then
-    U=$(pick_uninstaller)
     if [ "$JOB_KEEP" = 1 ]; then
-        sh "$U" --keep-data --dry-run </dev/null || exit 1
+        sh "$STAGE/uninstall.sh" --keep-data --dry-run </dev/null || exit 1
     else
-        sh "$U" --dry-run </dev/null || exit 1
+        sh "$STAGE/uninstall.sh" --dry-run </dev/null || exit 1
     fi
 fi
 if [ "$JOB_ACTION" = install ] && [ ! -f "$BACKUP/manifest.txt" ]; then

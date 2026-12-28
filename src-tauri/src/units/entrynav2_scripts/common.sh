@@ -1,3 +1,4 @@
+# From EntryNav2-CarPlay (https://github.com/oguzkarcan/EntryNav2-CarPlay), GPL-3.0. Changes: NOTICE.md.
 # Shared by every command the app runs on the head unit (BusyBox 1.21 ash).
 # CARPLAY_ROOT is not set on a real unit. Tests use it to work in a temporary directory, in the same
 # way as install.sh and uninstall.sh.
@@ -27,16 +28,9 @@ have_install() {
     [ -f "$BACKUP/manifest.txt" ] || [ -e "$R/$OPT_REL/carplayd" ] || [ -d "$R/$PLUGIN_REL" ]
 }
 
-# The uninstall script that belongs to the installed version. Without it, the staged one.
-pick_uninstaller() {
-    if [ -f "$BACKUP/uninstall.sh" ] && grep -q -e '--keep-data' "$BACKUP/uninstall.sh"; then
-        echo "$BACKUP/uninstall.sh"
-    else
-        echo "$STAGE/deploy/uninstall.sh"
-    fi
-}
-
-# A process id can be used again by another program, so look at the command line too.
+# A process id can be used again by another program, so look at the command line too. The job has this
+# name in its path, and every command of the app has it in the first lines of its text (old kernels show
+# only the first 4096 bytes).
 pid_is_job() {
     case "$1" in
         ''|*[!0-9]*) return 1 ;;
@@ -53,15 +47,46 @@ lock_pid() {
 }
 
 job_running() {
+    _jr=gone
     [ -d "$LOCK" ] || return 1
     _jr=$(lock_pid)
-    if [ -z "$_jr" ]; then
+    for _ in 1 2 3 4 5; do
+        [ -z "$_jr" ] || break
         # The lock is there, its pid file is written a moment later.
         sleep 1
-        [ -d "$LOCK" ] || return 1
+        [ -d "$LOCK" ] || { _jr=gone; return 1; }
         _jr=$(lock_pid)
-    fi
+    done
     pid_is_job "$_jr"
+}
+
+# Names the owner of the lock: first the command that took it, later the job.
+own_lock() {
+    (echo "$1" > "$LOCK/pid.$$" && mv -f "$LOCK/pid.$$" "$LOCK/pid") 2>/dev/null
+}
+
+drop_lock() {
+    rm -rf "$R/tmp/carplay-installer.lock"
+}
+
+# Whoever starts a job or touches the staging folder needs the lock.
+take_lock() {
+    if mkdir "$LOCK" 2>/dev/null; then
+        own_lock "$$" && return 0
+        drop_lock
+        return 1
+    fi
+    job_running && return 1
+    # The owner is gone. Only one command at a time may take its lock over, and the folder stays where
+    # it is, so nobody can make a new one in between.
+    mkdir "$LOCK.take" 2>/dev/null || return 1
+    _tl=1
+    # Look again: the lock is free only if it still names the same owner after that one is gone.
+    if ! job_running && [ -d "$LOCK" ] && [ "$(lock_pid)" = "$_jr" ] && own_lock "$$"; then
+        _tl=0
+    fi
+    rmdir "$LOCK.take"
+    return $_tl
 }
 
 digest() {

@@ -1,6 +1,10 @@
 #!/bin/sh
 # Safe uninstaller / rollback for EntryNav2-CarPlay (BusyBox / POSIX sh).
 #
+# deploy/uninstall.sh of EntryNav2-CarPlay v0.4.3 (https://github.com/oguzkarcan/EntryNav2-CarPlay),
+# GPL-3.0, changed for idrive-installer: see check_records and the end of the manifest part. NOTICE.md
+# lists the changes.
+#
 # Reads <root>/var/local/data/CarPlay/.install-backup/manifest.txt and:
 #   * Restores every backed-up pre-existing file byte-for-byte with original mode
 #   * Removes every file newly added by install.sh
@@ -129,6 +133,55 @@ log_act() {
     fi
 }
 
+# The files install.sh of any release can write.
+known_file() {
+    case "$1" in
+        */.|*/..) return 1 ;;
+        opt/carplay/*/*|opt/hmi/data/ro/Plugins/EntryCarPlay/*/*) return 1 ;;
+        opt/carplay/?*|opt/hmi/data/ro/Plugins/EntryCarPlay/?*) return 0 ;;
+        etc/systemd/system/entry-carplay.service|"$UDEV_RULE_REL") return 0 ;;
+        var/local/data/CarPlay/carplay.conf) return 0 ;;
+    esac
+    return 1
+}
+
+# The directories it can make for them.
+known_dir() {
+    case "$1" in
+        opt|opt/carplay|opt/hmi|opt/hmi/data|opt/hmi/data/ro) return 0 ;;
+        opt/hmi/data/ro/Plugins|opt/hmi/data/ro/Plugins/EntryCarPlay) return 0 ;;
+        etc|etc/systemd|etc/systemd/system|etc/udev|etc/udev/rules.d) return 0 ;;
+        var|var/local|var/local/data|var/local/data/CarPlay) return 0 ;;
+    esac
+    return 1
+}
+
+refuse_line() {
+    echo "uninstall.sh: refused, nothing was changed: unexpected line in $1: $2" >&2
+    exit 1
+}
+
+# The paths below are removed and written as root, so look at all of them before the first change. A last
+# line without a line end is left from a power cut; "read" skips it here and below.
+check_records() {
+    while IFS= read -r line; do
+        case "$line" in
+            '') continue ;;
+            'REMOVE '*) rel=${line#REMOVE } ;;
+            'RESTORE 0755 '*|'RESTORE 0644 '*) rel=${line#RESTORE ???? } ;;
+            *) rel= ;;
+        esac
+        known_file "$rel" || refuse_line "$MANIFEST" "$line"
+    done < "$MANIFEST"
+    [ -f "$DIRS_LOG" ] || return 0
+    while IFS= read -r line; do
+        [ -z "$line" ] || known_dir "$line" || refuse_line "$DIRS_LOG" "$line"
+    done < "$DIRS_LOG"
+}
+if [ -f "$MANIFEST" ]; then
+    check_records
+fi
+
 REMOUNTED_RW=0
 remount_root_ro() {
     sync || true
@@ -250,6 +303,11 @@ $rev_list"
 
     log_act "remove backup directory $BACKUP_DIR"
     if [ "$DRY_RUN" -eq 0 ]; then
+        # Save the work above, then remove the manifest before its backup files: after a power cut a
+        # manifest without them would stop every further uninstall.
+        sync || true
+        rm -f "$MANIFEST"
+        sync || true
         rm -rf "$BACKUP_DIR"
         if [ "$KEEP_DATA" -eq 0 ] && [ -d "$DATA_DIR" ]; then
             rmdir "$DATA_DIR" 2>/dev/null || true

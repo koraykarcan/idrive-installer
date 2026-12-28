@@ -1,3 +1,4 @@
+# From EntryNav2-CarPlay (https://github.com/oguzkarcan/EntryNav2-CarPlay), GPL-3.0. Changes: NOTICE.md.
 if [ "$(cat "$JOB/id" 2>/dev/null)" != "$JOB_ID" ]; then
     echo "@@job none - -"
     exit 0

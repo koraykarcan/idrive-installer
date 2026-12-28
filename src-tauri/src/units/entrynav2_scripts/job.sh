@@ -1,3 +1,4 @@
+# From EntryNav2-CarPlay (https://github.com/oguzkarcan/EntryNav2-CarPlay), GPL-3.0. Changes: NOTICE.md.
 # The only part that changes the head unit. It runs without the computer: launch.sh starts it, the
 # app reads log, state and exit. Everything is inside functions and the call is the last line, so an
 # incomplete copy of this file does nothing.
@@ -5,6 +6,15 @@
 # The end of the SSH connection must not stop the job. BusyBox sh switches the hang-up signal on again
 # when it starts, even if its parent ignores it, so every new sh has to ignore it by itself.
 trap '' HUP INT TERM
+
+# Tests work in a temporary directory and must not touch the system partition.
+root_rw() {
+    [ -n "$R" ] || mount -o remount,rw /
+}
+
+root_ro() {
+    [ -n "$R" ] || mount -o remount,ro /
+}
 
 run_script() {
     sh -c 'trap "" HUP; script=$1; shift; . "$script"' "$1" "$@"
@@ -26,7 +36,7 @@ finish() {
     sync
     echo "$1" > "$JOB/exit.tmp"
     mv "$JOB/exit.tmp" "$JOB/exit"
-    rm -rf "$R/tmp/carplay-installer.lock"
+    drop_lock
     exit "$1"
 }
 
@@ -85,6 +95,8 @@ remove_ours() {
         opt/hmi/data/ro/Plugins/EntryCarPlay)
             rm -rf "$R/opt/hmi/data/ro/Plugins/EntryCarPlay" ;;
         var/local/data/CarPlay/.install-backup)
+            # A manifest without its backup files would block the next uninstall.
+            rm -f "$R/var/local/data/CarPlay/.install-backup/manifest.txt"
             rm -rf "$R/var/local/data/CarPlay/.install-backup" ;;
         etc/systemd/system/entry-carplay.service)
             rm -f "$R/etc/systemd/system/entry-carplay.service" ;;
@@ -155,23 +167,27 @@ is_as_before() {
 MARK=""
 WENT_BACK=0
 go_back() {
-    mount -o remount,rw / || echo "WARNING: could not make / writable"
+    root_rw || echo "WARNING: could not make / writable"
+    # Remove everything that changed before the first copy: / may have no room for both versions. It also
+    # must not be written over, because iDrive can have the plugin open.
     while read -r kind p; do
-        path_is_as_before "$kind" "$p" && continue
-        # Remove first: iDrive can have the plugin open, so its file must not be written over.
-        remove_ours "$p" || continue
-        if [ "$kind" = had ]; then
-            mkdir -p "$R/${p%/*}"
-            cp -pPR "$ROLL/$p" "$R/$p" || echo "ERROR: could not put back $p"
-        fi
+        path_is_as_before "$kind" "$p" || remove_ours "$p" || echo "ERROR: could not remove $p"
+    done < "$ROLL_LIST"
+    sync
+    while read -r kind p; do
+        [ "$kind" = had ] || continue
+        # Still there: as before, or it could not be removed.
+        exists "$R/$p" && continue
+        mkdir -p "$R/${p%/*}"
+        cp -pPR "$ROLL/$p" "$R/$p" || echo "ERROR: could not put back $p"
     done < "$ROLL_LIST"
     sync
     WENT_BACK=1
-    if ! mount -o remount,ro /; then
+    if ! root_ro; then
         echo "WARNING: / stays writable until the restart"
         MARK=_writable
     fi
-    if command -v udevadm >/dev/null 2>&1; then
+    if [ -z "$R" ] && command -v udevadm >/dev/null 2>&1; then
         udevadm control --reload-rules 2>/dev/null || :
     fi
 }
@@ -180,7 +196,7 @@ go_back() {
 # remount fails until the restart. The app has to tell the user to restart before driving.
 # go_back has asked already; without it (uninstall.sh removed a first installation) ask here.
 check_writable() {
-    if [ "$WENT_BACK" = 1 ] || mount -o remount,ro / 2>/dev/null; then
+    if [ "$WENT_BACK" = 1 ] || root_ro 2>/dev/null; then
         return 0
     fi
     echo "WARNING: / stays writable until the restart"
@@ -198,7 +214,7 @@ undo() {
     fi
     if [ "$HAD_INSTALL" = 0 ] && [ -f "$BACKUP/manifest.txt" ]; then
         echo "removing the incomplete installation"
-        run_script "$STAGE/deploy/uninstall.sh" --keep-data
+        run_script "$JOB/uninstall.sh" --keep-data
     fi
     is_as_before || go_back
     if restore_settings && is_as_before; then
@@ -252,12 +268,13 @@ prepare() {
     step backup running
     HAD_INSTALL=0
     have_install && HAD_INSTALL=1
-    if ! cp "$(pick_uninstaller)" "$JOB/uninstall.sh" || ! snapshot_settings || ! save_rollback; then
+    if ! cp "$STAGE/uninstall.sh" "$JOB/uninstall.sh" || ! snapshot_settings || ! save_rollback; then
         echo "ERROR: could not copy the current files to /tmp; nothing was changed"
         drop_copies
         finish 1 unchanged
     fi
     step backup done
+    CHANGING=1
 }
 
 do_install() {
@@ -303,11 +320,64 @@ do_uninstall() {
     finish 0 removed
 }
 
+AA_DIR=$R/opt/aa
+AA_PLUGIN=$R/opt/hmi/data/ro/Plugins/EntryAad
+
+# Android Auto has no scripts of its own for the head unit and no way back: a copy that failed is
+# repaired by the next one.
+aa_done() {
+    sync
+    root_ro 2>/dev/null || echo "WARNING: / stays writable until the restart"
+    if [ "$1" != 0 ]; then
+        echo "ERROR: Android Auto is not complete"
+        finish 1 incomplete
+    fi
+}
+
+aa_root_rw() {
+    root_rw && return 0
+    echo "ERROR: could not make / writable"
+    finish 1 unchanged
+}
+
+do_aa_install() {
+    step install running
+    aa_root_rw
+    mkdir -p "$AA_PLUGIN" "$AA_DIR" && rm -f "$AA_PLUGIN"/* "$AA_DIR"/* &&
+        cp "$STAGE"/opt/hmi/data/ro/Plugins/EntryAad/* "$AA_PLUGIN/" && cp "$STAGE"/opt/aa/* "$AA_DIR/" &&
+        chmod 755 "$AA_DIR/entry-aad" "$AA_DIR/aa-supervisor" "$AA_PLUGIN/libEntryAad.so" &&
+        touch "$AA_DIR/.installed-by-entryaad" "$AA_PLUGIN/.installed-by-entryaad" &&
+        rm -f "$R/var/local/data/AA/update-pending"
+    aa_done $?
+    step install done
+    finish 0 installed
+}
+
+do_aa_uninstall() {
+    step install running
+    aa_root_rw
+    rm -rf "$R/opt/hmi/data/ro/Plugins/EntryAad" "$R/opt/aa"
+    aa_done $?
+    rm -rf "$R/var/local/data/AA"
+    step install done
+    finish 0 removed
+}
+
+# The script ended where it should not. The copies stay only if the unit was being changed: then they are
+# the only way back.
+CHANGING=0
+ended_early() {
+    [ "$CHANGING" = 1 ] || drop_copies
+    finish 1 unknown
+}
+
 main() {
-    trap 'finish 1 unknown' EXIT
+    trap ended_early EXIT
     case "$1" in
         install) do_install ;;
         uninstall) do_uninstall "$2" ;;
+        aa-install) do_aa_install ;;
+        aa-uninstall) do_aa_uninstall ;;
     esac
 }
 
