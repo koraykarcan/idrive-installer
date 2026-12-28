@@ -7,8 +7,9 @@
 //! jobs at once would switch `/` between writable and read-only under each other.
 
 use crate::core::logger::Logger;
-use crate::core::ssh::{posix_cksum, SshAuth, SshSession};
+use crate::core::ssh::{posix_cksum, ExecOutput, SshAuth, SshSession};
 use std::future::Future;
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const LOG_SOURCE: &str = "entrynav2";
@@ -22,6 +23,8 @@ const COMMAND: Duration = Duration::from_secs(30);
 const ANSWER: Duration = Duration::from_secs(20);
 /// The same with a new connection, which needs longer.
 const CONNECT: Duration = Duration::from_secs(60);
+/// How long a job without a known end may still run. The messages about a lost connection say the same.
+const LOST_JOB: Duration = Duration::from_secs(5 * 60);
 
 const COMMON: &str = include_str!("entrynav2_scripts/common.sh");
 const LAUNCH: &str = include_str!("entrynav2_scripts/launch.sh");
@@ -82,26 +85,87 @@ pub struct Installed {
 pub async fn installed(session: &SshSession) -> Result<Installed, String> {
     let script = "job_running && echo @@busy\nhave_install && echo @@any\n\
         [ -f \"$BACKUP/manifest.txt\" ] && [ -f \"$BACKUP/uninstall.sh\" ] && echo @@complete\necho @@end\n";
-    let out = session.exec(&remote(script, &[]), COMMAND).await?.stdout;
-    let has = |mark: &str| out.lines().any(|l| l.trim() == mark);
-    if !has("@@end") {
+    let out = session.exec(&remote(script, &[]), COMMAND).await?;
+    let has = |mark: &str| out.stdout.lines().any(|l| l.trim() == mark);
+    if !came_to_its_end(&out) {
         return Err("The head unit did not say what is installed. Nothing was changed.".into());
     }
     Ok(Installed { busy: has("@@busy"), any: has("@@any"), complete: has("@@complete") })
 }
 
+/// The scripts print this line last. Without it the answer can be cut off.
+pub fn came_to_its_end(out: &ExecOutput) -> bool {
+    out.exit_code == 0 && out.stdout.lines().last().is_some_and(|l| l.trim() == "@@end")
+}
+
+/// What this app knows about its last job. The gateway can also reset a head unit that does not answer over
+/// SSH, and then nobody else can tell whether a job runs there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OwnJob {
+    None,
+    Followed,
+    LostAt(Instant),
+}
+
+static OWN_JOB: Mutex<OwnJob> = Mutex::new(OwnJob::None);
+
+fn set_own_job(job: OwnJob) {
+    *OWN_JOB.lock().unwrap_or_else(PoisonError::into_inner) = job;
+}
+
+/// Whether a job of this app may still change the head unit. `unit_says_no`: the head unit itself has just
+/// said that no job runs there. This settles it for a lost job, but not for one that is only starting.
+pub fn own_job_may_run(unit_says_no: bool) -> bool {
+    match *OWN_JOB.lock().unwrap_or_else(PoisonError::into_inner) {
+        OwnJob::None => false,
+        OwnJob::Followed => true,
+        OwnJob::LostAt(at) => !unit_says_no && at.elapsed() < LOST_JOB,
+    }
+}
+
+/// A job from the moment before it is started. If nobody sees its end, it counts as lost.
+struct Following {
+    ended: bool,
+}
+
+impl Following {
+    fn start() -> Self {
+        set_own_job(OwnJob::Followed);
+        Self { ended: false }
+    }
+}
+
+impl Drop for Following {
+    fn drop(&mut self) {
+        set_own_job(if self.ended { OwnJob::None } else { OwnJob::LostAt(Instant::now()) });
+    }
+}
+
+/// The staging folder of one operation. The head unit starts a job only from the folder with its number, and
+/// only once.
+pub struct Stage {
+    id: String,
+    /// The free space, see `stage.sh`.
+    pub space: String,
+}
+
 pub const BUSY: &str = "An installation is still running on the head unit. Wait a few minutes, then try again.";
 
-/// Makes an empty staging folder and returns the free space, see `stage.sh`.
-pub async fn new_stage(session: &SshSession) -> Result<String, String> {
-    let out = session.exec(&remote(NEW_STAGE, &[]), COMMAND).await?;
+/// Makes an empty staging folder.
+pub async fn new_stage(session: &SshSession) -> Result<Stage, String> {
+    let id = format!(
+        "{:x}-{:x}",
+        std::process::id(),
+        SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos()
+    );
+    let out = session.exec(&remote(NEW_STAGE, &[("JOB_ID", id.clone())]), COMMAND).await?;
     if out.stdout.contains("@@busy") {
         return Err(BUSY.into());
     }
-    if !out.stdout.contains("@@end") {
+    if !came_to_its_end(&out) {
         return Err(format!("Failed to prepare staging directory {STAGE}: {}", out.stderr.trim()));
     }
-    Ok(out.stdout)
+    Ok(Stage { id, space: out.stdout })
 }
 
 /// Removes the staging folder. The unit refuses while a job runs.
@@ -172,13 +236,14 @@ fn last_lines(log: &str, n: usize) -> String {
 pub async fn run_job(
     session: SshSession,
     auth: &SshAuth,
+    stage: Stage,
     kind: JobKind,
     logger: &Logger,
 ) -> Result<SshSession, String> {
     // The same unit must answer after a reconnect.
     let auth = SshAuth { expected_host_key: Some(session.host_key_fingerprint.clone()), ..auth.clone() };
     let mut link = Some(session);
-    let result = follow_job(&mut link, &auth, kind, logger).await;
+    let result = follow_job(&mut link, &auth, stage.id, kind, logger).await;
     if let Some(session) = &link {
         clear_stage(session).await;
     }
@@ -191,6 +256,7 @@ pub async fn run_job(
 async fn follow_job(
     link: &mut Option<SshSession>,
     auth: &SshAuth,
+    id: String,
     kind: JobKind,
     logger: &Logger,
 ) -> Result<(), String> {
@@ -203,20 +269,18 @@ async fn follow_job(
         .await
         .map_err(|e| format!("Nothing was changed on the head unit. {e}"))?;
 
-    let id = format!(
-        "{:x}-{:x}",
-        std::process::id(),
-        SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos()
-    );
     let mut vars = kind.vars().to_vec();
     vars.push(("JOB_ID", id.clone()));
     vars.push(("JOB_CRC", posix_cksum(job.as_bytes()).to_string()));
     vars.push(("JOB_SIZE", job.len().to_string()));
     let mut started = false;
+    let mut following = Following::start();
     match within(COMMAND, session.exec(&remote(LAUNCH, &vars), COMMAND)).await {
         Ok(o) if o.stdout.contains("@@started") => started = true,
+        // Another job runs there, so this one stays "not ended" and nothing resets the unit under it.
         Ok(o) if o.stdout.contains("@@busy") => return Err(BUSY.into()),
         Ok(o) if o.stdout.contains("@@failed") => {
+            following.ended = true;
             return Err(format!(
                 "The installation could not be started: {} Nothing was changed on the head unit.",
                 o.stderr.trim()
@@ -264,6 +328,8 @@ async fn follow_job(
         shown = shown.max(ready);
 
         if let Some(result) = outcome(&p, started) {
+            // Without a sign of the job it can still be on its way.
+            following.ended = started || p.run != "none";
             return result;
         }
         if Instant::now() > limit {
@@ -315,9 +381,21 @@ async fn ask(link: &mut Option<SshSession>, auth: &SshAuth, poll: &str) -> Resul
     .await
 }
 
+/// Runs `test` while the app knows this about its last job. One test at a time.
+#[cfg(test)]
+pub(crate) fn with_own_job<T>(job: OwnJob, test: impl FnOnce() -> T) -> T {
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+    set_own_job(job);
+    let result = test();
+    set_own_job(OwnJob::None);
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::ssh::fake::{block_on, connect, done, Seen, Step};
 
     #[test]
     fn reads_the_state_of_the_job() {
@@ -361,6 +439,81 @@ mod tests {
         assert!(give_up("no answer", RECONNECT_FOR + POLL_EVERY).unwrap().contains("(no answer)"));
     }
 
+    /// Runs a job on a unit that answers launch.sh with `launch` and poll.sh with `poll`. Returns the result,
+    /// what the app thought of the job when it was asked for its state, and what it thinks afterwards.
+    fn run(launch: fn() -> Vec<Step>, poll: &'static str) -> (Result<(), String>, Vec<bool>, bool, Seen) {
+        with_own_job(OwnJob::None, || {
+            block_on(async {
+                let sum = std::sync::Arc::new(Mutex::new(Vec::new()));
+                let known = sum.clone();
+                let script = unix(COMMON) + &unix(JOB);
+                let cksum = format!("{} {} x", posix_cksum(script.as_bytes()), script.len());
+                let (session, seen) = connect(move |command| match command {
+                    c if c.starts_with("cksum") => done(0, &cksum),
+                    c if c.contains("answer=$(") => launch(),
+                    c if c.contains("echo \"@@job $run") => {
+                        known.lock().unwrap().push(own_job_may_run(true));
+                        done(0, poll)
+                    }
+                    _ => done(0, ""),
+                })
+                .await;
+                let auth = SshAuth {
+                    host: "127.0.0.1".into(),
+                    port: 1,
+                    user: "root".into(),
+                    password: String::new(),
+                    expected_host_key: None,
+                };
+                let dir = std::env::temp_dir().join(format!("idi-job-{}", std::process::id()));
+                let logger = Logger::new(dir.clone());
+                let stage = Stage { id: "1-a".into(), space: String::new() };
+                let result = run_job(session, &auth, stage, JobKind::Install, &logger).await;
+                let _ = std::fs::remove_dir_all(&dir);
+                let during = sum.lock().unwrap().clone();
+                (result.map(|_| ()), during, own_job_may_run(false), seen)
+            })
+        })
+    }
+
+    #[test]
+    fn the_app_knows_about_its_job_until_it_saw_the_end() {
+        let started = || done(0, "@@started\n");
+        let (result, during, after, seen) = run(started, "@@job ended 0 installed\n");
+        assert_eq!((result, during, after), (Ok(()), vec![true], false));
+        // launch.sh and poll.sh ask for the staging folder of this operation.
+        let commands = seen.commands.lock().unwrap();
+        assert_eq!(commands.iter().filter(|c| c.contains("\nJOB_ID=1-a\n")).count(), 2);
+
+        let (result, _, after, _) = run(started, "@@job ended 1 rolled_back\n");
+        assert!(result.is_err() && !after);
+        // The unit restarted: the job is gone.
+        assert!(!run(started, "@@job none - -\n").2);
+        assert!(!run(|| done(1, "@@failed\n"), "").2);
+
+        // Another job runs, or nobody knows whether this one started.
+        let (result, _, after, _) = run(|| done(0, "@@busy\n"), "");
+        assert_eq!((result, after), (Err(BUSY.into()), true));
+        let (result, _, after, _) = run(|| vec![Step::Eof, Step::Close], "@@job none - -\n");
+        assert!(result.unwrap_err().contains("not known whether") && after);
+    }
+
+    #[test]
+    fn a_cut_answer_about_the_unit_is_an_error() {
+        let ask = |code, answer: &'static str| {
+            block_on(async {
+                let (session, _) = connect(move |_| done(code, answer)).await;
+                installed(&session).await
+            })
+        };
+        let state = ask(0, "@@busy\n@@any\n@@end\n").unwrap();
+        assert!(state.busy && state.any && !state.complete);
+        assert!(!ask(0, "@@end\n").unwrap().busy);
+        for (code, cut) in [(0, ""), (0, "@@any\n"), (143, "@@any\n@@end\n"), (0, "@@end\n@@an")] {
+            assert!(ask(code, cut).is_err(), "{code} {cut:?}");
+        }
+    }
+
     #[test]
     fn a_dead_link_does_not_block() {
         let runtime = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
@@ -376,8 +529,8 @@ mod tests {
         let at = |t: &str| c.find(t).unwrap();
         assert!(at("have_install()") < at("JOB_KEEP=0\n") && at("JOB_KEEP=0\n") < at("--dry-run"));
         assert!(UNINSTALLER.contains("--keep-data"));
-        // pid_is_job recognises a starter by this name. Old kernels show 4096 bytes of a command line.
-        assert!(remote(LAUNCH, &[]).find("carplay-installer").unwrap() < 4000);
+        // pid_is_job recognises a command by this name. Old kernels show 4096 bytes of a command line.
+        assert!(remote(NEW_STAGE, &[]).find("carplay-installer").unwrap() < 4000);
     }
 
     /// Runs the scripts in a temporary directory, see `entrynav2_scripts/tests/run.sh`.
@@ -419,9 +572,23 @@ mod tests {
         manifest_with_restore_lines
         records_without_manifest
         bad_manifest_line_is_refused
+        release_without_service_and_rule
+        links_among_the_settings_lead_nowhere
+        backup_that_is_a_link_is_refused
         only_one_of_many_starters_gets_the_lock
-        a_starter_owns_the_lock
-        a_lock_taken_over_a_moment_ago_stays
+        old_locks_do_not_block
+        a_job_of_the_other_app_keeps_the_lock
+        a_lock_that_cannot_work_is_refused
+        a_command_killed_in_the_lock_does_not_block
+        a_command_killed_later_does_not_block
+        a_job_killed_at_its_start_does_not_block
+        a_starter_killed_at_any_line_does_not_block
+        starter_killed_before_the_job_has_the_lock
+        starter_killed_before_the_answer
+        a_staging_folder_is_used_once
+        what_a_killed_job_leaves_running_keeps_the_lock
+        a_job_killed_during_a_look_does_not_free_the_lock
+        the_starter_leaves_the_login_group_first
         staging_folder_stays_while_a_job_runs
         staging_folder_is_not_made_through_a_link
         damaged_job_does_not_start

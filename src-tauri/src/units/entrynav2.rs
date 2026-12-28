@@ -13,8 +13,8 @@ use crate::core::logger::Logger;
 use crate::core::ssh::{SshAuth, SshSession};
 use crate::releases::catalog::UnitFamily;
 use crate::units::entrynav2_job::{
-    clear_stage, installed, new_stage, remote, run_job, upload_uninstaller, JobKind, BUSY, DRYRUN,
-    STAGE,
+    came_to_its_end, clear_stage, installed, new_stage, remote, run_job, upload_uninstaller, JobKind,
+    BUSY, DRYRUN, STAGE,
 };
 use crate::units::{
     parse_df_avail_kb, probe_ssh_unit, safe_segment, OperationResult, SshConnectionParams,
@@ -48,9 +48,20 @@ const AA_REQUIRED_BINARIES: [&str; 3] = [
 struct ValidatedCarPlayArchive {
     /// All entries to stage under `/tmp/carplay-stage/<path>`.
     entries: Vec<ArchiveEntry>,
-    /// Expected `(md5_hex, relative_path_on_car)` for every file under `install-root/`.
+    /// Expected `(md5_hex, relative_path_on_car)` for every file that `install.sh` copies.
     expected_installed: Vec<(String, String)>,
 }
+
+/// The files under `deploy/` that `install.sh` copies, and where to. It copies the systemd unit only if the
+/// head unit has the folder for it.
+const CARPLAY_SERVICE: &str = "etc/systemd/system/entry-carplay.service";
+const CARPLAY_SYSTEM_FILES: [(&str, &str); 2] = [
+    ("deploy/entry-carplay.service", CARPLAY_SERVICE),
+    (
+        "deploy/99-ipod_entrycarplay-usbcfg.rules",
+        "etc/udev/rules.d/99-ipod_entrycarplay-usbcfg.rules",
+    ),
+];
 
 #[derive(Debug, Clone)]
 struct ValidatedAaArchive {
@@ -119,7 +130,7 @@ async fn install_carplay(
     logger.success(
         LOG_SOURCE,
         format!(
-            "Archive validated ({} staged files, {} target files under install-root/)",
+            "Archive validated ({} staged files, {} target files)",
             validated.entries.len(),
             validated.expected_installed.len()
         ),
@@ -142,9 +153,8 @@ async fn install_carplay(
     }
     // An interrupted installation can have all files, but nothing to remove them with: install again.
     if before.complete {
-        let on_car = read_remote_md5s(&session, &validated.expected_installed).await?;
-        let same = count_matching_md5s(&validated.expected_installed, &on_car);
-        if same == validated.expected_installed.len() {
+        let (same, all) = compare_carplay(&session, &validated.expected_installed).await?;
+        if same == all {
             logger.success(
                 LOG_SOURCE,
                 "EntryNav2 Apple CarPlay is already installed with identical files.",
@@ -158,10 +168,7 @@ async fn install_carplay(
                 host_key_fingerprint: Some(fp),
                 details: vec![
                     format!("Software: {sw}"),
-                    format!(
-                        "Verified {same}/{} files already match this release.",
-                        validated.expected_installed.len()
-                    ),
+                    format!("Verified {same}/{all} files already match this release."),
                 ],
             });
         }
@@ -174,8 +181,8 @@ async fn install_carplay(
     }
 
     let unpacked: usize = validated.entries.iter().map(|e| e.data.len()).sum();
-    let space = new_stage(&session).await?;
-    let staged = match check_carplay_space(&space, unpacked as u64 / 1024 + 1) {
+    let stage = new_stage(&session).await?;
+    let staged = match check_carplay_space(&stage.space, unpacked as u64 / 1024 + 1) {
         Ok(()) => stage_carplay(&session, &validated, logger).await,
         Err(e) => Err(e),
     };
@@ -191,25 +198,19 @@ async fn install_carplay(
         LOG_SOURCE,
         "Installing. The head unit goes on by itself if the cable comes off; keep the ignition on.",
     );
-    let session = run_job(session, &SshAuth::from(params), JobKind::Install, logger).await?;
+    let session = run_job(session, &SshAuth::from(params), stage, JobKind::Install, logger).await?;
 
     // The job has compared every file already. This reads them back once more, from the outside.
-    let on_car = read_remote_md5s(&session, &validated.expected_installed).await?;
-    let same = count_matching_md5s(&validated.expected_installed, &on_car);
-    if same != validated.expected_installed.len() {
+    let (same, all) = compare_carplay(&session, &validated.expected_installed).await?;
+    if same != all {
         return Err(format!(
-            "Post-install verification failed: only {same} of {} files matched expected MD5 on flash. Do not restart the head unit; install again.",
-            validated.expected_installed.len()
+            "Post-install verification failed: only {same} of {all} files matched expected MD5 on flash. Do not restart the head unit; install again."
         ));
     }
 
     let mut details = vec![
         format!("Software: {sw}"),
-        format!(
-            "Verified {}/{} installed files on flash.",
-            validated.expected_installed.len(),
-            validated.expected_installed.len()
-        ),
+        format!("Verified {same}/{all} installed files on flash."),
         format!("Backup created at {CARPLAY_BACKUP}"),
         "Reboot the head unit, pair iPhone via Bluetooth for audio, then open iDrive > Media > Apple CarPlay.".into(),
     ];
@@ -360,6 +361,9 @@ async fn rehearse_carplay(session: &SshSession, kind: JobKind, logger: &Logger) 
             last_non_empty_lines(&format!("{}\n{}", dry.stdout, dry.stderr), 3)
         ));
     }
+    if !came_to_its_end(&dry) {
+        return Err("Dry run failed (exit 0): the head unit did not report its end. Nothing was changed.".into());
+    }
     logger.success(LOG_SOURCE, "Dry run passed.");
     Ok(())
 }
@@ -389,7 +393,7 @@ async fn uninstall_carplay(
         });
     }
 
-    new_stage(&session).await?;
+    let stage = new_stage(&session).await?;
     let ready = match upload_uninstaller(&session).await {
         Ok(()) => rehearse_carplay(&session, JobKind::Uninstall, logger).await,
         Err(e) => Err(e),
@@ -403,7 +407,7 @@ async fn uninstall_carplay(
         LOG_SOURCE,
         "Removing EntryNav2 Apple CarPlay and restoring backed-up files...",
     );
-    let session = run_job(session, &SshAuth::from(params), JobKind::Uninstall, logger).await?;
+    let session = run_job(session, &SshAuth::from(params), stage, JobKind::Uninstall, logger).await?;
     let left = session
         .exec(
             "test -e /opt/carplay/carplayd && echo CP_LEFT; echo CP_CHECKED",
@@ -474,6 +478,10 @@ async fn install_aa(
         .to_string();
     logger.info(LOG_SOURCE, format!("Head unit software: {sw}"));
 
+    // What a running job has not finished says nothing about the unit.
+    if installed(&session).await?.busy {
+        return Err(BUSY.into());
+    }
     if aa_is_running(&session).await? {
         return Err(
             "Android Auto is currently running. On iDrive choose Media > Android Auto > Stop Android Auto, then try again."
@@ -487,7 +495,7 @@ async fn install_aa(
         format!("Free space on /: {} MB (minimum {} MB)", free_kb / 1024, AA_MIN_FREE_KB / 1024),
     );
 
-    new_stage(&session).await?;
+    let stage = new_stage(&session).await?;
     let (notes, usb_only) = match stage_aa(&session, &validated, logger).await {
         Ok(checked) => checked,
         Err(e) => {
@@ -500,7 +508,7 @@ async fn install_aa(
         LOG_SOURCE,
         format!("Copying files to {AA_DIR} and {AA_PLUGIN}. The head unit goes on by itself if the cable comes off; keep the ignition on."),
     );
-    let session = run_job(session, &SshAuth::from(params), JobKind::AaInstall, logger).await?;
+    let session = run_job(session, &SshAuth::from(params), stage, JobKind::AaInstall, logger).await?;
 
     // Read back from flash
     let on_car = read_remote_md5s(&session, &validated.expected_installed).await?;
@@ -642,6 +650,9 @@ async fn uninstall_aa(
 ) -> Result<OperationResult, String> {
     let (session, fp) = connect_and_probe_entrynav2(params, logger).await?;
 
+    if installed(&session).await?.busy {
+        return Err(BUSY.into());
+    }
     let has = session
         .exec(
             &format!("test -e '{AA_DIR}' && echo EN_HAS; test -e '{AA_PLUGIN}' && echo EN_HAS; echo EN_CHECKED"),
@@ -677,8 +688,8 @@ async fn uninstall_aa(
         LOG_SOURCE,
         format!("Removing {AA_DIR}, {AA_PLUGIN}, and {AA_DATA}..."),
     );
-    new_stage(&session).await?;
-    let session = run_job(session, &SshAuth::from(params), JobKind::AaUninstall, logger).await?;
+    let stage = new_stage(&session).await?;
+    let session = run_job(session, &SshAuth::from(params), stage, JobKind::AaUninstall, logger).await?;
 
     let left = session
         .exec(
@@ -813,6 +824,22 @@ async fn read_remote_md5s(
     Ok(sums)
 }
 
+/// Compares the head unit with the package: how many files are the same, and how many there should be.
+async fn compare_carplay(
+    session: &SshSession,
+    expected: &[(String, String)],
+) -> Result<(usize, usize), String> {
+    let folder = session
+        .exec("test -d /etc/systemd/system || echo EN_NO_SYSTEMD", Duration::from_secs(10))
+        .await?;
+    let mut expected = expected.to_vec();
+    if folder.stdout.contains("EN_NO_SYSTEMD") {
+        expected.retain(|(_, path)| path != CARPLAY_SERVICE);
+    }
+    let on_car = read_remote_md5s(session, &expected).await?;
+    Ok((count_matching_md5s(&expected, &on_car), expected.len()))
+}
+
 fn count_matching_md5s(expected: &[(String, String)], on_car: &[(String, String)]) -> usize {
     let on_car_map: HashMap<&str, &str> = on_car
         .iter()
@@ -876,7 +903,10 @@ fn validate_carplay_archive(entries: Vec<ArchiveEntry>) -> Result<ValidatedCarPl
                 entry.path
             ));
         }
-        if let Some(rel) = entry.path.strip_prefix("install-root/") {
+        let on_car = entry.path.strip_prefix("install-root/").or_else(|| {
+            CARPLAY_SYSTEM_FILES.iter().find(|(file, _)| *file == entry.path).map(|(_, target)| *target)
+        });
+        if let Some(rel) = on_car {
             let digest = format!("{:x}", md5::compute(&entry.data));
             expected_installed.push((digest, rel.to_string()));
         }
@@ -1120,6 +1150,7 @@ fn parse_aa_compat_verdict(out: &str) -> Result<(Vec<String>, bool), String> {
 mod tests {
     use super::*;
     use crate::core::archive::extract_archive_by_name;
+    use crate::core::ssh::fake::{block_on, connect, done, listen};
     use flate2::write::GzEncoder;
     use flate2::Compression;
     use std::io::Write;
@@ -1223,6 +1254,95 @@ mod tests {
             .iter()
             .any(|(sum, p)| p == "opt/carplay/carplayd"
                 && *sum == format!("{:x}", md5::compute("opt/carplay/carplayd"))));
+    }
+
+    #[test]
+    fn the_udev_rule_and_the_service_are_checked_if_the_release_and_the_unit_have_them() {
+        let service = ("deploy/entry-carplay.service", b"service".as_slice());
+        let rule = ("deploy/99-ipod_entrycarplay-usbcfg.rules", b"rule".as_slice());
+        let compare = |extra: &[(&str, &[u8])], systemd: bool, wrong: &'static str| {
+            let expected = validate_carplay_archive(build_carplay_entries(extra)).unwrap().expected_installed;
+            let on_car: String = expected
+                .iter()
+                .filter(|(_, path)| systemd || !path.starts_with("etc/systemd"))
+                .map(|(sum, path)| format!("{}  /{path}\n", if path == wrong { "0".repeat(32) } else { sum.clone() }))
+                .collect();
+            block_on(async {
+                let (session, _) = connect(move |command| match command {
+                    c if c.starts_with("test -d /etc/systemd/system") => {
+                        done(0, if systemd { "" } else { "EN_NO_SYSTEMD\n" })
+                    }
+                    _ => done(0, &on_car),
+                })
+                .await;
+                compare_carplay(&session, &expected).await.unwrap()
+            })
+        };
+        assert_eq!(compare(&[service, rule], true, ""), (10, 10));
+        assert_eq!(compare(&[service, rule], true, "etc/udev/rules.d/99-ipod_entrycarplay-usbcfg.rules"), (9, 10));
+        assert_eq!(compare(&[service, rule], true, CARPLAY_SERVICE), (9, 10));
+        // A unit without the folder, and a release without these files.
+        assert_eq!(compare(&[service, rule], false, ""), (9, 9));
+        assert_eq!(compare(&[], true, ""), (8, 8));
+    }
+
+    #[test]
+    fn a_dry_run_must_come_to_its_end() {
+        let dir = std::env::temp_dir().join(format!("idi-dry-{}", std::process::id()));
+        let logger = Logger::new(dir.clone());
+        let run = |code, answer: &'static str| {
+            block_on(async {
+                let (session, _) = connect(move |_| done(code, answer)).await;
+                rehearse_carplay(&session, JobKind::Install, &logger).await
+            })
+        };
+        assert_eq!(run(0, "[dry-run] x\n@@end\n"), Ok(()));
+        for (code, answer) in [(0, ""), (0, "[dry-run] x\n"), (1, "[dry-run] x\n@@end\n")] {
+            let error = run(code, answer).unwrap_err();
+            assert!(error.starts_with(&format!("Dry run failed (exit {code}): ")), "{error}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn android_auto_does_not_look_at_a_unit_with_a_running_job() {
+        let dir = std::env::temp_dir().join(format!("idi-aa-busy-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let logger = Logger::new(dir.join("logs"));
+        let mut files: Vec<(String, Vec<u8>)> =
+            build_aa_entries("", &[]).into_iter().map(|e| (e.path, e.data)).collect();
+        files.sort();
+        let files: Vec<(&str, &[u8])> = files.iter().map(|(p, d)| (p.as_str(), d.as_slice())).collect();
+        let archive = dir.join("entrynav2-android-auto-1.1.0-armhf.tar");
+        std::fs::write(&archive, make_tar_bytes(&files)).unwrap();
+        block_on(async {
+            let (port, seen) = listen(|command| match command {
+                c if c.starts_with("uname -a") => {
+                    done(0, "Linux entrynav 3.8.13 armv7l GNU/Linux\n---MARKER---\nHAS_EN2\nIDI_ANSWER_END\n")
+                }
+                c if c.contains("job_running && echo @@busy") => done(0, "@@busy\n@@end\n"),
+                // In the middle of the other job nothing is there, and nothing runs.
+                _ => done(0, "EN_CHECKED\n"),
+            })
+            .await;
+            let params = SshConnectionParams {
+                host: "127.0.0.1".into(),
+                port,
+                user: "root".into(),
+                password: String::new(),
+                expected_host_key: None,
+            };
+            let removed = uninstall_aa(&params, &logger).await;
+            assert_eq!(removed.map(|r| r.message), Err(BUSY.to_string()));
+            let installed = install_aa(&params, &archive, &logger).await;
+            assert_eq!(installed.map(|r| r.message), Err(BUSY.to_string()));
+            let commands = seen.commands.lock().unwrap();
+            for looks in ["test -e", "pidof", "df -k /", "rm -rf"] {
+                let looked = commands.iter().any(|c| c.contains(looks) && !c.starts_with("uname -a"));
+                assert!(!looked, "{looks}");
+            }
+        });
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

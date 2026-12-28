@@ -1,7 +1,8 @@
 # From EntryNav2-CarPlay (https://github.com/oguzkarcan/EntryNav2-CarPlay), GPL-3.0. Changes: NOTICE.md.
 # The only part that changes the head unit. It runs without the computer: launch.sh starts it, the
-# app reads log, state and exit. Everything is inside functions and the call is the last line, so an
-# incomplete copy of this file does nothing.
+# app reads log, state and exit. It has the lock from before its first change until it and everything it
+# started have ended. Everything is inside functions and the call is the last line, so an incomplete copy
+# of this file does nothing.
 
 # The end of the SSH connection must not stop the job. BusyBox sh switches the hang-up signal on again
 # when it starts, even if its parent ignores it, so every new sh has to ignore it by itself.
@@ -36,7 +37,6 @@ finish() {
     sync
     echo "$1" > "$JOB/exit.tmp"
     mv "$JOB/exit.tmp" "$JOB/exit"
-    drop_lock
     exit "$1"
 }
 
@@ -52,7 +52,8 @@ drop_copies() {
 snapshot_settings() {
     (umask 077; mkdir "$KEPT") || return 1
     for n in $SETTINGS; do
-        [ -f "$DATA/$n" ] || continue
+        # A link could lead to any file of the unit.
+        [ -f "$DATA/$n" ] && [ ! -L "$DATA/$n" ] || continue
         cp -p "$DATA/$n" "$KEPT/$n" || return 1
     done
     return 0
@@ -65,7 +66,11 @@ restore_settings() {
         [ -f "$KEPT/$n" ] || continue
         same "$KEPT/$n" "$DATA/$n" && continue
         mkdir -p "$DATA"
-        if cp -p "$KEPT/$n" "$DATA/.$n.restore" && mv -f "$DATA/.$n.restore" "$DATA/$n"; then
+        # cp writes through a link, and mv goes into a folder, also through a link to one.
+        rm -rf "$R/var/local/data/CarPlay/.$n.restore"
+        [ ! -L "$DATA/$n" ] || rm -f "$DATA/$n"
+        if [ ! -d "$DATA/$n" ] && cp -p "$KEPT/$n" "$DATA/.$n.restore" &&
+            mv -f "$DATA/.$n.restore" "$DATA/$n"; then
             echo "setting restored: $n"
         else
             echo "ERROR: could not restore the setting $n"
@@ -248,10 +253,13 @@ verify_install() {
     for f in "$root/$PLUGIN_REL"/*; do
         [ -f "$f" ] && check_file "$f" "$R/$PLUGIN_REL/${f##*/}"
     done
-    if [ -d "$R/etc/systemd/system" ]; then
+    # install.sh skips what the release or the unit does not have.
+    if [ -f "$STAGE/deploy/entry-carplay.service" ] && [ -d "$R/etc/systemd/system" ]; then
         check_file "$STAGE/deploy/entry-carplay.service" "$R/$SERVICE_REL"
     fi
-    check_file "$STAGE/deploy/${UDEV_REL##*/}" "$R/$UDEV_REL"
+    if [ -f "$STAGE/deploy/${UDEV_REL##*/}" ]; then
+        check_file "$STAGE/deploy/${UDEV_REL##*/}" "$R/$UDEV_REL"
+    fi
     check_file "$STAGE/deploy/uninstall.sh" "$BACKUP/uninstall.sh"
     [ -x "$R/$OPT_REL/carplayd" ] || VERIFY=1
     [ -f "$BACKUP/manifest.txt" ] || VERIFY=1
@@ -371,7 +379,32 @@ ended_early() {
     finish 1 unknown
 }
 
+# Takes the lock and the staging folder with the number of this job, and answers launch.sh. Before this is
+# done nothing has been changed on the unit.
+begin() {
+    # Nobody may be left to read the answer: the work goes on.
+    trap '' PIPE
+    take_lock
+    case $? in
+        0) ;;
+        1) echo "@@busy"; exit 1 ;;
+        *) exit 1 ;;
+    esac
+    # Another command can have had the lock since launch.sh started this one.
+    if [ "$(cat "$STAGE/id" 2>/dev/null)" != "$1" ]; then
+        echo "The staging folder is not the one of this job."
+        exit 1
+    fi
+    rm -rf "$R/tmp/carplay-installer"
+    # Moving the number lets the folder be used only once, and tells poll.sh that this job runs.
+    (umask 077; mkdir "$JOB" && : > "$JOB/log") && mv "$STAGE/id" "$JOB/id" || exit 1
+    echo "@@started"
+    exec >"$JOB/log" 2>&1
+    trap - PIPE
+}
+
 main() {
+    begin "$3"
     trap ended_early EXIT
     case "$1" in
         install) do_install ;;

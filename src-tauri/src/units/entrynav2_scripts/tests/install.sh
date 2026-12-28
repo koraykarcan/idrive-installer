@@ -3,6 +3,8 @@
 # (compare EntryNav2-CarPlay v0.4.3). Files in the temporary root make it fail or wait half way:
 #   fail-copy   the second plugin file is cut off, as on a full partition
 #   wait-copy   wait there until the file is gone
+#   wrong-copy  the udev rule is not the one of the package
+#   link-copy   the setting "usb" becomes a link to the path in this file
 set -eu
 R=${CARPLAY_ROOT:?}
 STAGE=
@@ -68,12 +70,18 @@ for f in "$STAGE/$PLUGIN"/*; do
 done
 echo "REMOVE opt/carplay/.installed-by-entrycarplay" >> "$B/manifest.txt"
 echo now > "$R/opt/carplay/.installed-by-entrycarplay"
-if [ -d "$R/etc/systemd/system" ]; then
+if [ -d "$R/etc/systemd/system" ] && [ -f "$DEPLOY/entry-carplay.service" ]; then
     put "$DEPLOY/entry-carplay.service" etc/systemd/system/entry-carplay.service 0644
 fi
 if [ "$KEEP" = 0 ] || [ ! -e "$R/var/local/data/CarPlay/carplay.conf" ]; then
     record var/local/data/CarPlay/carplay.conf
     echo wired=0 > "$R/var/local/data/CarPlay/carplay.conf"
 fi
-put "$DEPLOY/99-ipod_entrycarplay-usbcfg.rules" etc/udev/rules.d/99-ipod_entrycarplay-usbcfg.rules 0644
+RULE=etc/udev/rules.d/99-ipod_entrycarplay-usbcfg.rules
+[ ! -f "$DEPLOY/${RULE##*/}" ] || put "$DEPLOY/${RULE##*/}" "$RULE" 0644
+[ ! -e "$R/wrong-copy" ] || echo wrong > "$R/$RULE"
+if [ -e "$R/link-copy" ]; then
+    rm -f "$R/var/local/data/CarPlay/usb"
+    ln -s "$(cat "$R/link-copy")" "$R/var/local/data/CarPlay/usb"
+fi
 cp -p "$DEPLOY/uninstall.sh" "$B/uninstall.sh"

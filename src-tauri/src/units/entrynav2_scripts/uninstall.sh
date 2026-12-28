@@ -156,6 +156,17 @@ known_dir() {
     return 1
 }
 
+# install.sh saves plain files. A link, also in place of a folder on the way, could lead to any file.
+plain_backup() {
+    _pb="$FILES_DIR/$1"
+    [ -f "$_pb" ] || return 1
+    while [ "$_pb" != "$DATA_DIR" ]; do
+        [ ! -L "$_pb" ] || return 1
+        _pb=${_pb%/*}
+    done
+    return 0
+}
+
 refuse_line() {
     echo "uninstall.sh: refused, nothing was changed: unexpected line in $1: $2" >&2
     exit 1
@@ -172,6 +183,13 @@ check_records() {
             *) rel= ;;
         esac
         known_file "$rel" || refuse_line "$MANIFEST" "$line"
+        case "$line" in
+            'RESTORE '*)
+                if ! plain_backup "$rel"; then
+                    echo "uninstall.sh: refused, nothing was changed: no plain backup file for: $line" >&2
+                    exit 1
+                fi ;;
+        esac
     done < "$MANIFEST"
     [ -f "$DIRS_LOG" ] || return 0
     while IFS= read -r line; do

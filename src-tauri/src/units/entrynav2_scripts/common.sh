@@ -28,12 +28,47 @@ have_install() {
     [ -f "$BACKUP/manifest.txt" ] || [ -e "$R/$OPT_REL/carplayd" ] || [ -d "$R/$PLUGIN_REL" ]
 }
 
-# A process id can be used again by another program, so look at the command line too. The job has this
-# name in its path, and every command of the app has it in the first lines of its text (old kernels show
+# The lock is the file $LOCK/pid, held open as number 9. A command has the lock when it opened the file and
+# after that found no other process with it open: of two commands, the later one always finds the other.
+# What a command starts inherits the open file, and the system closes it when a process ends, in whatever
+# way. So no lock stays behind without an owner, and nobody ever has to clean one up or take one over.
+# Never remove the file: another one in its place would be a second lock. And never write 9>&- behind a
+# command: the shell then closes its own number 9 while the command runs, and others do not find it.
+
+# Sets pids to all processes that have the lock file open. It starts none, because that one would have it too.
+find_pids() {
+    pids=
+    for _fp in /proc/[0-9]*/fd/9; do
+        [ "$_fp" -ef "$LOCK/pid" ] || continue
+        _fp=${_fp#/proc/}
+        pids="$pids ${_fp%%/*}"
+    done
+}
+
+# Sets mine to 1 if this shell has the lock file open, and holder to the lowest number of the others.
+# One look can miss a process that was started during it, if the one that started it was killed before its
+# turn came. The second look finds it.
+look_at_lock() {
+    find_pids
+    _first=$pids
+    find_pids
+    mine=
+    holder=
+    for _ll in $_first $pids; do
+        if [ "$_ll" = "$$" ]; then
+            mine=1
+        elif [ -z "$holder" ] || [ "$_ll" -lt "$holder" ]; then
+            holder=$_ll
+        fi
+    done
+}
+
+# The EntryNav2-CarPlay app uses the same folder and knows the owner only by the number in the file. Its job
+# has this name in its path, and so has every command here in the first lines of its text (old kernels show
 # only the first 4096 bytes).
 pid_is_job() {
     case "$1" in
-        ''|*[!0-9]*) return 1 ;;
+        ''|"$$"|*[!0-9]*) return 1 ;;
     esac
     kill -0 "$1" 2>/dev/null || return 1
     if [ -r "/proc/$1/cmdline" ]; then
@@ -42,51 +77,38 @@ pid_is_job() {
     return 0
 }
 
-lock_pid() {
-    cat "$LOCK/pid" 2>/dev/null
-}
-
 job_running() {
-    _jr=gone
-    [ -d "$LOCK" ] || return 1
-    _jr=$(lock_pid)
-    for _ in 1 2 3 4 5; do
-        [ -z "$_jr" ] || break
-        # The lock is there, its pid file is written a moment later.
-        sleep 1
-        [ -d "$LOCK" ] || { _jr=gone; return 1; }
-        _jr=$(lock_pid)
-    done
-    pid_is_job "$_jr"
+    look_at_lock
+    [ -n "$holder" ] || pid_is_job "$(cat "$LOCK/pid" 2>/dev/null)"
 }
 
-# Names the owner of the lock: first the command that took it, later the job.
-own_lock() {
-    (echo "$1" > "$LOCK/pid.$$" && mv -f "$LOCK/pid.$$" "$LOCK/pid") 2>/dev/null
-}
-
-drop_lock() {
-    rm -rf "$R/tmp/carplay-installer.lock"
-}
-
-# Whoever starts a job or touches the staging folder needs the lock.
+# Whoever starts a job or touches the staging folder needs the lock, and has it until it ends.
+# Returns 1 if somebody else has it, and 2 if there can be no lock.
 take_lock() {
-    if mkdir "$LOCK" 2>/dev/null; then
-        own_lock "$$" && return 0
-        drop_lock
-        return 1
+    # Nothing is written through a link or in a folder of somebody else.
+    if ! (umask 077; [ -d "$LOCK" ] || mkdir "$LOCK"
+        [ ! -L "$LOCK" ] && [ -O "$LOCK" ] && [ ! -L "$LOCK/pid" ] && : >> "$LOCK/pid") 2>/dev/null; then
+        echo "The lock $LOCK cannot be used. Restart the head unit." >&2
+        return 2
     fi
-    job_running && return 1
-    # The owner is gone. Only one command at a time may take its lock over, and the folder stays where
-    # it is, so nobody can make a new one in between.
-    mkdir "$LOCK.take" 2>/dev/null || return 1
-    _tl=1
-    # Look again: the lock is free only if it still names the same owner after that one is gone.
-    if ! job_running && [ -d "$LOCK" ] && [ "$(lock_pid)" = "$_jr" ] && own_lock "$$"; then
-        _tl=0
-    fi
-    rmdir "$LOCK.take"
-    return $_tl
+    exec 9>>"$LOCK/pid"
+    for _ in 1 2 3 4 5; do
+        look_at_lock
+        if [ -z "$mine" ]; then
+            echo "The head unit does not show who uses $LOCK." >&2
+            exec 9>&-
+            return 2
+        fi
+        if [ -z "$holder" ]; then
+            _tl=$(cat "$LOCK/pid") && ! pid_is_job "$_tl" && echo "$$" > "$LOCK/pid" && return 0
+            break
+        fi
+        # Commands that try at the same moment find each other. The lowest number waits, the others give up.
+        [ "$$" -lt "$holder" ] || break
+        sleep 1
+    done
+    exec 9>&-
+    return 1
 }
 
 digest() {
