@@ -28,6 +28,7 @@ const cases = [
   [HOST_KEY_MISMATCH, "Ünitenin SSH anahtarı değişmiş. Beklenen: SHA256:abc, gelen: SHA256:def."],
   ["The head unit refused to run a command over SSH.", "Ünite SSH üzerinden komut çalıştırmayı reddetti."],
   ["The head unit refused to run a command over SSH (ConnectFailed).", "Ünite SSH üzerinden komut çalıştırmayı reddetti."],
+  ["Remote mkdir/cat failed (exit 1) for /tmp/x: cat: write error: No space left on device", "Dosya üniteye yazılamadı: /tmp/x (çıkış kodu 1). cat: write error: No space left on device"],
   ["Failed to open SSH channel: Channel send error", "SSH bağlantısı üzerinden komut çalıştırılamadı: Channel send error"],
   ["SSH connection closed before the head unit reported the result of a command", "Bağlantı, ünite sonucu bildirmeden kesildi."],
   ["The link dropped while the head unit was removing Android Auto (x). It finishes by itself: wait 2 minutes, then check the unit.", "Ünite işlemi yaparken bağlantı kesildi."],

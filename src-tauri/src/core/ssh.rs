@@ -1,7 +1,7 @@
 use crate::core::net::tcp_connect_car;
 use russh::client::{self, KeyboardInteractiveAuthResponse};
 use russh::keys::{Algorithm, HashAlg, PublicKeyOrCertificate};
-use russh::{cipher, kex, mac, Channel, ChannelMsg, Preferred};
+use russh::{cipher, kex, mac, ChannelMsg, ChannelReadHalf, Preferred};
 use std::borrow::Cow;
 use std::net::ToSocketAddrs;
 use std::sync::{Arc, OnceLock};
@@ -12,6 +12,8 @@ const MAX_EXEC_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 const MAX_DOWNLOAD_BYTES: usize = 256 * 1024 * 1024;
 const UPLOAD_CHUNK_BYTES: usize = 32 * 1024;
 const UPLOAD_STREAM_TIMEOUT: Duration = Duration::from_secs(120);
+/// Enough of the error output of an upload to show the reason.
+const MAX_UPLOAD_STDERR_BYTES: usize = 1024;
 /// How long the exit status may follow the end of the output.
 const EXIT_STATUS_GRACE: Duration = Duration::from_secs(5);
 /// Closing a channel must not wait for a dead link.
@@ -76,9 +78,9 @@ impl CommandEnd {
     }
 
     /// The next message of the command, or `None` at its end. Some servers end the output and never
-    /// report a status, so the wait after that is short.
-    async fn next(&mut self, ch: &mut Channel<client::Msg>) -> Option<ChannelMsg> {
-        let msg = if self.eof {
+    /// report a status, so the wait after that is short, unless the command still gets its input.
+    async fn next(&mut self, ch: &mut ChannelReadHalf, sending: bool) -> Option<ChannelMsg> {
+        let msg = if self.eof && !sending {
             tokio::time::timeout(EXIT_STATUS_GRACE, ch.wait()).await.ok()??
         } else {
             ch.wait().await?
@@ -90,7 +92,8 @@ impl CommandEnd {
         if self.refused {
             return Err(format!("{COMMAND_REFUSED}."));
         }
-        self.exit_code.ok_or_else(|| {
+        // A status alone is not enough: output that came after it may be lost.
+        self.exit_code.filter(|_| self.eof || self.closed).ok_or_else(|| {
             "SSH connection closed before the head unit reported the result of a command".to_string()
         })
     }
@@ -332,30 +335,44 @@ impl SshSession {
         let mut end = CommandEnd::default();
 
         let result = tokio::time::timeout(timeout, async {
-            let ch = channel.insert(self.handle.channel_open_session().await.map_err(|e| match e {
+            let opened = self.handle.channel_open_session().await.map_err(|e| match e {
                 russh::Error::ChannelOpenFailure(why) => format!("{COMMAND_REFUSED} ({why:?})."),
                 e => format!("Failed to open SSH channel: {e}"),
-            })?);
-            ch.exec(true, command)
+            })?;
+            let (read, write) = channel.insert(opened.split());
+            write
+                .exec(true, command)
                 .await
                 .map_err(|e| format!("SSH exec error: {e}"))?;
-            if let Some(data) = input {
-                for chunk in data.chunks(UPLOAD_CHUNK_BYTES) {
-                    ch.data(chunk)
-                        .await
-                        .map_err(|e| format!("Upload stream error: {e}"))?;
+            let send = async {
+                for chunk in input.unwrap_or_default().chunks(UPLOAD_CHUNK_BYTES) {
+                    write.data(chunk).await?;
                 }
-                ch.eof().await.map_err(|e| format!("Upload stream error: {e}"))?;
-            }
-            while let Some(msg) = end.next(ch).await {
-                on_msg(msg)?;
+                write.eof().await
+            };
+            tokio::pin!(send);
+            let mut sending = input.is_some();
+            // Reads while it sends: a command that ends early takes no more input, and the rest of a
+            // large input would wait for it until the timeout.
+            loop {
+                tokio::select! {
+                    biased;
+                    msg = end.next(read, sending) => match msg {
+                        Some(msg) => on_msg(msg)?,
+                        None => break,
+                    },
+                    sent = &mut send, if sending => {
+                        sent.map_err(|e| format!("Upload stream error: {e}"))?;
+                        sending = false;
+                    }
+                }
             }
             end.code()
         })
         .await;
 
-        if let (Some(ch), false) = (&channel, end.closed) {
-            let _ = tokio::time::timeout(CHANNEL_CLOSE_TIMEOUT, ch.close()).await;
+        if let (Some((_, write)), false) = (&channel, end.closed) {
+            let _ = tokio::time::timeout(CHANNEL_CLOSE_TIMEOUT, write.close()).await;
         }
         result.ok()
     }
@@ -418,12 +435,19 @@ impl SshSession {
         let tmp_path = format!("{remote_path}.tmp");
         let parent = remote_path.rsplit_once('/').map(|(p, _)| p).unwrap_or("/");
 
+        let mut stderr = Vec::new();
         let upload_code = self
             .run(
                 &format!("mkdir -p '{parent}' && cat > '{tmp_path}'"),
                 Some(data),
                 UPLOAD_STREAM_TIMEOUT,
-                |_| Ok(()),
+                |msg| {
+                    if let ChannelMsg::ExtendedData { data, .. } = msg {
+                        let room = MAX_UPLOAD_STDERR_BYTES.saturating_sub(stderr.len());
+                        stderr.extend(data.iter().take(room));
+                    }
+                    Ok(())
+                },
             )
             .await
             .ok_or_else(|| {
@@ -435,7 +459,8 @@ impl SshSession {
 
         if upload_code != 0 {
             return Err(format!(
-                "Remote mkdir/cat failed (exit {upload_code}) for {remote_path}"
+                "Remote mkdir/cat failed (exit {upload_code}) for {remote_path}: {}",
+                String::from_utf8_lossy(&stderr).trim()
             ));
         }
 
@@ -558,11 +583,12 @@ pub(crate) mod fake {
     use super::*;
     use russh::keys::{ssh_key::private::Ed25519Keypair, PrivateKey};
     use russh::server::{self, Auth, ChannelOpenHandle, Msg, Session};
-    use russh::ChannelId;
+    use russh::{Channel, ChannelId};
     use std::sync::Mutex;
 
     pub(crate) enum Step {
         Out(String),
+        Err(String),
         Exit(u32),
         Eof,
         Close,
@@ -577,11 +603,19 @@ pub(crate) mod fake {
         vec![Step::Out(out.into()), Step::Exit(code), Step::Eof, Step::Close]
     }
 
+    /// Runs a read-only script in the shell of this computer.
+    #[cfg(unix)]
+    pub(crate) fn run_here(command: &str) -> Vec<Step> {
+        let out = std::process::Command::new("/bin/sh").args(["-c", command]).output().unwrap();
+        done(out.status.code().unwrap() as u32, &String::from_utf8_lossy(&out.stdout))
+    }
+
     /// What the server has seen.
     #[derive(Clone, Default)]
     pub(crate) struct Seen {
         pub commands: Arc<Mutex<Vec<String>>>,
         pub closed_by_client: Arc<Mutex<usize>>,
+        pub uploaded_bytes: Arc<Mutex<usize>>,
     }
 
     struct Server<F> {
@@ -589,6 +623,8 @@ pub(crate) mod fake {
         seen: Seen,
         /// Uploads get their reply after their data.
         uploads: Vec<(ChannelId, String)>,
+        /// Takes no input, and replies to uploads at once.
+        takes_no_input: bool,
     }
 
     impl<F: Fn(&str) -> Vec<Step> + Send + 'static> Server<F> {
@@ -599,6 +635,9 @@ pub(crate) mod fake {
                 for step in steps {
                     let _ = match step {
                         Step::Out(text) => handle.data(id, text.into_bytes()).await.map_err(|_| ()),
+                        Step::Err(text) => {
+                            handle.extended_data(id, 1, text.into_bytes()).await.map_err(|_| ())
+                        }
                         Step::Exit(code) => handle.exit_status_request(id, code).await,
                         Step::Eof => handle.eof(id).await,
                         Step::Close => handle.close(id).await,
@@ -637,11 +676,16 @@ pub(crate) mod fake {
         async fn exec_request(&mut self, id: ChannelId, data: &[u8], session: &mut Session) -> Result<(), Self::Error> {
             let command = String::from_utf8_lossy(data).into_owned();
             self.seen.commands.lock().unwrap().push(command.clone());
-            if command.contains("cat > ") {
+            if command.contains("cat > ") && !self.takes_no_input {
                 self.uploads.push((id, command));
             } else {
                 self.play(id, &command, session);
             }
+            Ok(())
+        }
+
+        async fn data(&mut self, _: ChannelId, data: &[u8], _: &mut Session) -> Result<(), Self::Error> {
+            *self.seen.uploaded_bytes.lock().unwrap() += data.len();
             Ok(())
         }
 
@@ -661,12 +705,30 @@ pub(crate) mod fake {
 
     /// Connects to a server that answers every command with the steps from `reply`.
     pub(crate) async fn connect(reply: impl Fn(&str) -> Vec<Step> + Send + 'static) -> (SshSession, Seen) {
+        start(reply, false).await
+    }
+
+    /// Like `connect`, but the commands on this server do not read their input.
+    pub(crate) async fn connect_without_input(
+        reply: impl Fn(&str) -> Vec<Step> + Send + 'static,
+    ) -> (SshSession, Seen) {
+        start(reply, true).await
+    }
+
+    async fn start(
+        reply: impl Fn(&str) -> Vec<Step> + Send + 'static,
+        takes_no_input: bool,
+    ) -> (SshSession, Seen) {
         let seen = Seen::default();
-        let server = Server { reply, seen: seen.clone(), uploads: Vec::new() };
-        let config = server::Config {
+        let server = Server { reply, seen: seen.clone(), uploads: Vec::new(), takes_no_input };
+        let mut config = server::Config {
             keys: vec![PrivateKey::from(Ed25519Keypair::from_seed(&[7; 32]))],
             ..Default::default()
         };
+        if takes_no_input {
+            // The server never asks for more than this one byte.
+            config.window_size = 1;
+        }
         let (near, far) = tokio::io::duplex(64 * 1024);
         tokio::spawn(async move {
             if let Ok(running) = server::run_stream(Arc::new(config), far, server).await {
@@ -717,7 +779,26 @@ mod tests {
         assert!(ended(&[ChannelMsg::Eof, ChannelMsg::Close]).1.is_err());
     }
 
-    use super::fake::{block_on, connect, done, Step};
+    #[test]
+    fn a_status_counts_only_when_the_output_is_complete() {
+        let status = || ChannelMsg::ExitStatus { exit_status: 0 };
+        let data = || ChannelMsg::Data { data: "x".into() };
+        let killed = || ChannelMsg::ExitSignal {
+            signal_name: russh::Sig::TERM,
+            core_dumped: false,
+            error_message: String::new(),
+            lang_tag: String::new(),
+        };
+        for cut in [vec![status()], vec![data(), status()], vec![status(), data()], vec![killed()]] {
+            assert!(ended(&cut).1.unwrap_err().contains("before the head unit reported"), "{cut:?}");
+        }
+        assert_eq!(ended(&[status(), data(), ChannelMsg::Eof]), (2, Ok(0)));
+        assert_eq!(ended(&[status(), ChannelMsg::Close]).1, Ok(0));
+        assert_eq!(ended(&[killed(), ChannelMsg::Eof]).1, Ok(128));
+        assert_eq!(ended(&[ChannelMsg::Eof, killed()]).1, Ok(128));
+    }
+
+    use super::fake::{block_on, connect, connect_without_input, done, Step};
     use std::time::Instant;
 
     const LONG: Duration = Duration::from_secs(30);
@@ -784,6 +865,66 @@ mod tests {
             .await;
             let error = session.upload_verified("/tmp/x", b"hello", false).await.unwrap_err();
             assert!(error.contains("before the head unit reported"), "{error}");
+        });
+    }
+
+    #[test]
+    fn a_link_that_drops_in_the_output_is_an_error() {
+        block_on(async {
+            let (session, _) =
+                connect(|_| vec![Step::Out("half".into()), Step::Exit(0), Step::Disconnect]).await;
+            let error = session.exec("cut", LONG).await.unwrap_err();
+            assert!(error.contains("before the head unit reported"), "{error}");
+        });
+    }
+
+    #[test]
+    fn an_upload_that_the_unit_does_not_take_stops_at_once() {
+        block_on(async {
+            let data = vec![7; 1024 * 1024];
+            let start = Instant::now();
+
+            let (session, _) = connect_without_input(|_| vec![Step::Refuse]).await;
+            let error = session.upload_verified("/tmp/x", &data, false).await.unwrap_err();
+            assert!(error.starts_with(COMMAND_REFUSED), "{error}");
+
+            let full = "cat: write error: No space left on device\n";
+            let (session, seen) = connect_without_input(move |_| {
+                vec![Step::Err(full.into()), Step::Exit(1), Step::Eof, Step::Close]
+            })
+            .await;
+            let error = session.upload_verified("/tmp/x", &data, false).await.unwrap_err();
+            assert_eq!(
+                error,
+                "Remote mkdir/cat failed (exit 1) for /tmp/x: cat: write error: No space left on device"
+            );
+            assert_eq!(seen.commands.lock().unwrap().len(), 1);
+            assert!(start.elapsed() < LONG / 2);
+        });
+    }
+
+    #[test]
+    fn output_that_ends_before_the_input_does_not_stop_an_upload() {
+        block_on(async {
+            let late = EXIT_STATUS_GRACE + Duration::from_secs(1);
+            let (session, _) = connect_without_input(move |_| {
+                vec![Step::Eof, Step::Wait(late), Step::Exit(1), Step::Close]
+            })
+            .await;
+            let error = session.upload_verified("/tmp/x", &[7; 1024], false).await.unwrap_err();
+            assert!(error.contains("(exit 1)"), "{error}");
+        });
+    }
+
+    #[test]
+    fn a_large_upload_arrives_completely() {
+        block_on(async {
+            let data = vec![7; 5 * 1024 * 1024];
+            let sum = format!("{} {} x", posix_cksum(&data), data.len());
+            let (session, seen) =
+                connect(move |command| done(0, if command.starts_with("cksum") { &sum } else { "" })).await;
+            session.upload_verified("/tmp/x", &data, false).await.unwrap();
+            assert_eq!(*seen.uploaded_bytes.lock().unwrap(), data.len());
         });
     }
 
