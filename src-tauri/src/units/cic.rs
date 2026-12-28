@@ -1860,7 +1860,10 @@ mod tests {
         let foreign = ["setup.log", "readme.txt", "7/setup.log", "cpl/plugin.log", "aa/cicaa.log", "aa/x/y.log"];
         assert_eq!(read("Uninstall", &foreign), ["aa/cicaa.log", "cpl/plugin.log"]);
         let names = ["VERSIONS.TXT", "aadsp.log", "cicaa.log.1", "cicaa.log.12", "plugin.log.old"];
-        let others = ["a.logic", "b.log.gz", "c.log.", "d.log.1.zip", "e.logs.bin", "f.log.old2"];
+        let others = ["a.logic", "b.log.gz", "d.log.1.zip", "e.logs.bin", "f.log.old2"];
+        assert!(names.iter().all(|n| is_text_log(n)) && !others.iter().any(|n| is_text_log(n)));
+        // Not on the disk: Windows drops the dot at the end of a file name.
+        assert!(!is_text_log("c.log."));
         assert_eq!(read("AALOGS", &[&names[..], &others[..]].concat()), names);
         let _ = fs::remove_dir_all(&base);
     }
