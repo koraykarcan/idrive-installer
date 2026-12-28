@@ -25,6 +25,7 @@ import {
   type UsbPickerState,
 } from "../components/usbPicker";
 import { t } from "../i18n";
+import { guideLink, unitWarning } from "./guideView";
 
 export interface CicViewState extends ReleasePickerState, UsbPickerState {
   certPath: string | null;
@@ -97,6 +98,7 @@ export function renderCicView(
   container: HTMLElement,
   state: CicViewState,
   catalog: PackageCatalogItem[],
+  onOpenGuide: () => void,
   rerender: () => void
 ): void {
   clearEl(container);
@@ -135,12 +137,15 @@ export function renderCicView(
       el("div", { className: "view-title-group" }, [
         unitTitle(t("cicTitle"), catalog, "cic"),
         el("p", { text: t("cicDesc") }),
+        guideLink(onOpenGuide),
       ]),
       el("span", { className: "badge badge-beta", text: t("badgeBeta") }),
     ])
   );
 
   root.appendChild(renderSafetyBanner());
+  const warning = unitWarning("cic");
+  if (warning) root.appendChild(warning);
 
   // =========================================================================
   // STEP 1: Package & Release Selection

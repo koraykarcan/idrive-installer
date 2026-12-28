@@ -31,6 +31,7 @@ import {
   type UsbPickerState,
 } from "../components/usbPicker";
 import { t } from "../i18n";
+import { guideLink, unitWarning } from "./guideView";
 import { openPageLabel, unitDisplayName, type UnitConnection } from "./identifyView";
 
 export type SshUnitFamily = Exclude<UnitFamily, "cic">;
@@ -95,6 +96,7 @@ export function applyConnection(state: UnitViewState, conn: UnitConnection): voi
 export interface UnitViewNav {
   onOpenUnit: (unit: UnitFamily, connection: UnitConnection) => void;
   onIdentify: () => void;
+  onOpenGuide: () => void;
 }
 
 export function createUnitViewState(
@@ -233,6 +235,7 @@ export function renderUnitView(
         unitTitle(hdr.title, catalog, state.unit),
         el("p", { text: hdr.desc }),
         notSureBtn,
+        guideLink(nav.onOpenGuide),
       ]),
       el("span", {
         className: "badge badge-beta",
@@ -242,6 +245,8 @@ export function renderUnitView(
   );
 
   root.appendChild(renderSafetyBanner());
+  const warning = unitWarning(state.unit);
+  if (warning) root.appendChild(warning);
 
   // =========================================================================
   // STEP 1: Find & Connect

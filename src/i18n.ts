@@ -22,6 +22,21 @@ const translations = {
     navLogs: "Kayıtlar",
     navAbout: "Hakkında",
 
+    // How to install
+    navGuide: "Nasıl Kurulur",
+    guideTitle: "Nasıl kurulur?",
+    guideDesc: "İlk kez kuruyorsanız buradan başlayın. Bu sayfa internet olmadan da açılır.",
+    guideLink: "İlk kez mi kuruyorsunuz? Adım adım rehber",
+    guideFirstTitle: "İlk kez mi kuruyorsunuz?",
+    guideFirstBody: "Ne gerektiğini ve hangi adımı ne zaman yapacağınızı rehberde bulabilirsiniz.",
+    guideOpen: "Rehberi aç",
+    guidePickUnit: "Ünitenizi seçin",
+    guideWarningTitle: "Başlamadan önce okuyun",
+    guideNeed: "Gerekenler",
+    guideProblems: "Bir şey ters giderse",
+    guideLinksHint: "Projelerin kendi sayfaları (İngilizce, internet gerekir):",
+    guideGlossary: "Bu kelimeler ne demek?",
+
     // Unit finder
     navAria: "Gezinme",
     navIdentify: "Ünitemi Bul",
@@ -194,7 +209,7 @@ const translations = {
     cicStep1Title: "1. Paket & Sürüm Seçimi",
     cicStep2Title: "2. Sertifika & Anahtar Dosyaları",
     cicCertAaNote:
-      "AAPlugin için üçüncü taraf paketlerdeki gömülü sertifikalar asla kopyalanmaz. Kendi sertifika ve özel anahtar dosyalarınızı seçin (isteğe bağlı).",
+      "AAPlugin için üçüncü taraf paketlerdeki gömülü sertifikalar asla kopyalanmaz. Kurulum için kendi sertifika ve özel anahtar dosyalarınızı seçmeniz gerekir.",
     cicCertCpNote:
       "CPPlugin (Apple CarPlay) için kendi MFi sertifika ve özel anahtar dosyalarınızı seçmeniz gerekir.",
     certPathLabel: "Sertifika Dosyası",
@@ -299,6 +314,21 @@ const translations = {
     navSshOpen: "Open SSH",
     navLogs: "Logs",
     navAbout: "About",
+
+    // How to install
+    navGuide: "How to Install",
+    guideTitle: "How to install",
+    guideDesc: "Start here if this is your first time. This page also opens without internet.",
+    guideLink: "First time installing? Step-by-step guide",
+    guideFirstTitle: "First time installing?",
+    guideFirstBody: "The guide shows what you need and what to do when.",
+    guideOpen: "Open the guide",
+    guidePickUnit: "Choose your head unit",
+    guideWarningTitle: "Read this before you start",
+    guideNeed: "What you need",
+    guideProblems: "If something goes wrong",
+    guideLinksHint: "The projects' own pages (internet needed):",
+    guideGlossary: "What do these words mean?",
 
     // Unit finder
     navAria: "Navigation",
@@ -471,7 +501,7 @@ const translations = {
     cicStep1Title: "1. Package & Release Selection",
     cicStep2Title: "2. Certificate & Key Files",
     cicCertAaNote:
-      "For AAPlugin, bundled third-party certificates are never copied. Select your own certificate and key files (optional).",
+      "For AAPlugin, bundled third-party certificates are never copied. You must select your own certificate and key files to install.",
     cicCertCpNote:
       "For CPPlugin (Apple CarPlay), you must provide your own MFi certificate and private key files.",
     certPathLabel: "Certificate File",

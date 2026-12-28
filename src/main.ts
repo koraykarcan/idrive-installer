@@ -23,6 +23,7 @@ import {
   renderCicView,
   type CicViewState,
 } from "./views/cicView";
+import { renderGuideView, type GuideViewState } from "./views/guideView";
 import {
   createIdentifyViewState,
   renderIdentifyView,
@@ -111,6 +112,7 @@ interface AppControllerState {
   catalog: PackageCatalogItem[];
   logs: LogEntry[];
   identifyState: IdentifyViewState;
+  guideState: GuideViewState;
   unitStates: Record<SshUnitFamily, UnitViewState>;
   cicState: CicViewState;
   sshOpenState: SshOpenViewState;
@@ -134,6 +136,7 @@ async function bootstrap(): Promise<void> {
     catalog: [],
     logs: [],
     identifyState: createIdentifyViewState(),
+    guideState: { unit: null },
     unitStates: {
       entrynav2: createUnitViewState("entrynav2", "entrynav2_carplay"),
       nbt: createUnitViewState("nbt", "nbt_jayjay"),
@@ -166,6 +169,11 @@ async function bootstrap(): Promise<void> {
       applyConnection(state.unitStates[unit], connection);
     }
     selectTab(unit);
+  };
+
+  const openGuide = (unit?: UnitFamily): void => {
+    if (unit) state.guideState.unit = unit;
+    selectTab("guide");
   };
 
   const renderSidebarOnly = (): void => {
@@ -218,6 +226,7 @@ async function bootstrap(): Promise<void> {
           {
             onOpenUnit: openUnit,
             onOpenSshHelp: () => selectTab("ssh_open"),
+            onOpenGuide: () => openGuide(),
             knownHostKey: (host) =>
               Object.values(state.unitStates).find(
                 (u) => u.host.trim() === host && u.expectedHostKey.trim()
@@ -226,22 +235,36 @@ async function bootstrap(): Promise<void> {
           renderMainOnly
         );
         break;
-      case "entrynav2":
-      case "nbt":
-      case "nbtevo":
-        renderUnitView(
+      case "guide":
+        renderGuideView(
           mainEl,
-          state.unitStates[state.activeTab],
-          state.catalog,
+          state.guideState,
           { onOpenUnit: openUnit, onIdentify: () => selectTab("identify") },
           renderMainOnly
         );
         break;
+      case "entrynav2":
+      case "nbt":
+      case "nbtevo": {
+        const unit = state.activeTab;
+        renderUnitView(
+          mainEl,
+          state.unitStates[unit],
+          state.catalog,
+          {
+            onOpenUnit: openUnit,
+            onIdentify: () => selectTab("identify"),
+            onOpenGuide: () => openGuide(unit),
+          },
+          renderMainOnly
+        );
+        break;
+      }
       case "cic":
-        renderCicView(mainEl, state.cicState, state.catalog, renderMainOnly);
+        renderCicView(mainEl, state.cicState, state.catalog, () => openGuide("cic"), renderMainOnly);
         break;
       case "ssh_open":
-        renderSshOpenView(mainEl, state.sshOpenState, renderMainOnly);
+        renderSshOpenView(mainEl, state.sshOpenState, () => openGuide(), renderMainOnly);
         break;
       case "logs":
         renderLogsView(

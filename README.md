@@ -57,6 +57,8 @@ The app is not signed with a paid Apple or Microsoft certificate, so your comput
 
 ## Install a package
 
+First time? Open the **How to Install** page in the app. It lists what your head unit needs and every step, and works without internet.
+
 **You need:** an ENET cable and SSH access to the head unit, or a FAT32 USB stick for packages marked USB.
 
 1. At home, while you have internet, open your unit's page and choose **Pre-download**. The car has no internet.

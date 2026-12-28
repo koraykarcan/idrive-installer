@@ -57,6 +57,8 @@ Uygulama ücretli bir Apple veya Microsoft sertifikasıyla imzalı değildir, bu
 
 ## Paket kurma
 
+İlk kez kuruyorsanız uygulamadaki **Nasıl Kurulur** sayfasını açın. Üniteniz için gerekenleri ve bütün adımları anlatır, internet olmadan da çalışır.
+
 **Gerekenler:** ENET kablosu ve ünitede SSH erişimi. USB ile kurulan paketler için FAT32 USB bellek.
 
 1. Evde internet varken ünitenizin sayfasını açıp **Önceden İndir**'i seçin. Araçta internet olmaz.

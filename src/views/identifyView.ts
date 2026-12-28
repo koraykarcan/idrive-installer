@@ -47,6 +47,7 @@ export interface IdentifyViewState {
 export interface IdentifyViewProps {
   onOpenUnit: (unit: UnitFamily, connection?: UnitConnection) => void;
   onOpenSshHelp: () => void;
+  onOpenGuide: () => void;
   /** Fingerprint already trusted for this address, so a changed key is still caught. */
   knownHostKey: (host: string) => string | null;
 }
@@ -156,6 +157,15 @@ export function renderIdentifyView(
     ])
   );
 
+  root.appendChild(
+    el("div", { className: "banner banner-info" }, [
+      el("div", { className: "banner-title", text: t("guideFirstTitle") }),
+      el("div", { text: t("guideFirstBody") }),
+      el("div", { className: "btn-row banner-actions" }, [
+        button(t("guideOpen"), "btn btn-primary btn-sm", props.onOpenGuide),
+      ]),
+    ])
+  );
   root.appendChild(renderMapCard(state, props));
   root.appendChild(renderCableCard(state, props, rerender));
 
