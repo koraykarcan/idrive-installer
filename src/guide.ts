@@ -57,8 +57,8 @@ const PROBLEM_NOT_FOUND: GuideText = ["Ünite bulunamıyor", "The head unit is n
 const PROBLEM_CONNECTION_LOST = {
   problem: ["Kurulum sırasında bağlantı koptu", "The connection dropped during the installation"],
   answer: [
-    "Üniteyi hemen yeniden başlatmayın, işi kendi bitiriyor olabilir. 2 dakika bekleyip \"{probeBtn}\" düğmesine yeniden basın.",
-    "Do not restart the head unit right away, it may still be finishing. Wait 2 minutes and press \"{probeBtn}\" again.",
+    "Kurulum yarım kalmış olabilir, üniteyi yeniden başlatmayın. Kabloyu düzeltip 2 dakika bekleyin, \"{probeBtn}\" düğmesine basın ve paketi yeniden kurun. Hata sürerse üniteyi yeniden başlatmadan projenin sayfasında sorun.",
+    "The installation may be half done, so do not restart the head unit. Fix the cable, wait 2 minutes, press \"{probeBtn}\" and install again. If it still fails, ask on the project's page before you restart.",
   ],
 } as const;
 
@@ -70,6 +70,10 @@ export const GUIDES: Record<UnitFamily, UnitGuide> = {
         "Ünitede açık SSH ve root parolası. Bu uygulama EntryNav2'de SSH açamaz ve parolayı veremez.",
         "Open SSH on the head unit and its root password. This app cannot open SSH on EntryNav2 and cannot supply the password.",
       ],
+      [
+        "SSH kapalıysa önce BMW kodlaması yapan birine açtırın. NBT ve NBT EVO için olan SSH araçları EntryNav2'de çalışmaz, denemeyin.",
+        "If SSH is closed, have someone who codes BMWs open it first. The SSH tools for NBT and NBT EVO do not work on EntryNav2, so do not try them.",
+      ],
       NEED_DATA_CABLE,
     ],
     parts: [
@@ -79,6 +83,10 @@ export const GUIDES: Record<UnitFamily, UnitGuide> = {
           [
             "EntryNav2 sayfasını açıp Apple CarPlay veya Android Auto'yu seçin.",
             "Open the EntryNav2 page and choose Apple CarPlay or Android Auto.",
+          ],
+          [
+            "Günlük kullanım için yanında \"{channelBeta}\" yazmayan bir sürüm seçin. CarPlay test sürümünde park sensörleri ekrana kendiliğinden gelmeyebilir, onlara güvenmeyin.",
+            "For daily use, choose a release that is not marked \"{channelBeta}\". With the CarPlay test version, the parking sensors may not come up by themselves, so do not rely on them.",
           ],
           PRE_DOWNLOAD,
         ],
@@ -125,6 +133,27 @@ export const GUIDES: Record<UnitFamily, UnitGuide> = {
             "Telefonu arabanın Bluetooth'uyla eşleştirin ve telefonda çıkan izni onaylayın.",
             "Pair the phone with the car's Bluetooth and accept the car on the phone.",
           ],
+          [
+            "Telefon daha önce eşleştirilmişse arabadan silin, Android Auto açıkken yeniden eşleştirin.",
+            "If the phone was paired before, remove it from the car and pair it again while Android Auto is running.",
+          ],
+          [
+            "Ünitenizde Wi-Fi yoksa başlatmadan önce \"USB cable instead of wireless\" seçeneğini açıp telefonu kabloyla takın.",
+            "If your head unit has no Wi-Fi, turn on \"USB cable instead of wireless\" before you start and plug in the phone.",
+          ],
+        ],
+      },
+      {
+        title: ["Güncelleme ve kaldırma", "Updating and removing"],
+        steps: [
+          [
+            "CarPlay 0.4.2-beta.6 veya daha yeniyse arabadaki CarPlay menüsünden USB bellekle güncelleyin. Ayarlarınız silinmez.",
+            "If you have CarPlay 0.4.2-beta.6 or newer, update with a USB stick from the CarPlay menu in the car. Your settings are kept.",
+          ],
+          [
+            "Bu uygulamayla güncellemek için önce \"{uninstallBtn}\" gerekir. Bu, CarPlay ayarlarını ve telefon eşleştirmelerini siler. Ayarlarınızı önce not edin.",
+            "To update with this app you must first press \"{uninstallBtn}\". That erases the CarPlay settings and phone pairings, so note your settings first.",
+          ],
         ],
       },
     ],
@@ -147,6 +176,14 @@ export const GUIDES: Record<UnitFamily, UnitGuide> = {
     ],
     links: [
       { label: "Apple CarPlay", url: "https://github.com/oguzkarcan/EntryNav2-CarPlay#quick-start" },
+      {
+        label: "Uyumluluk / Compatibility",
+        url: "https://github.com/oguzkarcan/EntryNav2-CarPlay/blob/main/docs/COMPATIBILITY.md",
+      },
+      {
+        label: "BMW X2: baştan sona / from start to finish",
+        url: "https://github.com/oguzkarcan/EntryNav2-CarPlay/discussions/74",
+      },
       {
         label: "Android Auto",
         url: "https://github.com/Jiraiya43/EntryNav2-Android-Auto/blob/main/docs/INSTALLATION.md",
@@ -204,6 +241,10 @@ export const GUIDES: Record<UnitFamily, UnitGuide> = {
             "Evde NBT sayfasında bir paket seçin. Bir sürümün yanındaki \"{preDownloadBtn}\" düğmesine basın.",
             "At home, choose a package on the NBT page. Press \"{preDownloadBtn}\" next to a release.",
           ],
+          [
+            "JayJay3071 paketinin listesi boşsa \"{channelPrerelease}\" kutusunu işaretleyin. Arabada bu paketin 2026.11.28 veya daha eski sürümü varsa önce kaldırıp üniteyi yeniden başlatın.",
+            "If the list of the JayJay3071 package is empty, tick \"{channelPrerelease}\". If the car has version 2026.11.28 or older of this package, remove it and restart the head unit first.",
+          ],
           PARK,
           PLUG_ENET,
           [
@@ -236,8 +277,35 @@ export const GUIDES: Record<UnitFamily, UnitGuide> = {
           ],
         ],
       },
+      {
+        title: ["Paketi kaldırma", "Removing the package"],
+        steps: [
+          [
+            "Kablo ve SSH varsa NBT sayfasında \"{uninstallBtn}\" düğmesine basın, sonra üniteyi yeniden başlatın.",
+            "With the cable and SSH, press \"{uninstallBtn}\" on the NBT page, then restart the head unit.",
+          ],
+          [
+            "valinet paketini SSH olmadan arabadan da kaldırabilirsiniz: Ayarlar > Sistem > Uninstall. Sonra üniteyi yeniden başlatın.",
+            "You can also remove the valinet package in the car, without SSH: Settings > System > Uninstall. Then restart the head unit.",
+          ],
+        ],
+      },
     ],
     problems: [
+      {
+        problem: ["Müzik sesi gelmiyor", "No music"],
+        answer: [
+          "Ses > Playback method ayarını Legacy (F6) yapıp üniteyi yeniden başlatın. 2012 yazılımlı NBT'lerde müzik henüz çalışmıyor.",
+          "Set Sound > Playback method to Legacy (F6) and restart the head unit. On an NBT with 2012 software, music does not work yet.",
+        ],
+      },
+      {
+        problem: ["NBT_SSH.BIN'den sonra ConnectedDrive çalışmıyor", "ConnectedDrive stopped after NBT_SSH.BIN"],
+        answer: [
+          "HU Tool dosyası güvenlik duvarını kapatır ve ConnectedDrive'ı bozar. Çözümü valinet'in sorun giderme sayfasındadır.",
+          "The HU Tool file switches the firewall off and breaks ConnectedDrive. The fix is on valinet's troubleshooting page.",
+        ],
+      },
       {
         problem: ["Menüde yok, BACK düğmesi bir şey açmıyor", "Nothing in the menu, and BACK opens nothing"],
         answer: [
@@ -262,6 +330,10 @@ export const GUIDES: Record<UnitFamily, UnitGuide> = {
       PROBLEM_CONNECTION_LOST,
     ],
     links: [
+      {
+        label: "Sorun giderme / Troubleshooting",
+        url: "https://github.com/valinet/nbt-aacp/blob/main/docs/TROUBLESHOOTING.md",
+      },
       { label: "valinet/nbt-aacp", url: "https://github.com/valinet/nbt-aacp#install" },
       { label: "JayJay3071/nbt-android-auto", url: "https://github.com/JayJay3071/nbt-android-auto#install" },
     ],
@@ -269,8 +341,8 @@ export const GUIDES: Record<UnitFamily, UnitGuide> = {
 
   nbtevo: {
     warning: [
-      "Önce FSC kodlarınızı yedekleyin. Bazı NBT EVO ünitelerinde kurulumdan sonra CarPlay ve navigasyon etkinleştirme kodları kayboldu. Bu uygulama yedek almaz. Yedeği E-Sys ile Expert Mode > FSC-Extended bölümünden alın ve güvenli bir yerde saklayın.",
-      "Back up your FSC codes first. Some NBT EVO units lost their CarPlay and navigation activation codes after an installation. This app does not back them up. Use E-Sys, Expert Mode > FSC-Extended, and keep the backup somewhere safe.",
+      "Önce FSC kodlarınızı yedekleyin. Bazı NBT EVO ünitelerinde kurulumdan sonra CarPlay ve navigasyon etkinleştirme kodları kayboldu. Bu uygulama yedek almaz. Yedeği E-Sys ile Expert Mode > FSC-Extended bölümünden alın ve güvenli bir yerde saklayın. E-Sys'te StoreFSC ve StoreFSCCert'i kullanmayın, bunlar üniteye yazar. Adımlar rehberdeki \"FSC yedeği\" bağlantısındadır.",
+      "Back up your FSC codes first. Some NBT EVO units lost their CarPlay and navigation activation codes after an installation. This app does not back them up. Use E-Sys, Expert Mode > FSC-Extended, and keep the backup somewhere safe. Do not use StoreFSC or StoreFSCCert in E-Sys: they write to the head unit. The steps are behind the \"FSC backup\" link in the guide.",
     ],
     need: [
       NEED_ENET,
@@ -298,6 +370,10 @@ export const GUIDES: Record<UnitFamily, UnitGuide> = {
           [
             "NBT EVO sayfasını açıp Apple CarPlay veya Android Auto'yu seçin.",
             "Open the NBT EVO page and choose Apple CarPlay or Android Auto.",
+          ],
+          [
+            "CarPlay Advanced Settings için \"{channelPrerelease}\" kutusunu işaretleyip 2.0.0-rc.1 veya daha yenisini seçin. Daha eskilerde, iDrive 6 için kullanılan kurulumda açılış koruması yoktur: ünite sürekli yeniden başlarsa paket kendini kapatamaz.",
+            "For CarPlay Advanced Settings, tick \"{channelPrerelease}\" and choose 2.0.0-rc.1 or newer. Older ones have no startup protection in the installation used on iDrive 6: if the head unit keeps restarting, the package cannot switch itself off.",
           ],
           PRE_DOWNLOAD,
         ],
@@ -344,8 +420,24 @@ export const GUIDES: Record<UnitFamily, UnitGuide> = {
           ],
         ],
       },
+      {
+        title: ["Paketi kaldırma", "Removing the package"],
+        steps: [
+          [
+            "SSH'yi yeniden açın, NBT EVO sayfasında kurulu sürümü veya daha yenisini seçip \"{uninstallBtn}\" düğmesine basın. Eski bir sürümle kaldırmak dosya bırakabilir.",
+            "Open SSH again, choose the installed release or a newer one on the NBT EVO page and press \"{uninstallBtn}\". Removing with an older release can leave files behind.",
+          ],
+        ],
+      },
     ],
     problems: [
+      {
+        problem: ["Ünite sürekli yeniden başlıyor", "The head unit keeps restarting"],
+        answer: [
+          "Yeniden başlatmayı denemeyi bırakın ve projenin sayfasında yardım isteyin. Art arda çökme kodların silinmesine yol açabilir.",
+          "Stop restarting it and ask for help on the project's page. Repeated crashes may lead to lost activation codes.",
+        ],
+      },
       {
         problem: [
           "CarPlay veya navigasyon artık etkin değil",
@@ -394,8 +486,8 @@ export const GUIDES: Record<UnitFamily, UnitGuide> = {
         "Certificate and key: certificate.p7b and identity.pk8 for CarPlay, AAHU.CRT and AAHU.KEY for Android Auto.",
       ],
       [
-        "Araçta REMOTE_HMI kodlaması açık olmalı, CarPlay için SVS de. Kodlama bilen biri açabilir.",
-        "REMOTE_HMI must be active in the car's coding, and SVS too for CarPlay. Someone who codes BMWs can turn them on.",
+        "Araçta REMOTE_HMI kodlaması açık olmalı, CarPlay için SVS de. BMW Apps'siz gelen araçlarda A4A, A4A_REMOTE_APPS, TERMINAL_UI ve CONNECTED_DRIVE da gerekebilir. Kodlama bilen biri açabilir.",
+        "REMOTE_HMI must be active in the car's coding, and SVS too for CarPlay. Cars that came without BMW Apps may also need A4A, A4A_REMOTE_APPS, TERMINAL_UI and CONNECTED_DRIVE. Someone who codes BMWs can turn them on.",
       ],
       NEED_DATA_CABLE,
     ],
@@ -445,8 +537,24 @@ export const GUIDES: Record<UnitFamily, UnitGuide> = {
           ],
         ],
       },
+      {
+        title: ["Paketi kaldırma", "Removing the package"],
+        steps: [
+          [
+            "CIC HIGH sayfasında \"{cicModeUninstall}\" seçeneğiyle USB belleği hazırlayın ve kurulumdaki gibi arabaya takın.",
+            "On the CIC HIGH page, prepare the USB stick with \"{cicModeUninstall}\" and plug it into the car as you did for the installation.",
+          ],
+        ],
+      },
     ],
     problems: [
+      {
+        problem: ["\"Unsupported Version\" yazıyor", "It says \"Unsupported Version\""],
+        answer: [
+          "Ünitenizin yazılım sürümü henüz desteklenmiyor. Projenin sayfasında desteklenen sürümlere bakın.",
+          "Your head unit's software build is not supported yet. See the supported builds on the project's page.",
+        ],
+      },
       {
         problem: ["USB belleği takınca hiçbir şey olmuyor", "Nothing happens when the stick is plugged in"],
         answer: [
