@@ -234,8 +234,7 @@ export function renderUnitView(
       el("div", { className: "view-title-group" }, [
         unitTitle(hdr.title, catalog, state.unit),
         el("p", { text: hdr.desc }),
-        notSureBtn,
-        guideLink(nav.onOpenGuide),
+        el("div", { className: "link-row" }, [notSureBtn, guideLink(nav.onOpenGuide)]),
       ]),
       el("span", {
         className: "badge badge-beta",

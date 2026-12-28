@@ -794,6 +794,12 @@ body {
   margin-top: 6px;
 }
 
+.link-row {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 16px;
+}
+
 .link-btn {
   margin-top: 6px;
   padding: 0;
