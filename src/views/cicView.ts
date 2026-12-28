@@ -63,36 +63,6 @@ export function createCicViewState(): CicViewState {
   };
 }
 
-function formatCicReportText(report: CicStickReport): string {
-  const parts: string[] = [];
-  if (typeof report.summary === "string" && report.summary.trim()) {
-    parts.push(report.summary.trim());
-  }
-  if (Array.isArray(report.files) && report.files.length > 0) {
-    for (const f of report.files) {
-      const header = f.filename || f.name || f.path || "log";
-      parts.push(`=== ${header} ===\n${f.content ?? ""}`);
-    }
-  }
-  if (Array.isArray(report.logs) && report.logs.length > 0) {
-    for (const item of report.logs) {
-      if (typeof item === "string") {
-        parts.push(item);
-      } else if (item && typeof item === "object") {
-        const header = item.filename || item.name || item.path || "log";
-        parts.push(`=== ${header} ===\n${item.content ?? ""}`);
-      }
-    }
-  }
-  if (typeof report.raw_text === "string" && report.raw_text.trim()) {
-    parts.push(report.raw_text.trim());
-  }
-  if (parts.length > 0) {
-    return parts.join("\n\n");
-  }
-  return JSON.stringify(report, null, 2);
-}
-
 export function renderCicView(
   container: HTMLElement,
   state: CicViewState,
@@ -148,6 +118,11 @@ export function renderCicView(
   const { card: step1, selectedRelease } = renderReleasePickerCard(state, {
     title: t("cicStep1Title"),
     packages: cicPackages,
+    // A CarPlay key must not end up on an Android Auto stick, or the other way round.
+    onPackageSelected: () => {
+      state.certPath = null;
+      state.keyPath = null;
+    },
     rerender,
   });
   const links = repoLinks(cicPackages);
@@ -158,6 +133,7 @@ export function renderCicView(
   // =========================================================================
   // STEP 2: Certificate & Key Files
   // =========================================================================
+  const isCarPlay = state.selectedPackageId === "cic_carplay";
   const step2 = el("section", { className: "card" });
   step2.appendChild(
     el("div", { className: "card-header" }, [
@@ -168,10 +144,7 @@ export function renderCicView(
   step2.appendChild(
     el("div", {
       className: "banner banner-info",
-      text:
-        state.selectedPackageId === "cic_carplay"
-          ? t("cicCertCpNote")
-          : t("cicCertAaNote"),
+      text: isCarPlay ? t("cicCertCpNote") : t("cicCertAaNote"),
     })
   );
 
@@ -179,7 +152,7 @@ export function renderCicView(
     renderFilePickerRow({
       label: t("certPathLabel"),
       value: state.certPath,
-      extensions: ["pem", "crt", "cer", "der", "bin"],
+      extensions: ["pem", "crt", "cer", "der", "bin", ...(isCarPlay ? ["p7b"] : [])],
       clearable: true,
       onChange: (v) => {
         state.certPath = v;
@@ -191,7 +164,7 @@ export function renderCicView(
     renderFilePickerRow({
       label: t("keyPathLabel"),
       value: state.keyPath,
-      extensions: ["pem", "key", "der", "bin"],
+      extensions: ["pem", "key", "der", "bin", ...(isCarPlay ? ["pk8"] : [])],
       clearable: true,
       onChange: (v) => {
         state.keyPath = v;
@@ -355,13 +328,26 @@ export function renderCicView(
   }
 
   if (state.cicLogsReport) {
-    const reportText = formatCicReportText(state.cicLogsReport);
+    const { status_summary: summary, log_files: logs, has_install_log } = state.cicLogsReport;
+    // The backend sends one line for each plugin.
     step4.appendChild(
-      el("div", {
-        className: "notes-box",
-        text: reportText.trim() || t("cicNoLogs"),
-      })
+      el(
+        "div",
+        { className: `banner ${has_install_log ? "banner-info" : "banner-warn"}` },
+        summary.split("\n").map((line) => el("div", { text: backendText(line) }))
+      )
     );
+    if (logs.length > 0) {
+      step4.appendChild(
+        el("div", { className: "banner banner-warn", text: t("cicLogsPrivacyNote") })
+      );
+      step4.appendChild(
+        el("div", {
+          className: "notes-box",
+          text: logs.map(([name, content]) => `=== ${name} ===\n${content}`).join("\n\n"),
+        })
+      );
+    }
   }
 
   root.appendChild(step4);

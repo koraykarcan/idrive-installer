@@ -214,7 +214,8 @@ const translations = {
       "USB belleği araca takıp işlem tamamlandıktan sonra bilgisayarınıza geri takın ve CIC kayıtlarını okuyun.",
     cicReadLogsBtn: "Araçtan Dönünce Kayıtları Oku",
     readingCicLogs: "USB kayıtları okunuyor...",
-    cicNoLogs: "USB bellekte CIC kaydı bulunamadı.",
+    cicLogsPrivacyNote:
+      "Kayıtlarda şasi numarası (VIN), MAC adresleri ve telefon adları bulunabilir. Paylaşmadan önce kontrol edin.",
 
     // SSH Open View
     sshOpenTitle: "SSH Erişimi Aç",
@@ -493,7 +494,8 @@ const translations = {
       "After running the USB stick in the vehicle, plug it back into your computer and read the CIC logs.",
     cicReadLogsBtn: "Read Logs From USB",
     readingCicLogs: "Reading USB logs...",
-    cicNoLogs: "No CIC log files found on this USB drive.",
+    cicLogsPrivacyNote:
+      "The logs can contain the VIN, MAC addresses and phone names. Check them before sharing.",
 
     // SSH Open View
     sshOpenTitle: "Open SSH Access",

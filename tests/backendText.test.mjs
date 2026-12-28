@@ -67,7 +67,11 @@ function sampleOf(pattern) {
 }
 
 // Here a special case stands before the general text for the same start.
-const WITH_SPECIAL_CASES = ["HOST_KEY_MISMATCH: "];
+const WITH_SPECIAL_CASES = [
+  "HOST_KEY_MISMATCH: ",
+  "Unsupported CIC DSP image for this AAPlugin release.",
+  "Android Auto installation failed.",
+];
 
 test("no message has two translations", () => {
   assert.ok(TURKISH.length > 40, `${TURKISH.length} patterns found`);
