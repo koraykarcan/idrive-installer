@@ -138,6 +138,11 @@ test("CIC reports reach Turkish users in Turkish", () => {
     ["Unsupported CIC DSP image for this AAPlugin release.", /uyumlu değil\.$/],
     ["Android Auto installation failed. The installer rolled back all changes. Remake the stick and try again.", /^Android Auto kurulamadı\. .*geri aldı\. Belleği/],
     ["Android Auto installation failed. Remake the stick and try again.", /^Android Auto kurulamadı\. Belleği/],
+    ["Unsupported CIC DSP image for this AAPlugin release. The installer could not undo its changes. Plug the stick in once more so that it tries again.", /uyumlu değil\. .*geri alamadı\./],
+    ["Android Auto installation failed. The installer could not undo its changes. Plug the stick in once more so that it tries again.", /^Android Auto kurulamadı\. .*geri alamadı\./],
+    ["Android Auto is installed, but the CIC did not restart. Restart it by hand: hold the volume knob for about 30 seconds.", /^Android Auto kuruldu, ama .*elle yeniden başlatın/],
+    ["Android Auto removed. The CIC restarted.", /^Android Auto kaldırıldı\. CIC yeniden başladı\.$/],
+    ["Android Auto removed. Restart the CIC by hand: hold the volume knob for about 30 seconds.", /^Android Auto kaldırıldı\. CIC'yi elle/],
   ];
   for (const [message, turkish] of cases) assert.match(backendText(message), turkish);
   setLang("en");
