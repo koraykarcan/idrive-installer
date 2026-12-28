@@ -249,20 +249,55 @@ pub fn parse_version(text: &str) -> Option<semver::Version> {
     semver::Version::parse(text.trim().trim_start_matches('v')).ok()
 }
 
+/// Numbers sort before text, as in SemVer.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum SuffixPart {
+    Number(u64),
+    Text(String),
+}
+
+fn tag_number(digits: &str) -> u64 {
+    digits.parse().unwrap_or(u64::MAX)
+}
+
+/// Splits "rc.10" and "rc10" into "rc" and 10.
+fn suffix_parts(suffix: &str) -> Vec<SuffixPart> {
+    suffix
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .flat_map(|word| word.as_bytes().chunk_by(|a, b| a.is_ascii_digit() == b.is_ascii_digit()))
+        .map(|part| {
+            let text = String::from_utf8_lossy(part);
+            if part[0].is_ascii_digit() {
+                SuffixPart::Number(tag_number(&text))
+            } else {
+                SuffixPart::Text(text.into_owned())
+            }
+        })
+        .collect()
+}
+
+/// "2026-12-08": three numbers with hyphens between them. "1.2.3-1" is a version with a suffix.
+fn is_hyphen_date(version: &str) -> bool {
+    let is_number = |p: &str| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit());
+    let mut parts = version.splitn(3, '-');
+    parts.by_ref().take(2).all(is_number)
+        && parts.next().is_some_and(|p| p.starts_with(|c: char| c.is_ascii_digit()))
+}
+
 /// Sorts tags by age where no date is known: "v0.4.10" after "v0.4.9", "v2.0.0-rc.1" before "v2.0.0",
-/// and dates such as "v2026.12.08" or "v2026.12.25.154-x", which are not valid SemVer.
-fn tag_order(tag: &str) -> (Vec<u64>, Option<semver::Prerelease>, String) {
+/// and dates such as "v2026.12.08", "2026-9-30" or "v2026.12.25.154-x", which are not valid SemVer.
+/// The parts are the numbers, whether there is no suffix, the suffix, and the tag itself for equal ones.
+fn tag_order(tag: &str) -> (Vec<u64>, bool, Vec<SuffixPart>, String) {
     let version = tag.trim_start_matches(|c: char| !c.is_ascii_digit());
     let version = version.split('+').next().unwrap_or_default();
-    let end = version.find(|c: char| c != '.' && !c.is_ascii_digit()).unwrap_or(version.len());
+    let version = if is_hyphen_date(version) { version.replace('-', ".") } else { version.to_string() };
+    let end = version
+        .find(|c: char| !matches!(c, '.' | '_') && !c.is_ascii_digit())
+        .unwrap_or(version.len());
     let (numbers, suffix) = version.split_at(end);
-    let numbers = numbers
-        .split('.')
-        .filter(|n| !n.is_empty())
-        .map(|n| n.parse().unwrap_or(u64::MAX))
-        .collect();
-    let suffix = semver::Prerelease::new(suffix.trim_start_matches('-')).ok();
-    (numbers, suffix, tag.to_string())
+    let numbers = numbers.split(['.', '_']).filter(|n| !n.is_empty()).map(tag_number).collect();
+    let suffix = suffix_parts(suffix);
+    (numbers, suffix.is_empty(), suffix, tag.to_string())
 }
 
 /// Marks the newest stable release, or the newest one of a project that has none. For a package with
@@ -685,6 +720,31 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].asset.name, "AAPlugin-1.1.3.zip");
         assert_eq!(found[0].uninstall_asset.as_ref().unwrap().name, "AAPlugin-Uninstaller-1.1.3.zip");
+    }
+
+    #[test]
+    fn tags_sort_by_their_numbers() {
+        // Oldest first.
+        for tags in [
+            &["2026-9-30", "2026-10-01", "2026-12-8", "2026-12-08-2", "2026-12-08-10", "2026-12-09"][..],
+            &["v2026_9_30", "v2026_12_08"],
+            &["v1.2.3-2", "v1.2.3-09", "v1.2.3-10", "v1.2.3-rc.1", "v1.2.3", "v1.2.3_2", "v1.2.3_10", "v1.2.4"],
+            &["1.1.4-beta9", "1.1.4-beta10", "1.1.4-rc", "1.1.4-rc2", "1.1.4-rc10", "1.1.4"],
+            // Tags of the projects in the catalog.
+            &["v0.4.2-beta.6", "v0.4.2", "v0.4.3-beta.1", "v0.4.3", "v0.4.4-beta.4"],
+            &["v1.2.0-alpha.2", "v1.2.0-rc.9", "v1.2.0-rc.10"],
+            &["v1.5.5", "v1.6.0-beta.2", "v2.0.0-beta.2", "v2.0.0-beta.19", "v2.0.0-rc.1"],
+            &["v2026.11.10.2", "v2026.11.24", "v2026.11.24.2", "v2026.12.08"],
+            &["v2026.12.09.17-4355f6bc", "v2026.12.24.150-31509936", "v2026.12.25.154-0d6c4616", "v2026.12.25.161-f2580048"],
+            &["2026.12.16", "2026.12.19-pr2", "2026.12.19-pr3dev"],
+            &["v1.9.131", "v1.9.132-6wbhud", "v1.9.132", "v1.9.133", "pr209-2", "pr209", "pr223"],
+        ] {
+            for (i, older) in tags.iter().enumerate() {
+                for newer in &tags[i + 1..] {
+                    assert!(tag_order(older) < tag_order(newer), "{older} is older than {newer}");
+                }
+            }
+        }
     }
 
     #[test]
