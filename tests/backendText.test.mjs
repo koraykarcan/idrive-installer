@@ -69,6 +69,7 @@ function sampleOf(pattern) {
 // Here a special case stands before the general text for the same start.
 const WITH_SPECIAL_CASES = [
   "HOST_KEY_MISMATCH: ",
+  "Failed to prepare staging directory ",
   "Unsupported CIC DSP image for this AAPlugin release.",
   "Android Auto installation failed.",
 ];

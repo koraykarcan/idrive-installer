@@ -47,7 +47,8 @@ them there. They come from [`oguzkarcan/EntryNav2-CarPlay`](https://github.com/o
 
 Changes:
 
-- `common.sh`: the lock is a file that its owner keeps open, so it ends with its owner.
+- `common.sh`: the lock is a file that its owner keeps open, so it ends with its owner; a process that
+  ends while its command line is read is no job.
 - `launch.sh`: reads the job from the staging folder and checks its length and checksum; leaves the
   process group of the login before it starts anything; waits for the answer of the job.
 - `stage.sh`: makes the staging folder for root only, with the number of its operation, never while a

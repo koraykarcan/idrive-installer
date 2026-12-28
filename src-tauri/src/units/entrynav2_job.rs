@@ -766,6 +766,8 @@ mod tests {
         old_locks_do_not_block
         a_job_of_the_other_app_keeps_the_lock
         a_lock_that_cannot_work_is_refused
+        a_lock_without_room_is_not_a_running_job
+        a_number_that_another_program_has_now
         a_command_killed_in_the_lock_does_not_block
         a_command_killed_later_does_not_block
         a_job_killed_at_its_start_does_not_block

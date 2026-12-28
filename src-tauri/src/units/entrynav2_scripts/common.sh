@@ -71,10 +71,14 @@ pid_is_job() {
         ''|"$$"|*[!0-9]*) return 1 ;;
     esac
     kill -0 "$1" 2>/dev/null || return 1
-    if [ -r "/proc/$1/cmdline" ]; then
-        tr '\000' ' ' < "/proc/$1/cmdline" 2>/dev/null | grep -q carplay-installer || return 1
+    if _pj=$(exec 2>/dev/null; tr '\000' ' ' < "/proc/$1/cmdline"); then
+        case "$_pj" in
+            *carplay-installer*) return 0 ;;
+        esac
+        return 1
     fi
-    return 0
+    # Either it ended after the first question, or its command line cannot be read. Then it counts as a job.
+    kill -0 "$1" 2>/dev/null
 }
 
 job_running() {
@@ -83,8 +87,10 @@ job_running() {
 }
 
 # Whoever starts a job or touches the staging folder needs the lock, and has it until it ends.
-# Returns 1 if somebody else has it, and 2 if there can be no lock.
+# Returns 1 if somebody else has it, and 2 if there can be no lock. If only the number could not be written,
+# alone is 1 then: the file stays open, so no other command here gets the lock before this one ends.
 take_lock() {
+    alone=
     # Nothing is written through a link or in a folder of somebody else.
     if ! (umask 077; [ -d "$LOCK" ] || mkdir "$LOCK"
         [ ! -L "$LOCK" ] && [ -O "$LOCK" ] && [ ! -L "$LOCK/pid" ] && : >> "$LOCK/pid") 2>/dev/null; then
@@ -100,8 +106,14 @@ take_lock() {
             return 2
         fi
         if [ -z "$holder" ]; then
-            _tl=$(cat "$LOCK/pid") && ! pid_is_job "$_tl" && echo "$$" > "$LOCK/pid" && return 0
-            break
+            if _tl=$(cat "$LOCK/pid"); then
+                ! pid_is_job "$_tl" || break
+                echo "$$" > "$LOCK/pid" && return 0
+                alone=1
+            fi
+            echo "The lock $LOCK cannot be written. /tmp may be full. Restart the head unit." >&2
+            [ -n "$alone" ] || exec 9>&-
+            return 2
         fi
         # Commands that try at the same moment find each other. The lowest number waits, the others give up.
         [ "$$" -lt "$holder" ] || break

@@ -600,6 +600,81 @@ test_a_lock_that_cannot_work_is_refused() {
     check [ "$(ls -ld "$LOCK" | cut -c1-10)" = drwx------ ]
 }
 
+# No file can get a byte any more, as in a full /tmp. Folders and empty files can still be made.
+NO_ROOM="trap '' XFSZ; ulimit -f 0"
+
+test_a_lock_without_room_is_not_a_running_job() {
+    for _round in empty number; do
+        upload 1
+        [ "$_round" = number ] || : > "$LOCK/pid"
+        _out=$(unit stage.sh "$NO_ROOM" 2>&1) && fail "a lock without room"
+        case "$_out" in
+            *@@*) fail "$_out" ;;
+            *'cannot be written. /tmp may be full.'*) ;;
+            *) fail "$_out" ;;
+        esac
+        check [ "$(launch_text install 1 "$NO_ROOM" > "$T/command"; sh -c "$(cat "$T/command")" 2>/dev/null)" = @@failed ]
+        check [ -f "$STAGE/job.sh" ]
+        # This makes room again.
+        unit unstage.sh "$NO_ROOM"
+        check_not [ -e "$STAGE" ]
+        check lock_is_free
+    done
+
+    # A job that runs keeps its folder, also if only its number tells that it is there.
+    upload 1
+    : > "$R/wait-copy"
+    check [ "$(launch install 1)" = @@started ]
+    wait_half_way
+    check [ "$(unit stage.sh "$NO_ROOM")" = @@busy ]
+    unit unstage.sh "$NO_ROOM"
+    check [ -f "$STAGE/job.sh" ]
+    check [ "$(unit stage.sh "$NO_ROOM" 'look_at_lock() { mine=1; holder=; }')" = @@busy ]
+    unit unstage.sh "$NO_ROOM" 'look_at_lock() { mine=1; holder=; }'
+    check [ -f "$STAGE/job.sh" ]
+    rm "$R/wait-copy"
+    check [ "$(result)" = "0 installed" ]
+
+    # And while the folder is removed without a number in the lock, nobody else gets the lock.
+    unit unstage.sh "$NO_ROOM" 'rm() { : > "$R/tmp/held"; while [ -e "$R/tmp/held" ]; do sleep 1; done; }' &
+    soon [ -e "$R/tmp/held" ]
+    check [ ! -s "$LOCK/pid" ]
+    check [ "$(unit stage.sh)" = @@busy ]
+    rm "$R/tmp/held"
+    wait
+    check lock_is_free
+}
+
+# other_program: writes the number of a program that is no job into the lock.
+other_program() {
+    sh -c 'sleep 60 >/dev/null 2>&1 & echo "$!"' > "$LOCK/pid"
+}
+
+# The system can give the number of an old job to another program.
+test_a_number_that_another_program_has_now() {
+    new_stage
+    # It ends after the first question for it.
+    other_program
+    cat > "$T/kill" <<'END'
+kill "$@" || exit 1
+kill -9 "$2"
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+    kill -0 "$2" || break
+    sleep 1
+done
+: > "$0.done"
+END
+    check [ "$(unit stage.sh "kill() { sh '$T/kill' \"\$@\"; }" | sed -n '$p')" = @@end ]
+    check [ -e "$T/kill.done" ]
+    other_program
+    _other=$(cat "$LOCK/pid")
+    # Nobody can tell what it is.
+    check [ "$(unit stage.sh 'tr() { return 1; }')" = @@busy ]
+    # A Mac cannot tell either.
+    [ ! -r /proc/self/cmdline ] || check lock_is_free
+    kill "$_other"
+}
+
 # die_at_every_line FILE FROM TO COMMAND: for every line of FILE between the lines like FROM and TO, runs
 # COMMAND with a copy in $T/dead that is killed before this line.
 die_at_every_line() {

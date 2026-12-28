@@ -46,6 +46,16 @@ const cases = [
     "/tmp/carplay-installer.lock",
   ],
   [
+    "Failed to prepare staging directory /tmp/carplay-stage: sh: write error: No space left on device\nThe lock /tmp/carplay-installer.lock cannot be written. /tmp may be full. Restart the head unit.",
+    "kilidi (/tmp/carplay-installer.lock) yazılamıyor",
+    "/tmp dolu olabilir",
+    "hiçbir şey değiştirilmedi",
+  ],
+  [
+    "The installation could not be started: The lock /tmp/carplay-installer.lock cannot be written. /tmp may be full. Restart the head unit. Nothing was changed on the head unit.",
+    "kilidi (/tmp/carplay-installer.lock) yazılamıyor",
+  ],
+  [
     "Not started: this app is restarting the head unit. Nothing was changed on it. Wait 3 minutes, then try again.",
     "Başlatılmadı",
     "hiçbir şey değiştirilmedi",
