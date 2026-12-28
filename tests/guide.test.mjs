@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { GLOSSARY, GUIDES } from "../src/guide.ts";
 
-const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
+const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 
 // api.ts and i18n.ts are read as text: they cannot be imported without a bundler and a window.
 const i18n = read("../src/i18n.ts");

@@ -98,8 +98,8 @@ export function renderCicView(
   container: HTMLElement,
   state: CicViewState,
   catalog: PackageCatalogItem[],
-  onOpenGuide: () => void,
-  rerender: () => void
+  rerender: () => void,
+  onOpenGuide: () => void
 ): void {
   clearEl(container);
 

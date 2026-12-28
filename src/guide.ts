@@ -297,8 +297,8 @@ export const GUIDES: Record<UnitFamily, UnitGuide> = {
         title: ["Paketi kaldırma", "Removing the package"],
         steps: [
           [
-            "Kablo ve SSH varsa NBT sayfasında \"{probeBtn}\" düğmesine basın, onay kutusunu işaretleyin, \"{uninstallBtn}\" düğmesine basın, sonra üniteyi yeniden başlatın.",
-            "With the cable and SSH, on the NBT page press \"{probeBtn}\", tick the confirmation box, press \"{uninstallBtn}\", then restart the head unit.",
+            "Kablo ve SSH varsa NBT sayfasında kurulu paketi seçin, \"{transportSsh}\" seçeneği görünüyorsa onu seçin ve 2. yoldaki gibi bağlanın. \"{probeBtn}\" düğmesine basın, onay kutusunu işaretleyin, \"{uninstallBtn}\" düğmesine basın, sonra üniteyi yeniden başlatın.",
+            "With the cable and SSH, on the NBT page choose the installed package, select \"{transportSsh}\" if that choice is shown, and connect as in Way 2. Press \"{probeBtn}\", tick the confirmation box, press \"{uninstallBtn}\", then restart the head unit.",
           ],
           [
             "valinet paketini SSH olmadan arabadan da kaldırabilirsiniz: Ayarlar > Sistem > Uninstall. Sonra üniteyi yeniden başlatın.",

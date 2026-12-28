@@ -261,7 +261,7 @@ async function bootstrap(): Promise<void> {
         break;
       }
       case "cic":
-        renderCicView(mainEl, state.cicState, state.catalog, () => openGuide("cic"), renderMainOnly);
+        renderCicView(mainEl, state.cicState, state.catalog, renderMainOnly, () => openGuide("cic"));
         break;
       case "ssh_open":
         renderSshOpenView(mainEl, state.sshOpenState, () => openGuide(), renderMainOnly);
