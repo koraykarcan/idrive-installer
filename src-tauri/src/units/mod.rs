@@ -2,6 +2,7 @@ pub mod cic;
 pub mod entrynav2;
 pub mod nbt;
 pub mod nbtevo;
+pub mod reboot;
 pub mod ssh_unlock;
 
 use crate::core::ssh::{SshAuth, SshSession};

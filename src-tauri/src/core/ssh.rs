@@ -43,6 +43,36 @@ pub struct ExecOutput {
     pub stderr: String,
 }
 
+/// How a remote command ended. The exit status may arrive before or after the end of the output, and
+/// it never arrives when the link drops. A missing status must not look like success.
+#[derive(Default)]
+struct CommandEnd {
+    exit_code: Option<i32>,
+    eof: bool,
+}
+
+impl CommandEnd {
+    /// Returns true when nothing more can follow.
+    fn note(&mut self, msg: &ChannelMsg) -> bool {
+        match msg {
+            ChannelMsg::ExitStatus { exit_status } => self.exit_code = Some(*exit_status as i32),
+            ChannelMsg::ExitSignal { .. } => {
+                self.exit_code.get_or_insert(128);
+            }
+            ChannelMsg::Eof => self.eof = true,
+            ChannelMsg::Close => return true,
+            _ => {}
+        }
+        self.eof && self.exit_code.is_some()
+    }
+
+    fn code(&self) -> Result<i32, String> {
+        self.exit_code.ok_or_else(|| {
+            "SSH connection closed before the head unit reported the result of a command".to_string()
+        })
+    }
+}
+
 struct HostKeyHandler {
     expected: Option<String>,
     seen: Arc<OnceLock<String>>,
@@ -278,11 +308,14 @@ impl SshSession {
 
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
-        let mut exit_code: Option<i32> = None;
+        let mut end = CommandEnd::default();
         let mut overflow_err: Option<String> = None;
 
         let res = tokio::time::timeout(timeout, async {
             while let Some(msg) = ch.wait().await {
+                if end.note(&msg) {
+                    break;
+                }
                 match msg {
                     ChannelMsg::Data { data } => {
                         if stdout.len().saturating_add(data.len()) > MAX_EXEC_OUTPUT_BYTES {
@@ -304,8 +337,6 @@ impl SshSession {
                         }
                         stderr.extend_from_slice(&data);
                     }
-                    ChannelMsg::ExitStatus { exit_status } => exit_code = Some(exit_status as i32),
-                    ChannelMsg::Eof | ChannelMsg::Close => break,
                     _ => {}
                 }
             }
@@ -320,7 +351,7 @@ impl SshSession {
         }
 
         Ok(ExecOutput {
-            exit_code: exit_code.unwrap_or(0),
+            exit_code: end.code()?,
             stdout: String::from_utf8_lossy(&stdout).into_owned(),
             stderr: String::from_utf8_lossy(&stderr).into_owned(),
         })
@@ -455,11 +486,14 @@ impl SshSession {
             .map_err(|e| format!("Download exec failed: {e}"))?;
 
         let mut buf = Vec::new();
-        let mut code = 0i32;
+        let mut end = CommandEnd::default();
         let mut overflow_err: Option<String> = None;
 
         let res = tokio::time::timeout(timeout, async {
             while let Some(msg) = ch.wait().await {
+                if end.note(&msg) {
+                    break;
+                }
                 match msg {
                     ChannelMsg::Data { data } => {
                         if buf.len().saturating_add(data.len()) > MAX_DOWNLOAD_BYTES {
@@ -471,8 +505,6 @@ impl SshSession {
                         }
                         buf.extend_from_slice(&data);
                     }
-                    ChannelMsg::ExitStatus { exit_status } => code = exit_status as i32,
-                    ChannelMsg::Eof | ChannelMsg::Close => break,
                     _ => {}
                 }
             }
@@ -484,6 +516,7 @@ impl SshSession {
         if let Some(err) = overflow_err {
             return Err(err);
         }
+        let code = end.code()?;
         if code != 0 {
             return Err(format!("Cannot read {remote_path} (exit {code})"));
         }
@@ -548,5 +581,27 @@ mod tests {
         assert_eq!(posix_cksum(b""), 4294967295);
         assert_eq!(posix_cksum(b"123456789"), 930766865);
         assert_eq!(posix_cksum(b"hello\n"), 3015617425);
+    }
+
+    fn ended(messages: &[ChannelMsg]) -> (usize, Result<i32, String>) {
+        let mut end = CommandEnd::default();
+        let read = messages.iter().take_while(|m| !end.note(m)).count();
+        (read, end.code())
+    }
+
+    #[test]
+    fn exit_status_counts_before_and_after_the_end_of_output() {
+        let failed = || ChannelMsg::ExitStatus { exit_status: 3 };
+        assert_eq!(ended(&[failed(), ChannelMsg::Eof, ChannelMsg::Close]).1, Ok(3));
+        assert_eq!(ended(&[ChannelMsg::Eof, failed(), ChannelMsg::Close]).1, Ok(3));
+        // It does not wait for a Close that some servers send late.
+        assert_eq!(ended(&[ChannelMsg::Eof, failed()]).0, 1);
+    }
+
+    #[test]
+    fn a_missing_exit_status_is_an_error() {
+        assert!(ended(&[]).1.is_err());
+        assert!(ended(&[ChannelMsg::Eof]).1.is_err());
+        assert!(ended(&[ChannelMsg::Eof, ChannelMsg::Close]).1.is_err());
     }
 }

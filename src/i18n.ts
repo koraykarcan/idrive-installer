@@ -170,7 +170,7 @@ const translations = {
     uninstallBtn: "Paketi Kaldır",
     uninstalling: "Kaldırılıyor...",
     rebootBtn: "Üniteyi Yeniden Başlat",
-    rebooting: "Yeniden başlatma gönderiliyor...",
+    rebooting: "Yeniden başlatılıyor...",
     rebootHint:
       "Ünite otomatik olarak yeniden başlatılmaz. Kurulum veya kaldırma sonrası hazır olduğunuzda manuel olarak yeniden başlatın.",
     prepareNbtUsbBtn: "NBT USB Belleğini Hazırla",
@@ -447,7 +447,7 @@ const translations = {
     uninstallBtn: "Uninstall Package",
     uninstalling: "Uninstalling...",
     rebootBtn: "Reboot Head Unit",
-    rebooting: "Sending reboot...",
+    rebooting: "Restarting...",
     rebootHint:
       "The head unit is never rebooted automatically. Trigger a reboot manually when you are ready.",
     prepareNbtUsbBtn: "Prepare NBT USB Stick",

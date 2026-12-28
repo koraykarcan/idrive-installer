@@ -83,7 +83,7 @@ const ID6_TAILS: [[u8; 4]; 4] = [
 
 /// Represents how to reach `hu-omap` from the current SSH node (`hu-omap` directly or via `hu-jacinto`).
 #[derive(Debug, Clone)]
-struct OmapTarget {
+pub(crate) struct OmapTarget {
     /// Empty when directly on `hu-omap`, or `"on -f hu-omap "` when SSH is on `hu-jacinto`.
     on_prefix: String,
     /// Empty when directly on `hu-omap`, or `"/net/hu-omap"` when SSH is on `hu-jacinto`.
@@ -99,7 +99,7 @@ impl OmapTarget {
         }
     }
 
-    fn ksh_cmd(&self, script: &str) -> String {
+    pub(crate) fn ksh_cmd(&self, script: &str) -> String {
         format!("{}/bin/ksh -c '{}'", self.on_prefix, script)
     }
 }
@@ -425,7 +425,7 @@ async fn connect_and_probe_nbtevo(
 }
 
 /// Detects whether SSH is on `hu-omap` directly or on `hu-jacinto` bridging to `hu-omap`.
-async fn detect_omap_target(session: &SshSession) -> Result<OmapTarget, String> {
+pub(crate) async fn detect_omap_target(session: &SshSession) -> Result<OmapTarget, String> {
     let out = session
         .exec(
             "echo S=$(uname -s); echo N=$(uname -n); \

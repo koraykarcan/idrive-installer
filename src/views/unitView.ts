@@ -899,7 +899,7 @@ export function renderUnitView(
       rerender();
       try {
         const sshParams = state.host.trim() ? buildSshParams(state) : null;
-        state.opResult = await rebootUnit(sshParams, state.gatewayIp);
+        state.opResult = await rebootUnit(sshParams, state.unit, state.gatewayIp);
       } catch (err) {
         state.opError = formatError(err);
       } finally {

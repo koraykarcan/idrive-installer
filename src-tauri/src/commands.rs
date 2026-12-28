@@ -11,6 +11,7 @@ use crate::units::cic::{prepare_cic_usb, read_cic_usb_logs, CicStickReport};
 use crate::units::entrynav2::{install_entrynav2, uninstall_entrynav2};
 use crate::units::nbt::{install_nbt, prepare_nbt_valinet_usb, uninstall_nbt};
 use crate::units::nbtevo::{install_nbtevo, uninstall_nbtevo};
+use crate::units::reboot::{restart_over_ssh, SshRestart};
 use crate::units::ssh_unlock::{
     launch_bavarian_ssh_client, launch_xayanix_evo_ssh_unlocker, write_user_nbt_ssh_bin_to_usb,
 };
@@ -18,7 +19,6 @@ use crate::units::{identify_ssh_unit, probe_ssh_unit, OperationResult, SshConnec
 use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
 use std::path::PathBuf;
-use std::time::Duration;
 use tauri::{AppHandle, State};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
@@ -290,23 +290,38 @@ pub async fn uninstall_ssh_package_cmd(
 #[tauri::command]
 pub async fn reboot_unit_cmd(
     params: Option<SshConnectionParams>,
+    unit: UnitFamily,
     gateway_ip: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<OperationResult, String> {
     if let Some(p) = params {
-        state.logger.info("reboot", format!("Requesting reboot via SSH at {}:{}...", p.host, p.port));
-        let auth = SshAuth::from(&p);
-        if let Ok(session) = SshSession::connect(&auth).await {
-            let _ = session.exec("sync; (nbt_reset || reboot || shutdown -r now) >/dev/null 2>&1 &", Duration::from_secs(10)).await;
-            state.logger.success("reboot", "Reboot command sent to head unit over SSH.");
-            return Ok(OperationResult {
-                success: true,
-                message: "Reboot command sent over SSH.".into(),
-                verified: true,
-                requires_reboot: false,
-                host_key_fingerprint: Some(session.host_key_fingerprint),
-                details: vec![],
-            });
+        state.logger.info("reboot", format!("Restarting over SSH at {}:{}...", p.host, p.port));
+        match SshSession::connect(&SshAuth::from(&p)).await {
+            Ok(session) => {
+                let (message, verified) = match restart_over_ssh(&session, unit).await {
+                    SshRestart::Restarting => ("The head unit is restarting.", true),
+                    SshRestart::Accepted => (
+                        "The head unit accepted the restart. The screen can stay black for about 3 minutes.",
+                        false,
+                    ),
+                    SshRestart::Failed(reason) => {
+                        state.logger.warn("reboot", format!("No restart over SSH: {reason}"));
+                        ("", false)
+                    }
+                };
+                if !message.is_empty() {
+                    state.logger.success("reboot", message);
+                    return Ok(OperationResult {
+                        success: true,
+                        message: message.into(),
+                        verified,
+                        requires_reboot: false,
+                        host_key_fingerprint: Some(session.host_key_fingerprint),
+                        details: vec![],
+                    });
+                }
+            }
+            Err(e) => state.logger.warn("reboot", format!("No SSH connection for the restart: {e}")),
         }
     }
 
