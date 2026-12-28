@@ -25,6 +25,7 @@ const TURKISH: ReadonlyArray<[RegExp, string]> = [
   [/^The head unit has a record of CarPlay Advanced Settings, but its version cannot be read\..*$/s, "Ünitede CarPlay Advanced Settings kaydı var, ancak sürümü okunamıyor. Hangi sürümün onu tamamen kaldırabileceği belli değil. Hiçbir şey değiştirilmedi."],
   [/^This is an NBT EVO without iDrive 5 or 6 software.*$/s, "Bu, iDrive 5 veya 6 yazılımı olmayan bir NBT EVO (büyük olasılıkla iDrive 4, yazılım 001.xxx). NBT EVO paketleri iDrive 5 veya 6 ister. Ünite yeni açıldıysa 2 dakika bekleyip yeniden kontrol edin. Hiçbir şey yazılmadı."],
   [/^Could not tell yet whether this is an NBT or an NBT EVO \(node (\S*):.*$/s, "Ünitenin NBT mi NBT EVO mu olduğu henüz anlaşılamadı ($1: hu-intel ve hu-omap kartı görülmedi). iDrive tamamen açılana kadar bekleyin (kontak açıldıktan sonra yaklaşık 2 dakika) ve yeniden deneyin. Hiçbir şey yazılmadı."],
+  [/^This is an NBT, but the board that answers over SSH has no HMI data folder \((\S+)\)\..*$/s, "Bu bir NBT, ancak SSH üzerinden yanıt veren kartta HMI veri klasörü ($1) yok. iDrive hâlâ açılıyorsa 2 dakika bekleyip tekrar deneyin. Hiçbir şey değiştirilmedi."],
   [/^Python 3 is required.*$/s, "Bu araç için Python 3 gerekli, ancak bilgisayarda bulunamadı."],
   [/^The head unit is restarting\.$/, "Ünite yeniden başlıyor."],
   [/^The head unit accepted the restart\. .*$/s, "Ünite yeniden başlatmayı kabul etti. Ekran yaklaşık 3 dakika siyah kalabilir."],

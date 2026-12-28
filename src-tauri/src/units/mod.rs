@@ -214,7 +214,10 @@ fn detect_family(text: &str) -> Option<UnitFamily> {
         Some(UnitFamily::Nbtevo)
     } else if is_evo_without_id5(text) || is_still_starting(text) {
         None
-    } else if uname.contains("qnx") && (text.contains("HAS_NBT_RW") || arch == "x86") {
+    } else if uname.contains("qnx")
+        // Only NBT has a `hu-intel` board. The HMI data can be there and not on the board that answers.
+        && (text.contains("HAS_NBT_RW") || text.contains("HAS_INTEL") || arch == "x86")
+    {
         Some(UnitFamily::Nbt)
     } else {
         None
@@ -364,6 +367,7 @@ mod tests {
         for evo in [
             "QNX hu-jacinto 6.5.0 2014/01/01 J5 armle\n---MARKER---\nHAS_ID5\nHAS_OMAP\nHAS_NBT_RW\n",
             "QNX hu-omap.car 6.5.0 2014/01/01 OMAP armle\n---MARKER---\nHAS_ID5\nHAS_NBT_RW\n",
+            "QNX hu-jacinto 6.5.0 2014/01/01 J5 armle\n---MARKER---\nHAS_ID5\nHAS_INTEL\n",
         ] {
             assert_eq!(detect_family(evo), Some(UnitFamily::Nbtevo), "{evo}");
             assert!(!is_still_starting(evo));
@@ -371,6 +375,7 @@ mod tests {
         }
         for nbt in [
             "QNX hu-jacinto 6.5.0 2012/06/20 J5 armle\n---MARKER---\nHAS_INTEL\nHAS_NBT_RW\n",
+            "QNX hu-jacinto 6.5.0 2012/06/20 J5 armle\n---MARKER---\nHAS_INTEL\n",
             "QNX hu-intel 6.5.0 2012/06/20 x86pc x86\n---MARKER---\n",
         ] {
             assert_eq!(detect_family(nbt), Some(UnitFamily::Nbt), "{nbt}");
@@ -383,6 +388,7 @@ mod tests {
         for id4 in [
             "QNX hu-jacinto 6.5.0 2014/01/01 J5 armle\n---MARKER---\nHAS_OMAP\nHAS_NBT_RW\n",
             "QNX hu-omap 6.5.0 2014/01/01 OMAP armle\n---MARKER---\nHAS_NBT_RW\n",
+            "QNX hu-jacinto 6.5.0 2014/01/01 J5 armle\n---MARKER---\nHAS_OMAP\nHAS_INTEL\n",
         ] {
             assert_eq!(detect_family(id4), None, "{id4}");
             for expected in [None, Some(UnitFamily::Nbt), Some(UnitFamily::Nbtevo)] {
