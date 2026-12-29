@@ -16,6 +16,7 @@ export const TURKISH: ReadonlyArray<[RegExp, string]> = [
   [/^HOST_KEY_MISMATCH: expected (\S+), head unit presented (\S+)\. .*$/s, "Ünitenin SSH anahtarı değişmiş. Beklenen: $1, gelen: $2. Parola gönderilmeden durduruldu."],
   [/^(?:Refused: connected unit is|Unit mismatch: expected).*$/s, "Bağlı ünite bu paketle uyuşmuyor. Ünitede hiçbir şey değiştirilmedi."],
   [/^Not enough free space on (\S+): (\d+) MB available, (\d+) MB required\..*$/s, "Ünitede yeterli boş alan yok ($1): $2 MB boş, $3 MB gerekli. Hiçbir şey yazılmadı."],
+  [/^Could not determine free space on (\S+)\. Nothing was written\.$/, "Ünitedeki boş alan ($1) okunamadı. Üniteye hiçbir şey yazılmadı. Üniteyi yeniden başlatıp tekrar denemek işe yarayabilir."],
   [/^Low free space on head unit: (\d+) MB available\.$/, "Ünitede boş alan az: $1 MB."],
   [/^An installation is still running on the head unit\..*$/s, "Ünitede hâlâ süren bir kurulum var. Birkaç dakika bekleyip tekrar deneyin."],
   [/^Nothing was changed on the head unit\. (.*)$/s, "Ünitede hiçbir şey değiştirilmedi. ($1)"],
