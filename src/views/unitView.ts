@@ -9,7 +9,7 @@ import {
   probeUnit,
   rebootUnit,
   uninstallSshPackage,
-  type DiscoveredUnit,
+  type Discovery,
   type OperationResult,
   type PackageCatalogItem,
   type SshConnectionParams,
@@ -32,7 +32,8 @@ import {
 } from "../components/usbPicker";
 import { t } from "../i18n";
 import { guideLink, unitWarning } from "./guideView";
-import { openPageLabel, unitDisplayName, type UnitConnection } from "./identifyView";
+import { CONNECTION_HELP, canBeHeadUnit } from "../unitFinder";
+import { openPageLabel, portsText, unitDisplayName, type UnitConnection } from "./identifyView";
 
 export type SshUnitFamily = Exclude<UnitFamily, "cic">;
 
@@ -45,7 +46,8 @@ export interface UnitViewState extends ReleasePickerState, UsbPickerState {
 
   // Step 1: Discover & Connect (password kept in memory only, never stored/logged)
   discovering: boolean;
-  discoveredUnits: DiscoveredUnit[];
+  /** What the last search has shown. */
+  discovery: Discovery | null;
   discoverError: string | null;
   host: string;
   port: number;
@@ -123,7 +125,7 @@ export function createUnitViewState(
     ...createUsbPickerState(),
     unit,
     discovering: false,
-    discoveredUnits: [],
+    discovery: null,
     discoverError: null,
     host: defaultHost(unit),
     port: 22,
@@ -266,9 +268,10 @@ export function renderUnitView(
   discoverBtn.addEventListener("click", async () => {
     state.discovering = true;
     state.discoverError = null;
+    state.discovery = null;
     rerender();
     try {
-      state.discoveredUnits = await discoverUnits();
+      state.discovery = await discoverUnits();
     } catch (err) {
       state.discoverError = formatError(err);
     } finally {
@@ -290,23 +293,25 @@ export function renderUnitView(
     );
   }
 
-  if (state.discoveredUnits.length > 0) {
-    step1.appendChild(
-      el("div", {
-        className: "field-hint",
-        text: `${state.discoveredUnits.length} ${t("discoveredCount")}`,
-      })
-    );
+  const units = state.discovery?.units ?? [];
+  const help = state.discovery && CONNECTION_HELP[state.discovery.state];
+  if (help) {
+    step1.appendChild(el("div", { className: "banner banner-warn", text: t(help) }));
+  } else if (state.discovery) {
+    const ready = units.filter((u) => u.ssh_ports_open.length > 0).length;
+    step1.appendChild(el("div", { className: "field-hint", text: `${ready} ${t("discoveredCount")}` }));
+  } else if (!state.discovering) {
+    step1.appendChild(el("div", { className: "field-hint", text: t("discoveredEmpty") }));
+  }
+
+  if (units.length > 0) {
     const list = el("div", { className: "item-list" });
-    for (const u of state.discoveredUnits) {
+    for (const u of units) {
       const isSelected = state.host.trim() === u.ip;
       const row = el("div", {
         className: `list-row${isSelected ? " selected" : ""}`,
       });
-      const metaParts = [u.source];
-      if (u.ssh_ports_open.length > 0) {
-        metaParts.push(`SSH: ${u.ssh_ports_open.join(", ")}`);
-      }
+      const metaParts = [u.source, portsText(u)];
       if (u.vin) metaParts.push(`VIN: ${u.vin}`);
       if (u.gateway_ip) metaParts.push(`GW: ${u.gateway_ip}`);
 
@@ -331,14 +336,10 @@ export function renderUnitView(
       });
 
       row.appendChild(main);
-      row.appendChild(useBtn);
+      if (canBeHeadUnit(u)) row.appendChild(useBtn);
       list.appendChild(row);
     }
     step1.appendChild(list);
-  } else {
-    step1.appendChild(
-      el("div", { className: "field-hint", text: t("discoveredEmpty") })
-    );
   }
 
   // Connection form

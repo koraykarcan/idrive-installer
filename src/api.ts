@@ -41,11 +41,25 @@ export interface LogEntry {
   message: string;
 }
 
+/** `not_ssh`: the port is open, but no SSH server answers on it. `refused`: a device is there, the port is closed. */
+export type PortState = "no_answer" | "refused" | "not_ssh" | "ssh";
+
+/** How far the way to the head unit works. */
+export type ConnectionState = "no_adapter" | "no_answer" | "gateway_only" | "ssh_closed" | "ready";
+
+export interface Discovery {
+  state: ConnectionState;
+  /** Every address that answered, also those without SSH. */
+  units: DiscoveredUnit[];
+}
+
 export interface DiscoveredUnit {
   ip: string;
   source: string;
   gateway_ip: string | null;
+  /** The ports on which SSH answers. */
   ssh_ports_open: number[];
+  ports: { port: number; state: PortState }[];
   vin: string | null;
   svk_swfl: string[];
 }
@@ -147,8 +161,8 @@ export function saveLogsToFile(path: string): Promise<string> {
   return invoke<string>("save_logs_to_file", { path });
 }
 
-export function discoverUnits(): Promise<DiscoveredUnit[]> {
-  return invoke<DiscoveredUnit[]>("discover_units_cmd");
+export function discoverUnits(): Promise<Discovery> {
+  return invoke<Discovery>("discover_units_cmd");
 }
 
 const RELEASES_TTL_MS = 5 * 60 * 1000;

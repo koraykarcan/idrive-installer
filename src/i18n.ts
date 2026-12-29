@@ -79,10 +79,19 @@ const translations = {
     identifyHostPlaceholder: "Taramada bulunur",
     identifyManualBtn: "Tanı",
     identifyPickOne: "Birden fazla cihaz bulundu. Ünitenizi seçin:",
-    identifySshClosed:
-      "Araç yanıt verdi ama SSH kapalı, bu yüzden ünite kabloyla tanınamadı. Üniteyi harita adından bulun, ardından gerekiyorsa SSH'yi açın.",
-    identifyNothingFound:
-      "Araç bulunamadı. ENET kablosunu, kontağı ve bilgisayarınızın kablolu ağ bağlantısını kontrol edin.",
+    identifyUseMapName: "Üniteyi yukarıdaki harita adından da bulabilirsiniz.",
+    connNoAdapter:
+      "Bilgisayarda arabaya giden bir kablo bağlantısı bulunamadı. ENET kablosunun iki ucunu takın, kontağı açın, bir dakika bekleyip yeniden tarayın. Değişmezse başka bir kablo veya USB ağ adaptörü deneyin.",
+    connNoAnswer:
+      "Bilgisayarda kablo için uygun bir bağlantı var ama arabadan yanıt gelmedi. Kontağı açın, ENET kablosunun iki ucunu kontrol edin ve VPN açıksa kapatın. Bir dakika bekleyip yeniden tarayın.",
+    connGatewayOnly:
+      "Araba yanıt verdi, yani kablo ve kontak tamam. Ama ünite yanıt vermedi. iDrive tamamen açılana kadar bekleyip yeniden tarayın. Yine olmazsa ünitede SSH kapalı olabilir veya ünite başka bir adreste olabilir.",
+    connSshClosed:
+      "Bir cihaz yanıt verdi ama SSH kapalı. Bu, üniteniz veya ağdaki başka bir cihaz olabilir. iDrive yeni açıldıysa 2 dakika bekleyip yeniden tarayın. NBT ve NBT EVO için \"SSH Aç\" sayfasına bakın. EntryNav2'de bu uygulama SSH açamaz, BMW kodlaması yapan birine açtırın.",
+    portSsh: "SSH yanıt veriyor",
+    portNotSsh: "açık ama SSH değil",
+    portRefused: "kapalı",
+    portNoAnswer: "yanıt yok",
     identifyConfirmed: "Ünitenin kendisinden okundu:",
     identifyUnknownSystem: "Bağlantı kuruldu ancak desteklenen bir ünite değil:",
     identifyNoNavTitle: "Araçta navigasyon yok mu?",
@@ -123,7 +132,7 @@ const translations = {
     discoverBtn: "Üniteyi Otomatik Bul",
     discovering: "Ağ taranıyor...",
     discoveredEmpty: "Henüz ünite bulunamadı. ENET kablosunu bağlayıp tekrar tarayın veya IP adresini elle girin.",
-    discoveredCount: "aday ünite bulundu",
+    discoveredCount: "cihazda SSH yanıt verdi",
     useCandidate: "Seç",
     hostLabel: "Ünite IP Adresi",
     portLabel: "SSH Portu",
@@ -379,10 +388,19 @@ const translations = {
     identifyHostPlaceholder: "Found by scanning",
     identifyManualBtn: "Identify",
     identifyPickOne: "More than one device was found. Choose your head unit:",
-    identifySshClosed:
-      "The car answered but SSH is closed, so the unit can't be identified by cable. Find it by map name, then open SSH if you need it.",
-    identifyNothingFound:
-      "No car found. Check the ENET cable, the ignition and your computer's wired network connection.",
+    identifyUseMapName: "You can also find the unit by its map name above.",
+    connNoAdapter:
+      "No cable connection to a car was found on this computer. Plug in both ends of the ENET cable, turn the ignition on, wait a minute and scan again. If nothing changes, try another cable or USB network adapter.",
+    connNoAnswer:
+      "This computer has a connection that fits the cable, but the car did not answer. Turn the ignition on, check both ends of the ENET cable and turn off any VPN. Wait a minute and scan again.",
+    connGatewayOnly:
+      "The car answered, so the cable and the ignition are fine. But the head unit did not answer. Wait until iDrive has fully started and scan again. If that does not help, SSH may be closed on the unit, or the unit may have another address.",
+    connSshClosed:
+      "A device answered, but SSH is closed on it. It may be your head unit or another device on the network. If iDrive has only just started, wait 2 minutes and scan again. For NBT and NBT EVO, see the \"Open SSH\" page. This app cannot open SSH on EntryNav2: have someone who codes BMWs open it.",
+    portSsh: "SSH answers",
+    portNotSsh: "open, but not SSH",
+    portRefused: "closed",
+    portNoAnswer: "no answer",
     identifyConfirmed: "Read from the unit itself:",
     identifyUnknownSystem: "Connected, but this is not a supported head unit:",
     identifyNoNavTitle: "No navigation in the car?",
@@ -423,7 +441,7 @@ const translations = {
     discoverBtn: "Auto-Discover Unit",
     discovering: "Scanning network...",
     discoveredEmpty: "No head units found yet. Connect your ENET cable and scan again, or enter the IP manually.",
-    discoveredCount: "candidate unit(s) found",
+    discoveredCount: "device(s) answered with SSH",
     useCandidate: "Select",
     hostLabel: "Head Unit IP Address",
     portLabel: "SSH Port",

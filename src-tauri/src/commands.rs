@@ -1,5 +1,5 @@
 use crate::core::logger::{LogEntry, Logger};
-use crate::core::net::{discover_head_units, discover_gateway_udp, gateway_reboot_hu, DiscoveredUnit};
+use crate::core::net::{discover_head_units, discover_gateway_udp, gateway_reboot_hu, Discovery, PortState};
 use crate::core::ssh::{SshAuth, SshSession};
 use crate::core::usb::{eject_drive, list_removable_drives, validate_removable_mount, UsbDrive};
 use crate::releases::catalog::{PackageCatalogItem, UnitFamily, CATALOG};
@@ -90,13 +90,29 @@ pub fn save_logs_to_file(path: String, state: State<'_, AppState>) -> Result<Str
 }
 
 #[tauri::command]
-pub async fn discover_units_cmd(state: State<'_, AppState>) -> Result<Vec<DiscoveredUnit>, String> {
+pub async fn discover_units_cmd(state: State<'_, AppState>) -> Result<Discovery, String> {
     state.logger.info("net", "Scanning ENET / HSFZ / ARP for BMW head units...");
-    let units = tokio::task::spawn_blocking(discover_head_units)
+    let found = tokio::task::spawn_blocking(discover_head_units)
         .await
         .map_err(|e| format!("Discovery task failed: {e}"))?;
-    state.logger.info("net", format!("Discovery finished: {} candidate(s) found.", units.len()));
-    Ok(units)
+    for unit in &found.units {
+        let ports: Vec<String> = unit
+            .ports
+            .iter()
+            .map(|p| {
+                let says = match p.state {
+                    PortState::Ssh => "SSH answers",
+                    PortState::NotSsh => "open, but not SSH",
+                    PortState::Refused => "closed",
+                    PortState::NoAnswer => "no answer",
+                };
+                format!("port {} {says}", p.port)
+            })
+            .collect();
+        state.logger.info("net", format!("{} ({}): {}", unit.ip, unit.source, ports.join(", ")));
+    }
+    state.logger.info("net", format!("Discovery finished: {:?}, {} address(es) answered.", found.state, found.units.len()));
+    Ok(found)
 }
 
 #[tauri::command]

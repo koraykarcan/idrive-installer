@@ -38,6 +38,7 @@ class FakeElement extends EventTarget {
 let vite;
 let picker;
 let identify;
+let unitView;
 let backendText;
 let setLang;
 let releases = [];
@@ -63,6 +64,7 @@ before(async () => {
   });
   picker = await vite.ssrLoadModule("/src/components/releasePicker.ts");
   identify = await vite.ssrLoadModule("/src/views/identifyView.ts");
+  unitView = await vite.ssrLoadModule("/src/views/unitView.ts");
   ({ backendText } = await vite.ssrLoadModule("/src/backendText.ts"));
   ({ setLang } = await vite.ssrLoadModule("/src/i18n.ts"));
 });
@@ -138,6 +140,53 @@ test("the identify page says that iDrive 5 or 6 is needed", () => {
   const banner = container.all().find((e) => e.className === "banner banner-danger");
   assert.ok(banner.textContent.includes("not supported"));
   assert.ok(banner.textContent.includes(EVO_IDRIVE4));
+});
+
+/** A device on the cable, seen by a search through a gateway. */
+const device = (ip, source, port22, port31) => ({
+  ip, source, gateway_ip: "169.254.30.1", vin: null, svk_swfl: [],
+  ssh_ports_open: [[22, port22], [31, port31]].filter(([, state]) => state === "ssh").map(([port]) => port),
+  ports: [{ port: 22, state: port22 }, { port: 31, state: port31 }],
+});
+const GATEWAY = device("169.254.30.1", "HSFZ Gateway", "refused", "refused");
+
+const NAV = { onIdentify() {}, onOpenGuide() {}, onOpenSshHelp() {}, onOpenUnit() {} };
+
+test("both pages tell where the way to the head unit ends", () => {
+  setLang("en");
+  const closed = device("169.254.199.99", "Default ENET", "refused", "not_ssh");
+  const cases = [
+    [{ state: "no_adapter", units: [] }, "No cable connection to a car was found", []],
+    [{ state: "no_answer", units: [] }, "the car did not answer", []],
+    [{ state: "gateway_only", units: [GATEWAY] }, "But the head unit did not answer", []],
+    [{ state: "ssh_closed", units: [GATEWAY, closed] }, "It may be your head unit or another device", ["169.254.199.99"]],
+  ];
+  for (const [discovery, says, offered] of cases) {
+    const identifyPage = new FakeElement("div");
+    const state = { ...identify.createIdentifyViewState(), discovery };
+    identify.renderIdentifyView(identifyPage, state, NAV, () => {});
+    const unitPage = new FakeElement("div");
+    const unit = { ...unitView.createUnitViewState("nbt", "one"), discovery };
+    unitView.renderUnitView(unitPage, unit, [], NAV, () => {});
+    for (const page of [identifyPage, unitPage]) {
+      const banners = page.all().filter((e) => e.className === "banner banner-warn" && e.textContent.includes(says));
+      assert.equal(banners.length, 1, discovery.state);
+      for (const u of discovery.units) assert.ok(page.textContent.includes(u.ip), u.ip);
+    }
+    const rows = unitPage.all().filter((e) => e.className?.split(" ").includes("list-row"));
+    const selectable = rows.filter((r) => r.all().some((e) => e.tag === "button"));
+    assert.deepEqual(selectable.map((r) => r.all().find((e) => e.className === "list-row-title mono").textContent), offered);
+  }
+});
+
+test("a found head unit counts, its gateway does not", () => {
+  setLang("en");
+  const ready = device("169.254.199.99", "ARP Neighbor", "refused", "ssh");
+  const page = new FakeElement("div");
+  const state = { ...unitView.createUnitViewState("nbt", "one"), discovery: { state: "ready", units: [GATEWAY, ready] } };
+  unitView.renderUnitView(page, state, [], NAV, () => {});
+  assert.ok(page.textContent.includes("1 device(s) answered with SSH"));
+  assert.ok(page.textContent.includes("Port 22: closed • Port 31: SSH answers"));
 });
 
 test("head unit messages reach Turkish users in Turkish", () => {
