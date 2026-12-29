@@ -71,6 +71,10 @@ const SMALL_PIECE: usize = 64 * 1024;
 const NOT_FOUND: i32 = 127;
 /// Start of the errors that already say what a lost link in the upload means.
 const UPLOAD_STOPPED: &str = "The upload did not finish:";
+const START_AGAIN: &str = "Start the installation again: it sends only the missing files.";
+/// After a loss, `Operation::start` refuses the next installation for that long.
+const START_LATER: &str =
+    "Keep the ignition on for 5 minutes, then start the installation again: it sends only the missing files.";
 
 /// How long the services take to stop.
 const STOPPING: Duration = Duration::from_secs(if cfg!(test) { 0 } else { 3 });
@@ -644,14 +648,41 @@ async fn remove_stale_slot_files(
 /// A file that waits in `UPDATE_DIR`: its path there, its mode and its content.
 type StagedFile = (String, String, Vec<u8>);
 
+/// The path of a staged file and of the folders above it, inside `UPDATE_DIR`.
+fn with_folders(rel: &str) -> impl Iterator<Item = &str> {
+    std::iter::successors(Some(rel), |path| path.rsplit_once('/').map(|(folder, _)| folder))
+}
+
+/// The staged files and their folders that are in `UPDATE_DIR` and are no links. The unit has to name each of
+/// them, so a cut answer leaves some out. Nothing is named if `UPDATE_DIR` itself is a link.
+async fn no_links(session: &SshSession, staged: &[StagedFile]) -> Result<BTreeSet<String>, String> {
+    let names: BTreeSet<&str> = staged.iter().flat_map(|(rel, ..)| with_folders(rel)).collect();
+    let mut found = BTreeSet::new();
+    for some in names.into_iter().collect::<Vec<_>>().chunks(60) {
+        for name in some {
+            quote_nbt_path(&format!("{UPDATE_DIR}/{name}"))?;
+        }
+        let command = format!(
+            "[ ! -h '{UPDATE_DIR}' ] && cd '{UPDATE_DIR}' 2>/dev/null && for n in '{}'; do \
+             if [ ! -h \"$n\" ] && [ -e \"$n\" ]; then echo \"$n\"; fi; done",
+            some.join("' '")
+        );
+        let out = session.exec(&command, Duration::from_secs(20)).await?;
+        found.extend(out.stdout.lines().map(String::from));
+    }
+    Ok(found)
+}
+
 /// The numbers of the staged files that are complete on the unit. `None` if the unit has no `cksum`. Only the
-/// content counts, so files of another version are never taken for these.
+/// content counts, so files of another version are never taken for these. Neither is a link, whatever it leads
+/// to: `cksum` reads that file and `chmod` would change it.
 async fn complete_on_unit(session: &SshSession, staged: &[StagedFile]) -> Result<Option<BTreeSet<usize>>, String> {
     let path = |rel: &str| format!("{UPDATE_DIR}/{rel}");
     let paths: Vec<String> = staged.iter().map(|(rel, ..)| path(rel)).collect();
     let Some(sums) = remote_cksums(session, &paths).await? else { return Ok(None) };
+    let own = no_links(session, staged).await?;
     let complete = |(_, (rel, _, data)): &(usize, &StagedFile)| {
-        sums.get(&path(rel)) == Some(&(posix_cksum(data), data.len()))
+        sums.get(&path(rel)) == Some(&(posix_cksum(data), data.len())) && with_folders(rel).all(|p| own.contains(p))
     };
     Ok(Some(staged.iter().enumerate().filter(complete).map(|(n, _)| n).collect()))
 }
@@ -661,7 +692,8 @@ async fn complete_on_unit(session: &SshSession, staged: &[StagedFile]) -> Result
 fn clear_staging(staged: &[StagedFile], complete: &BTreeSet<usize>) -> Result<Vec<String>, String> {
     if complete.is_empty() {
         return Ok(vec![format!(
-            "chmod 700 '{RT_DIR}'; rm -f '{UPDATE_DIR}/request' && rm -rf '{UPDATE_DIR}' && mkdir -p '{UPDATE_DIR}'"
+            "chmod 700 '{RT_DIR}'; [ ! -h '{UPDATE_DIR}' ] || rm -f '{UPDATE_DIR}'; \
+             rm -f '{UPDATE_DIR}/request' && rm -rf '{UPDATE_DIR}' && mkdir -p '{UPDATE_DIR}'"
         )]);
     }
     // Every folder of the package with the names that stay in it.
@@ -694,8 +726,7 @@ fn clear_staging(staged: &[StagedFile], complete: &BTreeSet<usize>) -> Result<Ve
     let inside = format!("cd '{UPDATE_DIR}' &&");
     let mut commands = vec![
         format!(
-            "chmod 700 '{RT_DIR}'; [ ! -h '{UPDATE_DIR}' ] || rm -f '{UPDATE_DIR}'; \
-             rm -f '{UPDATE_DIR}/request' && [ ! -e '{UPDATE_DIR}/request' ]"
+            "chmod 700 '{RT_DIR}'; rm -f '{UPDATE_DIR}/request' && [ ! -e '{UPDATE_DIR}/request' ]"
         ),
         // Something else in the place of a folder, such as a link to another place. `.` sorts first.
         format!(
@@ -718,14 +749,24 @@ fn clear_staging(staged: &[StagedFile], complete: &BTreeSet<usize>) -> Result<Ve
 }
 
 /// One try to bring the whole package to `UPDATE_DIR`. What is complete there stays, the rest is sent.
-async fn upload_staged(session: &SshSession, staged: &[StagedFile], again: bool, logger: &Logger) -> Result<(), String> {
+/// `space_is_enough`: an earlier try has found that out. It is not asked again then, because the half file of
+/// that try still takes some of the space. `next`: what to do if files are missing at the end.
+async fn upload_staged(
+    session: &SshSession,
+    staged: &[StagedFile],
+    again: bool,
+    space_is_enough: &mut bool,
+    next: &str,
+    logger: &Logger,
+) -> Result<(), String> {
     let complete = complete_on_unit(session, staged).await?.unwrap_or_default();
-    if !again {
+    if !*space_is_enough {
         let bytes = |n: usize| staged[n].2.len() as u64;
         let total: u64 = (0..staged.len()).map(bytes).sum();
         let there: u64 = complete.iter().copied().map(bytes).sum();
         // The unit copies the staged files into the slot, so both copies must fit for a moment.
         check_nbt_free_space(session, total * 2 - there, logger).await?;
+        *space_is_enough = true;
     }
     if !complete.is_empty() {
         logger.info(
@@ -751,8 +792,7 @@ async fn upload_staged(session: &SshSession, staged: &[StagedFile], again: bool,
     // single upload has to do.
     match complete_on_unit(session, staged).await? {
         Some(complete) if complete.len() < staged.len() => Err(format!(
-            "{UPLOAD_STOPPED} {} of {} files are not complete on the head unit. Nothing was installed. \
-             Start the installation again: it sends only the missing files.",
+            "{UPLOAD_STOPPED} {} of {} files are not complete on the head unit. Nothing was installed. {next}",
             staged.len() - complete.len(),
             staged.len()
         )),
@@ -772,8 +812,8 @@ async fn same_unit_again(auth: &SshAuth, host_key: &str, wait: Duration, logger:
             Ok(Err(NoTarget::WrongUnit(error))) => {
                 return Err(format!(
                     "{UPLOAD_STOPPED} after the connection was lost, another head unit answered ({error}). \
-                     Nothing was written to that one, and nothing was installed. Connect the right head unit, \
-                     then start the installation again."
+                     Nothing was written to that one, and nothing was installed. Connect the right head unit \
+                     and keep its ignition on for 5 minutes, then start the installation again."
                 ))
             }
             Ok(Err(NoTarget::NoAnswer(error))) => error,
@@ -789,8 +829,7 @@ async fn same_unit_again(auth: &SshAuth, host_key: &str, wait: Duration, logger:
 fn connection_lost(error: &str) -> String {
     format!(
         "{UPLOAD_STOPPED} this app lost contact with the head unit ({error}). Nothing was installed: the head unit \
-         ignores an incomplete upload. Keep the ignition on for 5 minutes, then start the installation again: it \
-         sends only the missing files."
+         ignores an incomplete upload. {START_LATER}"
     )
 }
 
@@ -810,7 +849,12 @@ async fn install_staged(
 ) -> Result<usize, String> {
     let staged = staged_entries(version, files)?;
     let mut lost = 0;
-    while let Err(error) = upload_staged(session, &staged, lost > 0, logger).await {
+    let mut space_is_enough = false;
+    loop {
+        let next = if work.lost() { START_LATER } else { START_AGAIN };
+        let Err(error) = upload_staged(session, &staged, lost > 0, &mut space_is_enough, next, logger).await else {
+            break;
+        };
         // Anything else would only fail again.
         if !session.is_lost() {
             return Err(error);
@@ -1853,6 +1897,10 @@ pub(crate) mod tests {
                     c if c.starts_with("uname -s") => done(0, &format!("{GOOD_UNIT}OURS\nIDI_ANSWER_END\n")),
                     c if c.starts_with("df ") => done(0, "/dev/x 9000000 0 9000000 0% /var/opt/hmi\n"),
                     c if c.starts_with("ls ") => done(0, "boot.sh\nold_tool\n"),
+                    // Nothing there is a link.
+                    c if c.contains("; do if [ ! -h ") => {
+                        done(0, &c.split('\'').skip(5).step_by(2).map(|name| format!("{name}\n")).collect::<String>())
+                    }
                     c if c.starts_with("test -f") => done((operation != "request removal") as u32, ""),
                     c if c.starts_with("cksum ") => {
                         done(0, &sum_of(c.trim_end_matches('\'')).unwrap_or(staged))
@@ -1998,6 +2046,10 @@ pub(crate) mod tests {
         uploaded: usize,
     }
 
+    /// What `df` says, unless the unit has another answer in its file `df`.
+    #[cfg(unix)]
+    const LOTS_OF_SPACE: &str = "/dev/x 9000000 0 9000000 0% /var/opt/hmi\n";
+
     const NBT_PROBE: &str = "QNX hu 6.5.0 x86pc x86\n---MARKER---\nHAS_INTEL\nHAS_NBT_RW\nIDI_ANSWER_END\n";
 
     /// Runs the real installation. A folder of this computer stands for the unit and its shell runs every
@@ -2027,7 +2079,7 @@ pub(crate) mod tests {
                     _ if cut == Some(Cut::NeverArrives) => vec![],
                     c if c.starts_with("uname -a") => done(0, &probe(connections(&there) - 1)),
                     c if c.starts_with("uname -s") => done(0, &format!("{GOOD_UNIT}IDI_ANSWER_END\n")),
-                    c if c.starts_with("df ") => done(0, "/dev/x 9000000 0 9000000 0% /var/opt/hmi\n"),
+                    c if c.starts_with("df ") => done(0, &fs::read_to_string(unit.0.join("df")).unwrap_or(LOTS_OF_SPACE.into())),
                     c => unit.run_with(c, input),
                 };
                 if cut.is_some() { vec![Step::Disconnect] } else { steps }
@@ -2044,6 +2096,10 @@ pub(crate) mod tests {
             install_nbt(&own, &params, "nbt_valinet", archive, &logger).await
         });
         let _ = fs::remove_dir_all(&logs);
+        // Whoever is told to start again must not be refused, and whoever has to wait must know it.
+        if let Err(error) = &result {
+            assert_eq!(error.contains(" for 5 minutes, "), Operation::start(UnitFamily::Nbt).is_err(), "{error}");
+        }
         let commands = commands.lock().unwrap().clone();
         let uploaded = *seen.uploaded_bytes.lock().unwrap();
         Installed { result, connections: connections(&commands), commands, uploaded }
@@ -2260,21 +2316,115 @@ pub(crate) mod tests {
     #[test]
     fn a_file_that_disappears_during_the_upload_stops_the_installation() {
         let (archive, _) = staged_package();
-        let unit = Arc::new(FakeUnit::new("disappears"));
-        let staging = staging_of(&unit);
-        with_own_work(OwnWork::NONE, || {
-            let folder = staging.clone();
-            let done = install_with_cut(&unit, &archive, move |_, c| {
-                // Something else on the unit deletes a file that was checked before.
-                if c.contains("cat >") && c.contains("/slot/version.tmp") {
-                    fs::remove_file(folder.join("slot/boot.sh")).unwrap();
-                }
-                None
+        for (lost, next) in [(false, START_AGAIN), (true, START_LATER)] {
+            let unit = Arc::new(FakeUnit::new("disappears"));
+            let staging = staging_of(&unit);
+            with_own_work(OwnWork::NONE, || {
+                let folder = staging.clone();
+                let cut = std::sync::atomic::AtomicBool::new(!lost);
+                let done = install_with_cut(&unit, &archive, move |_, c| {
+                    if !c.contains("cat >") {
+                        return None;
+                    }
+                    if c.contains("/slot/big.tmp") && !cut.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                        return Some(Cut::HalfArrives);
+                    }
+                    // Something else on the unit deletes a file that was checked before.
+                    if c.contains("/slot/version.tmp") {
+                        fs::remove_file(folder.join("slot/boot.sh")).unwrap();
+                    }
+                    None
+                });
+                assert_eq!(done.connections, 1 + lost as usize);
+                let error = done.result.unwrap_err();
+                let expected = "The upload did not finish: 1 of 6 files are not complete on the head unit. Nothing was installed.";
+                assert_eq!(error, format!("{expected} {next}"));
+                assert!(!staging.join("request").exists() && !done.commands.iter().any(|c| c.contains("plugin.new")));
             });
-            let error = done.result.unwrap_err();
-            assert!(error.starts_with("The upload did not finish: 1 of 6 files are not complete"), "{error}");
-            assert!(!staging.join("request").exists() && !done.commands.iter().any(|c| c.contains("plugin.new")));
+        }
+        let _ = fs::remove_file(&archive);
+    }
+
+    /// The upload fills the unit up, so no try may start before the space is known.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_lost_before_the_check_of_the_space_does_not_skip_it() {
+        let (archive, package) = staged_package();
+        let unit = Arc::new(FakeUnit::new("space"));
+        unit.write("/df", LOTS_OF_SPACE);
+        let commands = with_own_work(OwnWork::NONE, || install_with_cut(&unit, &archive, |_, _| None)).commands;
+        let checked = commands.iter().position(|c| c.starts_with("df ")).unwrap();
+        for n in upload_commands(&commands).start..=checked {
+            for cut in [Cut::NeverArrives, Cut::ResultIsLost] {
+                let unit = Arc::new(FakeUnit::new("space"));
+                unit.write("/df", "/dev/x 9000000 8999000 1000 99% /var/opt/hmi\n");
+                with_own_work(OwnWork::NONE, || {
+                    let done = install_with_cut(&unit, &archive, move |at, _| (at == n).then_some(cut));
+                    let error = done.result.unwrap_err();
+                    assert!(error.contains("Insufficient space on NBT HMI partition: 0 MB free"), "{n} {cut:?}: {error}");
+                    assert_eq!(done.connections, 2);
+                    assert!(!done.commands.iter().any(|c| c.contains("cat >")) && !staging_of(&unit).exists());
+                });
+            }
+        }
+
+        // It was enough. The half file of the first try takes some of it, which is no reason to stop.
+        let unit = Arc::new(FakeUnit::new("space"));
+        with_own_work(OwnWork::NONE, || {
+            let there = unit.clone();
+            let cut = std::sync::atomic::AtomicBool::new(false);
+            let done = install_with_cut(&unit, &archive, move |_, c| {
+                let first = c.contains("/slot/big.tmp") && !cut.swap(true, std::sync::atomic::Ordering::Relaxed);
+                first.then(|| {
+                    there.write("/df", "/dev/x 9000000 8999000 1000 99% /var/opt/hmi\n");
+                    Cut::HalfArrives
+                })
+            });
+            assert!(done.result.unwrap().success && done.connections == 2);
         });
+        assert_waits(&unit, &package, "after the check");
+        let _ = fs::remove_file(&archive);
+    }
+
+    /// A link can lead to a file with the right content, which belongs to somebody else.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_never_counts_as_a_staged_file() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let (archive, package) = staged_package();
+        // The place of a file, of a folder of the package and of the whole staging folder.
+        for link in ["slot/boot.sh", "slot", ""] {
+            let unit = Arc::new(FakeUnit::new("link"));
+            let staging = staging_of(&unit);
+            let elsewhere = unit.0.join("fs/sda0/elsewhere");
+            for (rel, _, data) in &package {
+                for folder in [&staging, &elsewhere] {
+                    let path = folder.join(rel);
+                    fs::create_dir_all(path.parent().unwrap()).unwrap();
+                    fs::write(&path, data).unwrap();
+                    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+                }
+            }
+            fs::write(elsewhere.join("request"), "not ours").unwrap();
+            let (place, target) = if link.is_empty() {
+                (staging.clone(), elsewhere.clone())
+            } else {
+                (staging.join(link), elsewhere.join(link))
+            };
+            if place.is_dir() { fs::remove_dir_all(&place).unwrap() } else { fs::remove_file(&place).unwrap() }
+            symlink(&target, &place).unwrap();
+            let before = files_below(&elsewhere);
+            with_own_work(OwnWork::NONE, || {
+                let done = install_with_cut(&unit, &archive, |_, _| None);
+                assert!(done.result.unwrap().success, "{link}");
+                let sent = |rel: &str| done.commands.iter().any(|c| c.contains("cat >") && c.contains(&format!("{UPDATE_DIR}/{rel}.tmp'")));
+                assert!(sent("slot/boot.sh"), "{link}");
+                assert_eq!(sent("rt/wifi-firmware/a.bin"), link.is_empty(), "{link}");
+            });
+            assert_waits(&unit, &package, link);
+            assert!(!place.is_symlink(), "{link}");
+            assert!(files_below(&elsewhere) == before, "{link}: the other place was changed");
+        }
         let _ = fs::remove_file(&archive);
     }
 
