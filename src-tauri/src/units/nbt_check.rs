@@ -213,17 +213,41 @@ fn processes_script() -> String {
     format!("{PARTS}part processes pidin ar\necho {ANSWER_END}")
 }
 
+/// What the check looks for in the log of a phone. No line holds two of them.
+const PHONE_LINES: [&str; 9] = [
+    "step: ",
+    "AA_STEP ",
+    "lockdown: no answer",
+    "Protocol refused",
+    "usb: no CarPlay configuration",
+    USB_BROKE_OFF[0],
+    USB_BROKE_OFF[1],
+    USB_BROKE_OFF[2],
+    LOG_WAS_CUT,
+];
+
+const USB_BROKE_OFF: [&str; 3] =
+    ["usb: the iPhone was unplugged", "usb: the iPhone kept re-connecting", "usb: the iPhone did not stay connected"];
+
+/// When the RAM disk is full, the service takes the middle out of a long log and leaves this line there.
+const LOG_WAS_CUT: &str = "KB cut out here";
+
 /// The newest log of a phone and the USB errors of the unit. Only the lines that are used below, so names of
 /// phones and networks mostly stay on the unit.
+///
+/// One log is one connection. "ready" comes once, with the first picture, and thousands of lines can follow on a
+/// long drive. So `sed` reads the whole file in one pass: that keeps the order, prints each line once, and its exit
+/// code says whether the file could be read.
 fn phone_script() -> String {
     format!(
         r#"{PARTS}phone() {{ F=`ls -t '{NATIVE_DIR}'/carplay-*.log '{NATIVE_DIR}'/capture-*.log '{RT_DIR}'/logs/carplay-*.log '{RT_DIR}'/logs/capture-*.log 2>/dev/null | sed 1q`
 if test -z "$F"; then test "`ls -d / | sed 1q`" = / && echo IDI_NO_LOG; return; fi
-echo "$F"; tail -400 "$F" | sed -n -e '/step: /p' -e '/AA_STEP /p' -e '/lockdown: no answer/p' -e '/usb: /p' -e '/Protocol refused/p'; }}
+echo "$F"; sed -n {lines} "$F"; }}
 slog() {{ sloginfo | sed -n -e 1p -e '/Error on Control Transfer/p' | tail -50; }}
 part phone phone
 part slog slog
-echo {ANSWER_END}"#
+echo {ANSWER_END}"#,
+        lines = PHONE_LINES.map(|text| format!("-e '/{text}/p'")).join(" ")
     )
 }
 
@@ -324,11 +348,17 @@ fn is_installed(answers: &Answers) -> Option<bool> {
 /// Which version the unit started and whether another one is installed.
 fn check_version(answers: &Answers, found: &mut Findings) {
     let has = |path: &str| answers.exists(path);
-    let srm_starts = answers.text("srm").is_some_and(|cfg| cfg.contains("libnbt_aa_guard.so"));
-    match (has(&loader()), has(SRM_GUARD)) {
-        (Some(true), _) => {}
-        (_, Some(true)) if srm_starts => {}
-        (Some(false), Some(_)) => found.problem("The part that iDrive loads at its start is missing.", INSTALL_AGAIN),
+    // Without the loader, srm.cfg can start the package. `None`: that file could not be read.
+    let srm_starts = match answers.part("srm") {
+        Part::Text(cfg) => Some(cfg.contains("libnbt_aa_guard.so")),
+        Part::Missing => Some(false),
+        Part::Failed(_) | Part::Unknown => None,
+    };
+    match (has(&loader()), has(SRM_GUARD), srm_starts) {
+        (Some(true), ..) | (_, Some(true), Some(true)) => {}
+        (Some(false), Some(false), _) | (Some(false), Some(true), Some(false)) => {
+            found.problem("The part that iDrive loads at its start is missing.", INSTALL_AGAIN);
+        }
         _ => found.unknown("whether the part that iDrive loads is there"),
     }
 
@@ -538,6 +568,10 @@ fn check_last_connection(answers: &Answers, found: &mut Findings) {
     if lines.lines().any(|l| (l.contains("step: ") || l.contains("AA_STEP ")) && l.trim_end().ends_with(" ready")) {
         return found.ok(if iphone { "The last iPhone connection worked." } else { "The last Android connection worked." });
     }
+    // The line with the picture can have been in the part that is gone.
+    if has(LOG_WAS_CUT) {
+        return found.unknown("the last connection of a phone");
+    }
     if iphone {
         if has("lockdown: no answer") {
             found.problem("The iPhone did not answer over the cable.", "Unlock the iPhone and plug it in again. If this stays, use another data cable.");
@@ -548,10 +582,7 @@ fn check_last_connection(answers: &Answers, found: &mut Findings) {
             );
         } else if last_step.ends_with("Tap Trust on the iPhone") {
             found.problem("The iPhone was waiting for Trust.", "Unlock the iPhone, plug it in again and tap Trust.");
-        } else if ["usb: the iPhone was unplugged", "usb: the iPhone kept re-connecting", "usb: the iPhone did not stay connected"]
-            .into_iter()
-            .any(has)
-        {
+        } else if USB_BROKE_OFF.into_iter().any(has) {
             found.problem(
                 "The connection to the iPhone broke off before the picture came.",
                 "Use a short, good data cable straight in the USB port of the car, and clean the port of the iPhone. If this stays, tick \"Limit supplied power for connected device\" under Settings > Connections > Wired.",
@@ -968,10 +999,36 @@ pub(super) mod tests {
         // An unplugged phone after a picture is no error, and two USB errors are not many.
         let log = "/x/carplay-1.log\n1.0 step: ready\n9.0 usb: the iPhone was unplugged";
         assert_eq!(with(&[("phone", log), ("slog", "Time\nError on Control Transfer\nError on Control Transfer")]).0, CheckState::Ok);
+        // A long log lost its middle, and the line with the picture can have been there.
+        let cut = "/x/carplay-1.log\n1.0 step: Tap Trust on the iPhone\n=== 900 KB cut out here\n9.0 usb: the iPhone was unplugged";
+        let (state, _, items) = with(&[("phone", cut)]);
+        assert_eq!((state, problems(&items)), (CheckState::Unknown, vec![]));
+        assert_eq!(with(&[("phone", &cut.replace("9.0 ", "8.0 step: ready\n9.0 "))]).0, CheckState::Ok);
         assert!(with(&[("phone", "IDI_NO_LOG")]).2.iter().any(|i| i.text == "There is no log of a phone connection yet."));
         // The state file of a service that has ended is old.
         let (_, _, items) = with(&[("processes", "1 procnto"), ("lock", "none"), ("state", "state=several_devices")]);
         assert_eq!(problems(&items), ["The CarPlay / Android Auto service is not running."]);
+    }
+
+    /// srm.cfg can start the package without the loader, so a file that nobody could read proves nothing.
+    #[test]
+    fn an_unreadable_start_file_is_no_missing_part() {
+        const MISSING: &str = "The part that iDrive loads at its start is missing.";
+        const UNKNOWN: &str = "Could not check whether the part that iDrive loads is there.";
+        let loader = loader();
+        for (guard, srm, expected) in [
+            ("yes", "127", Some(UNKNOWN)),
+            ("yes", "LD_PRELOAD=/var/opt/sys/libnbt_aa_guard.so", None),
+            ("yes", "none", Some(MISSING)),
+            ("yes", "<other/>", Some(MISSING)),
+            // Without the guard there is nothing that the file could start.
+            ("no", "127", Some(MISSING)),
+        ] {
+            let (_, _, items) = with(&[(&loader, "no"), (SRM_GUARD, guard), ("srm", srm)]);
+            let found: Vec<_> = items.iter().filter(|i| [MISSING, UNKNOWN].contains(&i.text.as_str())).collect();
+            assert_eq!(found.first().map(|i| i.text.as_str()), expected, "{guard} {srm}");
+            assert!(found.iter().all(|i| (i.state == CheckState::Problem) == (i.text == MISSING)), "{found:?}");
+        }
     }
 
     #[test]
@@ -1115,6 +1172,33 @@ pub(super) mod tests {
 
         std::fs::remove_dir_all(unit.0.join("var/opt/hmi")).unwrap();
         assert_eq!(read(&unit).unwrap_err(), NO_HMI_DATA);
+    }
+
+    /// The line with the picture is the last step of a connection, and a drive writes thousands of lines after it.
+    #[cfg(unix)]
+    #[test]
+    fn a_long_drive_does_not_hide_that_the_connection_worked() {
+        let unit = FakeUnit::new("long");
+        let name = format!("{NATIVE_DIR}/carplay-1.log");
+        let start = "=== carplay-1.log, package 1.0\n1.0 step: CarPlay: starting\n2.0 step: Tap Trust on the iPhone\n";
+        let drive: String = (0..5000)
+            .map(|n| format!("{n}.0 screen: 300 frames (30.0/s)\n{n}.5 usb: pipe 85: a transfer ended, {n} bytes moved\n"))
+            .collect();
+        let last = |unit: &FakeUnit| read(unit).unwrap().items.into_iter().find(|i| i.text.contains("iPhone")).unwrap();
+
+        unit.write(&name, &format!("{start}3.0 step: ready\n{drive}9999.0 usb: the iPhone was unplugged\n"));
+        assert_eq!(last(&unit).text, "The last iPhone connection worked.");
+        // The reason at the start of a long log counts too, and so does its order.
+        unit.write(&name, &format!("{start}{drive}"));
+        assert_eq!(last(&unit).text, "The iPhone was waiting for Trust.");
+        unit.write(&name, &format!("{start}{drive}9999.0 step: CarPlay: securing the connection\n"));
+        assert_eq!(last(&unit).state, CheckState::Note);
+
+        // Only the lines that count leave the unit.
+        let Some(Step::Out(text)) = unit.run(&phone_script()).into_iter().find(|s| matches!(s, Step::Out(_))) else {
+            panic!("no answer");
+        };
+        assert!(text.contains("Tap Trust") && !text.contains("frames") && !text.contains("bytes moved"), "{text}");
     }
 
     /// The commands of QNX are missing on this computer.
