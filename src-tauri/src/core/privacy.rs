@@ -263,13 +263,18 @@ impl Redactor {
     }
 }
 
-/// Writes a cleaned text or archive to the place the user chose. Never through a link, which would lead
-/// somewhere else than the user was shown, and leaves no half file behind.
+/// A link would lead somewhere else than the user was shown.
+pub fn refuse_link(path: &Path) -> Result<(), String> {
+    if std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return Err(format!("Refused saving logs through symlink: {}", path.display()));
+    }
+    Ok(())
+}
+
+/// Writes a cleaned text or archive to the place the user chose, and leaves no half file behind.
 pub fn write_shared_file(path: &Path, content: &[u8]) -> Result<(), String> {
     let shown = path.display();
-    if std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink()) {
-        return Err(format!("Refused saving logs through symlink: {shown}"));
-    }
+    refuse_link(path)?;
     let failed = |e: std::io::Error| format!("Failed to save logs to {shown}: {e}");
     let mut file = std::fs::File::create(path).map_err(failed)?;
     if let Err(e) = file.write_all(content).and_then(|()| file.sync_all()) {

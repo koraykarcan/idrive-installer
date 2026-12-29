@@ -123,9 +123,75 @@ test("a failed check shows its reason and no old result", async () => {
   assert.ok(render(state).some((e) => e.textContent === state.checkError && e.className === "banner banner-danger"));
 });
 
-test("only the NBT has a check", () => {
-  for (const unit of ["entrynav2", "nbtevo"]) {
-    assert.ok(!render(view.createUnitViewState(unit, "")).some((e) => e.textContent === t("checkBtn")), unit);
+test("only the NBT has a check, and all have logs", () => {
+  for (const [unit, hasCheck] of [["nbt", true], ["entrynav2", false], ["nbtevo", false]]) {
+    const elements = render(view.createUnitViewState(unit, ""));
+    assert.equal(elements.some((e) => e.textContent === t("checkBtn")), hasCheck, unit);
+    assert.ok(elements.some((e) => e.textContent === t("unitLogsBtn")), unit);
+    assert.ok(elements.some((e) => e.textContent === t("unitLogsHint")), unit);
+  }
+});
+
+test("saved logs show what is missing, and a closed window saves nothing", async () => {
+  const state = view.createUnitViewState("nbtevo", "");
+  let picked = "/x/logs.zip";
+  let saved = { complete: true, message: "Logs of the head unit saved (files: 5): /x/logs.zip", missing: [], host_key_fingerprint: "SHA256:abc" };
+  answer = (command, args) => {
+    if (command === "plugin:dialog|save") {
+      assert.match(args.options.defaultPath, /^idrive-nbtevo-logs-[\dT-]+\.zip$/);
+      return picked;
+    }
+    assert.equal(command, "save_unit_logs_cmd");
+    assert.deepEqual([args.unit, args.path], ["nbtevo", "/x/logs.zip"]);
+    return saved;
+  };
+  const save = () =>
+    new Promise((resolve) => {
+      let started = false;
+      const rerender = () => {
+        if (state.busyAction === "logs") started = true;
+        else if (started) resolve();
+      };
+      render(state, rerender).find((e) => e.textContent === t("unitLogsBtn")).dispatchEvent(new Event("click"));
+    });
+
+  await save();
+  assert.ok(render(state).some((e) => e.className === "banner banner-success" && e.children[0]?.textContent === saved.message));
+  assert.ok(render(state).some((e) => e.textContent === t("unitLogsLook")));
+
+  saved = {
+    ...saved,
+    complete: false,
+    message: "Only a part of the logs was saved (files: 1, missing: 1): /x/logs.zip",
+    missing: [{ name: "/dev/shmem/nbt-aad.log", reason: "could not be read (exit 1)" }],
+  };
+  await save();
+  const elements = render(state);
+  assert.ok(elements.some((e) => e.className === "banner banner-warn" && e.children[0]?.textContent === saved.message));
+  assert.ok(!elements.some((e) => e.className === "banner banner-success"));
+  assert.ok(elements.some((e) => e.textContent.endsWith("\n/dev/shmem/nbt-aad.log: could not be read (exit 1)")));
+
+  picked = null;
+  const before = asked.length;
+  render(state, () => assert.fail("nothing to show")).find((e) => e.textContent === t("unitLogsBtn")).dispatchEvent(new Event("click"));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(asked.slice(before).map(([command]) => command), ["plugin:dialog|save"]);
+});
+
+test("every text about the logs of a head unit has a Turkish translation", () => {
+  const code = readFileSync("src-tauri/src/units/unit_logs.rs", "utf8").split("#[cfg(test)]")[0];
+  const reasons = [...code.matchAll(/\bmiss\([^;]*?,\s*(?:format!\()?"([^"]+)"/g)].map((m) => m[1]);
+  assert.ok(reasons.length >= 10, reasons.join("\n"));
+  const texts = [...code.matchAll(/"((?:Logs of|Only a part|The head unit has|The logs of|Failed to build)[^"]*)"/g)].map((m) => m[1]);
+  assert.equal(texts.length, 6, texts.join("\n"));
+  setLang("tr");
+  try {
+    for (const text of [...reasons, ...texts, "a file with an unusual name"]) {
+      const english = text.replace(/\{[^}]*\}/g, "1");
+      assert.notEqual(backendText(english), english, `not translated: ${english}`);
+    }
+  } finally {
+    setLang("en");
   }
 });
 

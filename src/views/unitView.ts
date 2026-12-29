@@ -13,6 +13,7 @@ import {
   type NbtCheckReport,
   type OperationResult,
   type PackageCatalogItem,
+  type SavedUnitLogs,
   type SshConnectionParams,
   type UnitFamily,
   type UnitProbeResult,
@@ -68,12 +69,13 @@ export interface UnitViewState extends ReleasePickerState, UsbPickerState {
 
   // Step 4: Actions
   riskAccepted: boolean;
-  busyAction: "install" | "uninstall" | "reboot" | "usb" | "check" | null;
+  busyAction: "install" | "uninstall" | "reboot" | "usb" | "check" | "logs" | null;
   opResult: OperationResult | null;
   opError: string | null;
 
-  // Check of an installed package (NBT)
+  // Check of an installed package (NBT) and the logs of the head unit
   checkReport: NbtCheckReport | null;
+  savedLogs: SavedUnitLogs | null;
   checkError: string | null;
 }
 
@@ -152,6 +154,7 @@ export function createUnitViewState(
     opError: null,
 
     checkReport: null,
+    savedLogs: null,
     checkError: null,
   };
 }
@@ -990,26 +993,24 @@ export function renderUnitView(
 
   root.appendChild(step4);
 
-  if (state.unit === "nbt") {
-    root.appendChild(
-      renderCheckCard(state, {
-        params: () => {
-          state.tofuCandidateKey = null;
-          state.tofuErrorDetail = null;
-          return buildSshParams(state);
-        },
-        onHostKey: (fingerprint) => {
-          if (!state.expectedHostKey.trim()) state.expectedHostKey = fingerprint;
-        },
-        onError: (msg) => {
-          if (isHostKeyMismatchError(msg)) {
-            state.tofuErrorDetail = msg;
-            state.tofuCandidateKey = extractHostKeyFingerprint(msg);
-          }
-        },
-        rerender,
-      })
-    );
-  }
+  root.appendChild(
+    renderCheckCard(state, {
+      params: () => {
+        state.tofuCandidateKey = null;
+        state.tofuErrorDetail = null;
+        return buildSshParams(state);
+      },
+      onHostKey: (fingerprint) => {
+        if (!state.expectedHostKey.trim()) state.expectedHostKey = fingerprint;
+      },
+      onError: (msg) => {
+        if (isHostKeyMismatchError(msg)) {
+          state.tofuErrorDetail = msg;
+          state.tofuCandidateKey = extractHostKeyFingerprint(msg);
+        }
+      },
+      rerender,
+    })
+  );
   container.appendChild(root);
 }

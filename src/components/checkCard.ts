@@ -2,9 +2,12 @@ import {
   checkNbt,
   el,
   formatError,
+  pickSaveZipPath,
+  saveUnitLogs,
   type CheckItem,
   type CheckState,
   type NbtCheckReport,
+  type SavedUnitLogs,
   type SshConnectionParams,
 } from "../api";
 import { backendText } from "../backendText";
@@ -53,7 +56,34 @@ function renderReport(report: NbtCheckReport): HTMLElement {
   ]);
 }
 
-/** Reads the state of an installed package. Changes nothing on the head unit. */
+function renderSavedLogs(saved: SavedUnitLogs): HTMLElement {
+  const box = el("div", { className: saved.complete ? "banner banner-success" : "banner banner-warn" }, [
+    el("div", { className: "banner-title", text: backendText(saved.message) }),
+    el("div", { text: t("unitLogsLook") }),
+  ]);
+  if (saved.missing.length > 0) {
+    const lines = saved.missing.map((m) => `${backendText(m.name)}: ${backendText(m.reason)}`);
+    box.appendChild(el("div", { className: "notes-box", text: [t("unitLogsMissing"), ...lines].join("\n") }));
+  }
+  return box;
+}
+
+/** What to know about the logs of the packages for this head unit. */
+function logsHint(unit: UnitViewState["unit"]): string | null {
+  switch (unit) {
+    case "nbt":
+      return null;
+    case "nbtevo":
+      return t("unitLogsHintEvo");
+    case "entrynav2":
+      return t("unitLogsHintEntrynav2");
+  }
+}
+
+/**
+ * Finds out what is wrong with an installed package: the check of an NBT, and the logs of any head unit
+ * with SSH. Both change nothing on the head unit.
+ */
 export function renderCheckCard(
   state: UnitViewState,
   opts: {
@@ -63,28 +93,26 @@ export function renderCheckCard(
     rerender: () => void;
   }
 ): HTMLElement {
+  const hasCheck = state.unit === "nbt";
   const card = el("section", { className: "card" }, [
     el("div", { className: "card-header" }, [
-      el("h2", { className: "card-title", text: t("checkTitle") }),
+      el("h2", { className: "card-title", text: t(hasCheck ? "checkTitle" : "unitLogsTitle") }),
     ]),
-    el("div", { className: "field-hint", text: t("checkHint") }),
   ]);
+  if (hasCheck) card.appendChild(el("div", { className: "field-hint", text: t("checkHint") }));
+  card.appendChild(el("div", { className: "field-hint", text: t("unitLogsHint") }));
+  const hint = logsHint(state.unit);
+  if (hint) card.appendChild(el("div", { className: "field-hint", text: hint }));
 
-  const checkBtn = el("button", {
-    className: "btn btn-primary",
-    text: state.busyAction === "check" ? t("checking") : t("checkBtn"),
-    attrs: { type: "button" },
-  });
-  checkBtn.disabled = state.busyAction !== null;
-  checkBtn.addEventListener("click", async () => {
-    state.busyAction = "check";
+  /** Runs one of the two. Only one thing runs on a page at a time. */
+  const run = async (action: "check" | "logs", work: () => Promise<{ host_key_fingerprint: string }>): Promise<void> => {
+    state.busyAction = action;
     state.checkReport = null;
+    state.savedLogs = null;
     state.checkError = null;
     opts.rerender();
     try {
-      const report = await checkNbt(opts.params());
-      state.checkReport = report;
-      opts.onHostKey(report.host_key_fingerprint);
+      opts.onHostKey((await work()).host_key_fingerprint);
     } catch (err) {
       state.checkError = formatError(err);
       opts.onError(state.checkError);
@@ -92,14 +120,52 @@ export function renderCheckCard(
       state.busyAction = null;
       opts.rerender();
     }
+  };
+
+  const buttons: HTMLElement[] = [];
+  if (hasCheck) {
+    const checkBtn = el("button", {
+      className: "btn btn-primary",
+      text: state.busyAction === "check" ? t("checking") : t("checkBtn"),
+      attrs: { type: "button" },
+    });
+    checkBtn.disabled = state.busyAction !== null;
+    checkBtn.addEventListener("click", () =>
+      run("check", async () => (state.checkReport = await checkNbt(opts.params())))
+    );
+    buttons.push(checkBtn);
+  }
+
+  const logsBtn = el("button", {
+    className: "btn",
+    text: state.busyAction === "logs" ? t("unitLogsSaving") : t("unitLogsBtn"),
+    attrs: { type: "button" },
   });
-  card.appendChild(el("div", { className: "btn-row" }, [checkBtn]));
+  logsBtn.disabled = state.busyAction !== null;
+  logsBtn.addEventListener("click", async () => {
+    let path: string | null;
+    try {
+      const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+      path = await pickSaveZipPath(`idrive-${state.unit}-logs-${stamp}.zip`);
+    } catch (err) {
+      state.checkError = formatError(err);
+      opts.rerender();
+      return;
+    }
+    // Something else may have started while the window was open.
+    if (!path || state.busyAction !== null) return;
+    const target = path;
+    await run("logs", async () => (state.savedLogs = await saveUnitLogs(opts.params(), state.unit, target)));
+  });
+  buttons.push(logsBtn);
+  card.appendChild(el("div", { className: "btn-row" }, buttons));
 
   if (state.checkError) {
     card.appendChild(
       el("div", { className: "banner banner-danger", text: backendText(state.checkError) })
     );
   }
+  if (state.savedLogs) card.appendChild(renderSavedLogs(state.savedLogs));
   if (state.checkReport) card.appendChild(renderReport(state.checkReport));
   return card;
 }

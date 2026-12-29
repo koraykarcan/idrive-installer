@@ -208,6 +208,19 @@ const translations = {
     checkStateUnknown: "Bilinmiyor",
     checkStateNote: "Bilgi",
 
+    // Logs of the head unit
+    unitLogsTitle: "Sorun mu var? Kayıtları kaydet",
+    unitLogsHint:
+      "Uygulama ünitenin kayıtlarını bu bilgisayara zip dosyası olarak kaydeder. Kimseye göndermez, ünitede hiçbir şey değiştirmez. Tanıdığı kişisel verileri siler (şasi numarası, telefon adları, numaralar, adresler, parolalar). Paylaşmadan önce zip dosyasına yine de bakın.",
+    unitLogsHintEvo:
+      "Android Auto'da \"Save logs to USB\" veya \"Disable logging\" işaretliyse burada kaydı bulunmaz.",
+    unitLogsHintEntrynav2:
+      "Android Auto yalnızca kendi menüsünde \"Keep logs\" işaretliyken kayıt tutar.",
+    unitLogsBtn: "Ünite Kayıtlarını Kaydet",
+    unitLogsSaving: "Kayıtlar okunuyor...",
+    unitLogsLook: "Paylaşmadan önce zip dosyasına bakın.",
+    unitLogsMissing: "Zip dosyasında olmayanlar:",
+
     // USB Picker
     usbTitle: "USB Bellek Seçimi",
     usbRefreshBtn: "USB Sürücüleri Yenile",
@@ -518,6 +531,18 @@ const translations = {
     checkStateProblem: "Problem",
     checkStateUnknown: "Not known",
     checkStateNote: "Info",
+
+    // Logs of the head unit
+    unitLogsTitle: "Something wrong? Save the logs",
+    unitLogsHint:
+      "The app saves the logs of the head unit as a zip file on this computer. It sends them to nobody and changes nothing on the head unit. It removes the personal data that it knows (VIN, phone names, numbers, addresses, passwords). Still look through the zip file before you share it.",
+    unitLogsHintEvo:
+      "Android Auto has no logs here while \"Save logs to USB\" or \"Disable logging\" is ticked.",
+    unitLogsHintEntrynav2: "Android Auto keeps logs only while \"Keep logs\" is ticked in its menu.",
+    unitLogsBtn: "Save Head Unit Logs",
+    unitLogsSaving: "Reading the logs...",
+    unitLogsLook: "Look through the zip file before you share it.",
+    unitLogsMissing: "Not in the zip file:",
 
     // USB Picker
     usbTitle: "USB Drive Selection",

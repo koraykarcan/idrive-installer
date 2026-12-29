@@ -18,6 +18,7 @@ use crate::units::reboot::{restart_over_ssh, SshRestart, CIC_HAS_NO_SSH};
 use crate::units::ssh_unlock::{
     launch_bavarian_ssh_client, launch_xayanix_evo_ssh_unlocker, write_user_nbt_ssh_bin_to_usb,
 };
+use crate::units::unit_logs::{save_unit_logs, SavedUnitLogs};
 use crate::units::{identify_ssh_unit, probe_ssh_unit, OperationResult, SshConnectionParams, UnitProbeResult};
 use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
@@ -246,6 +247,18 @@ pub async fn check_nbt_cmd(
 async fn check_installed(params: &SshConnectionParams, logger: &Logger) -> Result<NbtCheckReport, String> {
     let operation = start_reading(UnitFamily::Nbt)?;
     check_nbt(&operation, params, logger).await
+}
+
+/// Saves the logs of a head unit in a zip on this computer. Changes nothing on the unit.
+#[tauri::command]
+pub async fn save_unit_logs_cmd(
+    params: SshConnectionParams,
+    unit: UnitFamily,
+    path: PathBuf,
+    state: State<'_, AppState>,
+) -> Result<SavedUnitLogs, String> {
+    let operation = start_reading(unit)?;
+    save_unit_logs(&operation, &params, unit, &path, &state.logger).await
 }
 
 /// Reading a head unit counts as an operation, see `Operation`. A unit that this app restarts would only give

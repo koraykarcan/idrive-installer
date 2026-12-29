@@ -133,6 +133,14 @@ export interface NbtCheckReport {
   host_key_fingerprint: string;
 }
 
+export interface SavedUnitLogs {
+  /** False: some logs are there but not in the archive, see `missing`. */
+  complete: boolean;
+  message: string;
+  missing: Array<{ name: string; reason: string }>;
+  host_key_fingerprint: string;
+}
+
 export interface CicStickReport {
   has_install_log: boolean;
   status_summary: string;
@@ -261,6 +269,15 @@ export function checkNbt(params: SshConnectionParams): Promise<NbtCheckReport> {
   return invoke<NbtCheckReport>("check_nbt_cmd", { params });
 }
 
+/** Read-only on the head unit. Writes a zip without personal data to `path` on this computer. */
+export function saveUnitLogs(
+  params: SshConnectionParams,
+  unit: UnitFamily,
+  path: string
+): Promise<SavedUnitLogs> {
+  return invoke<SavedUnitLogs>("save_unit_logs_cmd", { params, unit, path });
+}
+
 export function installSshPackage(
   params: SshConnectionParams,
   unit: UnitFamily,
@@ -379,6 +396,14 @@ export async function pickSaveLogPath(defaultName: string): Promise<string | nul
   const result = await save({
     defaultPath: defaultName,
     filters: [{ name: "Log Files", extensions: ["log", "txt"] }],
+  });
+  return typeof result === "string" ? result : null;
+}
+
+export async function pickSaveZipPath(defaultName: string): Promise<string | null> {
+  const result = await save({
+    defaultPath: defaultName,
+    filters: [{ name: "ZIP", extensions: ["zip"] }],
   });
   return typeof result === "string" ? result : null;
 }

@@ -40,7 +40,7 @@ const CPA_REQUIRED_PLUGIN_FILES: [&str; 3] = [
 ];
 
 // --- Head unit paths ---
-const HMI_VERSION: &str = "/opt/hmi/ID5/data/ro/version.txt";
+pub(super) const HMI_VERSION: &str = "/opt/hmi/ID5/data/ro/version.txt";
 const HMI_BIN: &str = "/opt/hmi/bin/zipped/HmiMain3D";
 const HMI_BIN_PLAIN: &str = "/opt/hmi/bin/HmiMain3D";
 const CONN_LIB: &str = "/opt/conn/lib/carplay/devctrl/libconn_carplay.so";
@@ -95,7 +95,7 @@ pub(crate) struct OmapTarget {
     /// Empty when directly on `hu-omap`, or `"on -f hu-omap "` when SSH is on `hu-jacinto`.
     on_prefix: String,
     /// Empty when directly on `hu-omap`, or `"/net/hu-omap"` when SSH is on `hu-jacinto`.
-    fs_prefix: String,
+    pub(super) fs_prefix: String,
 }
 
 impl OmapTarget {

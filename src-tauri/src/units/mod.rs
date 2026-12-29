@@ -7,6 +7,7 @@ pub mod nbtevo;
 pub mod own_work;
 pub mod reboot;
 pub mod ssh_unlock;
+pub mod unit_logs;
 
 use crate::core::ssh::{ExecOutput, SshAuth, SshSession};
 use crate::releases::catalog::UnitFamily;

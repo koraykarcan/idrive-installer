@@ -69,6 +69,26 @@ pub struct NbtCheckReport {
     pub host_key_fingerprint: String,
 }
 
+impl NbtCheckReport {
+    /// For the archive with the logs of the head unit.
+    pub(super) fn as_text(&self) -> String {
+        let mut out = format!("{}\n\n", self.summary);
+        for item in &self.items {
+            let state = match item.state {
+                CheckState::Ok => "OK     ",
+                CheckState::Problem => "PROBLEM",
+                CheckState::Unknown => "UNKNOWN",
+                CheckState::Note => "NOTE   ",
+            };
+            out.push_str(&format!("{state} {}\n", item.text));
+            if let Some(action) = &item.action {
+                out.push_str(&format!("        -> {action}\n"));
+            }
+        }
+        out
+    }
+}
+
 /// One part of the answer of the unit.
 #[derive(Debug, Clone, PartialEq)]
 enum Part {
