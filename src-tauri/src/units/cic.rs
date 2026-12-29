@@ -8,7 +8,9 @@
 //!   head-unit certificate and key.
 //! - `cic_carplay`: CPPlugin (`wdijahah/bmw-cic-mmi`).
 //!   Requires the user's own MFi identity (`MFI/certificate.p7b` + `MFI/identity.pk8`) in
-//!   install mode.
+//!   install mode. An update stick has neither the identity nor the car's settings on it: the
+//!   package's installer keeps the ones on the CIC (`CPL/install.sh`), which is checked in the
+//!   release before anything is written.
 
 use crate::core::archive::{extract_archive_from_path, sanitize_archive_path, ArchiveEntry};
 use crate::core::http::sha256_file;
@@ -52,6 +54,16 @@ pub struct CicStickReport {
 enum CicPackageKind {
     AndroidAuto,
     CarPlay,
+}
+
+/// What a stick is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CicStickMode {
+    Install,
+    /// CarPlay is on the CIC already and keeps its identity and settings.
+    Update,
+    Uninstall,
 }
 
 struct CicPluginSpec {
@@ -343,7 +355,78 @@ fn write_verified_under_mount(
     Ok(target)
 }
 
-/// Prepares a FAT32 USB stick for BMW CIC HIGH installation or removal.
+/// The settings a user makes for the car. The release ships its own values for them.
+const CARPLAY_SETTINGS: [&str; 3] = ["drive.txt", "name.txt", "buttons.txt"];
+
+/// The settings that the installer of this CarPlay release leaves alone on the CIC when the stick
+/// does not have them. An error if the release does not keep the identity or one of its settings:
+/// upstream documents this for every release so far, but the next one may work differently.
+fn settings_kept_by_update(payload: &[ArchiveEntry]) -> Result<Vec<String>, String> {
+    let file = |path: &str| payload.iter().find(|e| e.path.eq_ignore_ascii_case(path));
+    let script = file("CPL/install.sh")
+        .map(|e| String::from_utf8_lossy(&e.data).into_owned())
+        .unwrap_or_default();
+    let has = |line: &str| script.lines().any(|l| l.trim() == line);
+    // Copies the identity only when both files are on the stick, and otherwise only warns.
+    let keeps_identity = has(r#"if [ -f "$MFI/certificate.p7b" ] && [ -f "$MFI/identity.pk8" ]; then"#)
+        && has(r#"elif [ ! -f "$CDIR/mfi/identity.pk8" ]; then"#);
+    // "only ever set from the stick, never removed"
+    let kept: Vec<String> = script
+        .lines()
+        .find_map(|l| l.strip_prefix("CPL_SET_ONLY=\"")?.split('"').next())
+        .unwrap_or_default()
+        .split_whitespace()
+        // Not a setting of the car: it switches the logs on that this app reads later.
+        .filter(|name| *name != "logs.on")
+        .map(str::to_string)
+        .collect();
+    let keeps_settings = CARPLAY_SETTINGS.iter().all(|name| {
+        file(&format!("CPLSET/{name}")).is_none() || kept.iter().any(|k| k == name)
+    });
+    if !keeps_identity || !keeps_settings {
+        return Err(
+            "This CarPlay release does not show that it keeps the certificate files and settings on the CIC. \
+             Choose another release, or prepare an install stick with your certificate files. Nothing was written."
+                .into(),
+        );
+    }
+    Ok(kept)
+}
+
+/// Takes a file off the stick that the installer must not find. One that the release brings
+/// itself is deleted, the user's own gets another name. Returns that name.
+fn set_aside(
+    usb_root_canon: &Path,
+    rel_path: &str,
+    from_release: impl Fn(&[u8]) -> bool,
+) -> Result<Option<String>, String> {
+    let path = usb_root_canon.join(rel_path);
+    let Ok(meta) = fs::symlink_metadata(&path) else {
+        return Ok(None);
+    };
+    let failed = |e: std::io::Error| {
+        format!(
+            "Cannot take the old file {} off the stick: {e}. Delete it by hand and try again.",
+            path.display()
+        )
+    };
+    let parent = fs::canonicalize(path.parent().unwrap_or(usb_root_canon)).map_err(failed)?;
+    if !parent.starts_with(usb_root_canon) {
+        return Err(failed(std::io::Error::other("it is outside the USB stick")));
+    }
+    if meta.is_file() && from_release(&fs::read(&path).map_err(failed)?) {
+        fs::remove_file(&path).map_err(failed)?;
+        return Ok(None);
+    }
+    let free = (1..100)
+        .map(|n| format!("{rel_path}.old{n}"))
+        .find(|name| fs::symlink_metadata(usb_root_canon.join(name)).is_err())
+        .ok_or_else(|| failed(std::io::Error::other("too many old copies")))?;
+    fs::rename(&path, usb_root_canon.join(&free)).map_err(failed)?;
+    Ok(Some(free))
+}
+
+/// Prepares a FAT32 USB stick for BMW CIC HIGH installation, update or removal.
 ///
 /// Validates the archive structure and user credentials completely before writing any file
 /// to `usb_mount`. Never copies bundled third-party `AAHU.CRT` / `AAHU.KEY` or MFi files.
@@ -353,14 +436,19 @@ pub fn prepare_cic_usb(
     usb_mount: &Path,
     cert_path: Option<&Path>,
     key_path: Option<&Path>,
-    uninstall_mode: bool,
+    mode: CicStickMode,
     logger: &Logger,
 ) -> Result<OperationResult, String> {
     let spec = CicPluginSpec::from_package_id(package_id)?;
+    let uninstall_mode = mode == CicStickMode::Uninstall;
+    let update_mode = mode == CicStickMode::Update;
+    if update_mode && spec.kind != CicPackageKind::CarPlay {
+        return Err("Only CIC CarPlay can be updated without certificate files. Nothing was written.".into());
+    }
     logger.info(
         LOG_SOURCE,
         format!(
-            "Preparing {} USB stick (uninstall_mode={uninstall_mode}) from {}",
+            "Preparing {} USB stick (mode={mode:?}) from {}",
             spec.display_name,
             archive_path.display()
         ),
@@ -462,8 +550,14 @@ pub fn prepare_cic_usb(
         }
     }
 
+    let kept_settings = if update_mode {
+        settings_kept_by_update(&payload_entries)?
+    } else {
+        Vec::new()
+    };
+
     // Validate user credentials before touching the USB stick.
-    let user_creds = if uninstall_mode {
+    let user_creds = if uninstall_mode || update_mode {
         None
     } else {
         let pair = match spec.kind {
@@ -498,6 +592,24 @@ pub fn prepare_cic_usb(
                 }
             }
         }
+    }
+
+    // What the stick has here would replace the identity and the settings on the CIC.
+    let mut set_aside_files = Vec::new();
+    if update_mode {
+        for cred_rel in [spec.crt_rel, spec.key_rel] {
+            set_aside_files.extend(set_aside(&usb_root_canon, cred_rel, |_| false)?);
+        }
+        for name in &kept_settings {
+            let rel = format!("CPLSET/{name}");
+            let shipped = payload_entries.iter().find(|e| e.path.eq_ignore_ascii_case(&rel));
+            set_aside_files.extend(set_aside(&usb_root_canon, &rel, |old| {
+                shipped.is_some_and(|e| e.data == old)
+            })?);
+        }
+        payload_entries.retain(|e| {
+            !kept_settings.iter().any(|name| e.path.eq_ignore_ascii_case(&format!("CPLSET/{name}")))
+        });
     }
 
     // Write payload files and verify every file by reading it back.
@@ -538,7 +650,29 @@ pub fn prepare_cic_usb(
         );
     }
 
-    let message = if uninstall_mode && has_menu {
+    if update_mode {
+        details.push(format!(
+            "Not on the stick, so the CIC keeps its own: {}, {}, CPLSET: {}",
+            spec.crt_rel,
+            spec.key_rel,
+            kept_settings.join(", ")
+        ));
+        if !set_aside_files.is_empty() {
+            details.push(format!(
+                "Files of an earlier stick, renamed so that the CIC does not read them: {}",
+                set_aside_files.join(", ")
+            ));
+        }
+    }
+
+    let message = if update_mode {
+        format!(
+            "CIC CarPlay update stick is ready at {}. Safely eject it, wait for CIC to fully boot, plug it into the glovebox USB port{}, and wait for the automatic restart. \
+             The CIC keeps its certificate files and your settings. If CarPlay was never installed on this CIC, no iPhone will connect: then prepare an install stick.",
+            usb_mount.display(),
+            if has_menu { ", choose Update CarPlay with the iDrive knob" } else { "" }
+        )
+    } else if uninstall_mode && has_menu {
         format!(
             "CIC CarPlay USB stick is ready at {}. Safely eject it, wait for CIC to fully boot, plug it into the glovebox USB port, choose Uninstall CarPlay with the iDrive knob, and wait for the automatic restart.",
             usb_mount.display()
@@ -1313,7 +1447,7 @@ mod tests {
         fs::write(&archive, &zip_bytes).unwrap();
 
         // 1. Missing user cert/key must fail and write nothing to USB.
-        let err = prepare_cic_usb("cic_aa", &archive, &usb, None, None, false, &logger)
+        let err = prepare_cic_usb("cic_aa", &archive, &usb, None, None, CicStickMode::Install, &logger)
             .unwrap_err();
         assert!(err.contains("requires your own"));
         assert!(!usb.join("copie_scr.sh").exists());
@@ -1334,7 +1468,7 @@ mod tests {
             &usb,
             Some(&stolen_crt_path),
             Some(&stolen_key_path),
-            false,
+            CicStickMode::Install,
             &logger,
         )
         .unwrap_err();
@@ -1355,7 +1489,7 @@ mod tests {
             &usb,
             Some(&user_crt_path),
             Some(&user_key_path),
-            false,
+            CicStickMode::Install,
             &logger,
         )
         .unwrap();
@@ -1388,7 +1522,7 @@ mod tests {
         fs::write(&archive, &zip_bytes).unwrap();
 
         // 1. Missing MFi files must fail.
-        let err = prepare_cic_usb("cic_carplay", &archive, &usb, None, None, false, &logger)
+        let err = prepare_cic_usb("cic_carplay", &archive, &usb, None, None, CicStickMode::Install, &logger)
             .unwrap_err();
         assert!(err.contains("MFi"));
         assert!(!usb.join("copie_scr.sh").exists());
@@ -1420,7 +1554,7 @@ mod tests {
             &usb,
             Some(&cert_a_path),
             Some(&pem_key_path),
-            false,
+            CicStickMode::Install,
             &logger,
         )
         .unwrap_err();
@@ -1433,7 +1567,7 @@ mod tests {
             &usb,
             Some(&cert_a_path),
             Some(&key_b_path),
-            false,
+            CicStickMode::Install,
             &logger,
         )
         .unwrap_err();
@@ -1446,7 +1580,7 @@ mod tests {
             &usb,
             Some(&cert_a_path),
             Some(&key_a_path),
-            false,
+            CicStickMode::Install,
             &logger,
         )
         .unwrap();
@@ -1454,6 +1588,102 @@ mod tests {
         assert_eq!(fs::read(usb.join("MFI/certificate.p7b")).unwrap(), cert_a);
         assert_eq!(fs::read(usb.join("MFI/identity.pk8")).unwrap(), key_a);
         assert!(usb.join("CPL/CPPlugin.so").is_file());
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// The lines of upstream's `CPL/install.sh` (2026.12.16) that keep what is on the CIC.
+    const KEEPS: &str = r#"CPL_SET_ONLY="logs.on name.txt drive.txt buttons.txt"
+    if [ -f "$MFI/certificate.p7b" ] && [ -f "$MFI/identity.pk8" ]; then
+    elif [ ! -f "$CDIR/mfi/identity.pk8" ]; then
+"#;
+
+    #[test]
+    fn update_stick_leaves_identity_and_settings_on_the_cic() {
+        let base = temp_dir("update");
+        let logger = test_logger(&base);
+        let archive = base.join("cic_install.zip");
+        let files = |script: &str| {
+            make_stored_zip(&[
+                ("copie_scr.sh", b"x"),
+                ("CPL/CPPlugin.so", b"new"),
+                ("CPL/install.sh", script.as_bytes()),
+                ("INSTMENU/uninstall.sh", b"x"),
+                ("MFI/identity.pk8", b"somebody else's"),
+                ("CPLSET/drive.txt", b"0"),
+                ("CPLSET/name.txt", b"BMW"),
+                ("CPLSET/buttons.txt", b"default"),
+                ("CPLSET/logs.on", b""),
+                ("CPLSET/maxfps.txt", b"30"),
+            ])
+        };
+        let update = |usb: &Path| {
+            prepare_cic_usb("cic_carplay", &archive, usb, None, None, CicStickMode::Update, &logger)
+        };
+
+        // A stick that was used for the installation before.
+        let usb = base.join("usb");
+        for dir in ["MFI", "CPLSET", "CPL"] {
+            fs::create_dir_all(usb.join(dir)).unwrap();
+        }
+        for (name, data) in [
+            ("MFI/certificate.p7b", "own certificate"),
+            ("MFI/identity.pk8", "own key"),
+            ("CPLSET/drive.txt", "1"),
+            ("CPLSET/drive.txt.old1", "from the update before"),
+            ("CPLSET/name.txt", "BMW"),
+            ("CPL/CPPlugin.so", "old"),
+        ] {
+            fs::write(usb.join(name), data).unwrap();
+        }
+        fs::write(&archive, files(KEEPS)).unwrap();
+        let res = update(&usb).unwrap();
+        assert!(res.success && res.message.contains("choose Update CarPlay"), "{}", res.message);
+        let read = |name: &str| fs::read_to_string(usb.join(name)).ok();
+        for name in ["MFI/certificate.p7b", "MFI/identity.pk8"] {
+            assert_eq!(read(name), None, "{name}");
+        }
+        for name in CARPLAY_SETTINGS {
+            assert_eq!(read(&format!("CPLSET/{name}")), None, "{name}");
+        }
+        // Nothing of the user's is lost, and the value that every release has is not kept twice.
+        assert_eq!(read("MFI/identity.pk8.old1").unwrap(), "own key");
+        assert_eq!(read("MFI/certificate.p7b.old1").unwrap(), "own certificate");
+        assert_eq!(read("CPLSET/drive.txt.old1").unwrap(), "from the update before");
+        assert_eq!(read("CPLSET/drive.txt.old2").unwrap(), "1");
+        assert_eq!(read("CPLSET/name.txt.old1"), None);
+        assert!(res.details.iter().any(|d| d.contains("MFI/identity.pk8.old1")), "{:?}", res.details);
+        // The rest is a normal stick, without the identity that the archive brings.
+        assert_eq!(read("CPL/CPPlugin.so").unwrap(), "new");
+        assert_eq!(read("CPLSET/maxfps.txt").unwrap(), "30");
+        assert!(usb.join("CPLSET/logs.on").is_file());
+        for file in fs::read_dir(usb.join("MFI")).unwrap() {
+            assert!(!fs::read(file.unwrap().path()).unwrap().starts_with(b"somebody"));
+        }
+
+        // A release that does not keep them is refused before the stick is changed.
+        for script in [
+            String::new(),
+            KEEPS.replace("elif [ ! -f", "elif [ -f"),
+            KEEPS.replace(" drive.txt", ""),
+        ] {
+            fs::write(&archive, files(&script)).unwrap();
+            let usb = base.join("clean");
+            fs::create_dir_all(usb.join("MFI")).unwrap();
+            fs::write(usb.join("MFI/identity.pk8"), "own key").unwrap();
+            assert!(update(&usb).unwrap_err().contains("does not show that it keeps"), "{script}");
+            assert!(usb.join("MFI/identity.pk8").is_file() && !usb.join("copie_scr.sh").exists());
+        }
+
+        // Android Auto has no such update, and a first installation still needs the files.
+        fs::write(&archive, files(KEEPS)).unwrap();
+        let clean = base.join("clean");
+        let err = prepare_cic_usb("cic_aa", &archive, &clean, None, None, CicStickMode::Update, &logger)
+            .unwrap_err();
+        assert!(err.contains("Only CIC CarPlay"), "{err}");
+        let err = prepare_cic_usb("cic_carplay", &archive, &clean, None, None, CicStickMode::Install, &logger)
+            .unwrap_err();
+        assert!(err.contains("requires both files"), "{err}");
 
         let _ = fs::remove_dir_all(&base);
     }
@@ -1470,7 +1700,7 @@ mod tests {
             }
             let zip = base.join(format!("{label}.zip"));
             fs::write(&zip, make_stored_zip(files)).unwrap();
-            let res = prepare_cic_usb(package, &zip, &usb, None, None, true, &logger);
+            let res = prepare_cic_usb(package, &zip, &usb, None, None, CicStickMode::Uninstall, &logger);
             assert_eq!(res.is_ok(), usb.join("copie_scr.sh").exists());
             res.map(|r| r.message)
         };

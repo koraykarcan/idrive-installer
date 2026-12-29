@@ -214,7 +214,9 @@ const translations = {
     cicCertAaNote:
       "AAPlugin için üçüncü taraf paketlerdeki gömülü sertifikalar asla kopyalanmaz. Kurulum için kendi sertifika ve özel anahtar dosyalarınızı seçmeniz gerekir.",
     cicCertCpNote:
-      "CPPlugin (Apple CarPlay) için kendi MFi sertifika ve özel anahtar dosyalarınızı seçmeniz gerekir.",
+      "CPPlugin (Apple CarPlay) için kendi MFi sertifika ve özel anahtar dosyalarınızı seçmeniz gerekir. CarPlay bu araçta zaten kuruluysa 3. adımda güncellemeyi seçin: o zaman dosya gerekmez.",
+    cicUpdateNote:
+      "Güncellemede dosya gerekmez. Araçtaki sertifika dosyaları ve ayarlarınız (direksiyon tarafı, isim, düğmeler) olduğu gibi kalır. Bunu yalnızca CarPlay bu araçta zaten kuruluysa seçin.",
     certPathLabel: "Sertifika Dosyası",
     keyPathLabel: "Özel Anahtar Dosyası",
     browseBtn: "Gözat...",
@@ -223,6 +225,7 @@ const translations = {
     cicStep3Title: "3. USB Bellek Hazırlama",
     cicModeLabel: "İşlem Türü",
     cicModeInstall: "Kurulum USB'si Hazırla",
+    cicModeUpdate: "Güncelleme USB'si Hazırla (CarPlay zaten kurulu)",
     cicModeUninstall: "Kaldırma USB'si Hazırla",
     prepareCicUsbBtn: "CIC USB Belleğini Hazırla",
     cicStep4Title: "4. Araçtan Dönünce Kayıtları Oku",
@@ -510,7 +513,9 @@ const translations = {
     cicCertAaNote:
       "For AAPlugin, bundled third-party certificates are never copied. You must select your own certificate and key files to install.",
     cicCertCpNote:
-      "For CPPlugin (Apple CarPlay), you must provide your own MFi certificate and private key files.",
+      "For CPPlugin (Apple CarPlay), you must provide your own MFi certificate and private key files. If CarPlay is already installed in this car, choose the update in step 3: then no files are needed.",
+    cicUpdateNote:
+      "An update needs no files. The certificate files and your settings in the car (steering side, name, buttons) stay as they are. Choose this only if CarPlay is already installed in this car.",
     certPathLabel: "Certificate File",
     keyPathLabel: "Private Key File",
     browseBtn: "Browse...",
@@ -519,6 +524,7 @@ const translations = {
     cicStep3Title: "3. Prepare USB Stick",
     cicModeLabel: "Operation Mode",
     cicModeInstall: "Prepare Install USB",
+    cicModeUpdate: "Prepare Update USB (CarPlay is already installed)",
     cicModeUninstall: "Prepare Uninstall USB",
     prepareCicUsbBtn: "Prepare CIC USB Stick",
     cicStep4Title: "4. Read Logs After Returning From Car",

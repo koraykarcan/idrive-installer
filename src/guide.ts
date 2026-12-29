@@ -519,7 +519,10 @@ export const GUIDES: Record<UnitFamily, UnitGuide> = {
             "CIC HIGH sayfasını açın, paketi ve sürümü seçin.",
             "Open the CIC HIGH page and choose the package and the release.",
           ],
-          ["Sertifika ve anahtar dosyalarınızı seçin.", "Select your certificate and key files."],
+          [
+            "Sertifika ve anahtar dosyalarınızı seçin. CarPlay araçta zaten kuruluysa ve yalnızca güncelliyorsanız dosya gerekmez: \"{cicModeUpdate}\" seçeneğini seçin.",
+            "Select your certificate and key files. If CarPlay is already in the car and you only update it, no files are needed: choose \"{cicModeUpdate}\".",
+          ],
           [
             "USB belleği seçin, onay kutusunu işaretleyip \"{prepareCicUsbBtn}\" düğmesine basın. Bitince \"{usbEjectBtn}\"ı seçin.",
             "Choose the USB stick, tick the confirmation box and press \"{prepareCicUsbBtn}\". When it is done, select \"{usbEjectBtn}\".",

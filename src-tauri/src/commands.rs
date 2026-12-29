@@ -7,7 +7,7 @@ use crate::releases::{
     ensure_release_cached_with_client, latest_updater_manifest_url, list_releases_cached,
     ReleaseCache, ReleaseInfo, APP_REPO,
 };
-use crate::units::cic::{prepare_cic_usb, read_cic_usb_logs, CicStickReport};
+use crate::units::cic::{prepare_cic_usb, read_cic_usb_logs, CicStickMode, CicStickReport};
 use crate::units::entrynav2::{install_entrynav2, uninstall_entrynav2};
 use crate::units::nbt::{install_nbt, prepare_nbt_valinet_usb, uninstall_nbt};
 use crate::units::nbtevo::{install_nbtevo, uninstall_nbtevo};
@@ -433,11 +433,11 @@ pub async fn prepare_cic_usb_cmd(
     usb_mount: String,
     cert_path: Option<String>,
     key_path: Option<String>,
-    uninstall_mode: bool,
+    mode: CicStickMode,
     state: State<'_, AppState>,
 ) -> Result<OperationResult, String> {
     let mut release = release;
-    if let Some(asset) = release.uninstall_asset.take().filter(|_| uninstall_mode) {
+    if let Some(asset) = release.uninstall_asset.take().filter(|_| mode == CicStickMode::Uninstall) {
         release.asset = asset;
     }
     let (archive_path, _, _, _) =
@@ -452,7 +452,7 @@ pub async fn prepare_cic_usb_cmd(
             mount,
             cert_path.as_deref().map(std::path::Path::new),
             key_path.as_deref().map(std::path::Path::new),
-            uninstall_mode,
+            mode,
             &logger,
         )
     })

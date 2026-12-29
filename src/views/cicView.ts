@@ -5,6 +5,7 @@ import {
   formatError,
   prepareCicUsb,
   readCicUsbLogs,
+  type CicStickMode,
   type CicStickReport,
   type OperationResult,
   type PackageCatalogItem,
@@ -31,7 +32,7 @@ export interface CicViewState extends ReleasePickerState, UsbPickerState {
   certPath: string | null;
   keyPath: string | null;
 
-  uninstallMode: boolean;
+  mode: CicStickMode;
   riskAccepted: boolean;
 
   preparing: boolean;
@@ -51,7 +52,7 @@ export function createCicViewState(): CicViewState {
     certPath: null,
     keyPath: null,
 
-    uninstallMode: false,
+    mode: "install",
     riskAccepted: false,
 
     preparing: false,
@@ -127,6 +128,8 @@ export function renderCicView(
     onPackageSelected: () => {
       state.certPath = null;
       state.keyPath = null;
+      // Only CarPlay can be updated without the files.
+      if (state.mode === "update") state.mode = "install";
     },
     rerender,
   });
@@ -139,6 +142,7 @@ export function renderCicView(
   // STEP 2: Certificate & Key Files
   // =========================================================================
   const isCarPlay = state.selectedPackageId === "cic_carplay";
+  const updating = isCarPlay && state.mode === "update";
   const step2 = el("section", { className: "card" });
   step2.appendChild(
     el("div", { className: "card-header" }, [
@@ -149,34 +153,36 @@ export function renderCicView(
   step2.appendChild(
     el("div", {
       className: "banner banner-info",
-      text: isCarPlay ? t("cicCertCpNote") : t("cicCertAaNote"),
+      text: updating ? t("cicUpdateNote") : isCarPlay ? t("cicCertCpNote") : t("cicCertAaNote"),
     })
   );
 
-  step2.appendChild(
-    renderFilePickerRow({
-      label: t("certPathLabel"),
-      value: state.certPath,
-      extensions: ["pem", "crt", "cer", "der", "bin", ...(isCarPlay ? ["p7b"] : [])],
-      clearable: true,
-      onChange: (v) => {
-        state.certPath = v;
-        rerender();
-      },
-    })
-  );
-  step2.appendChild(
-    renderFilePickerRow({
-      label: t("keyPathLabel"),
-      value: state.keyPath,
-      extensions: ["pem", "key", "der", "bin", ...(isCarPlay ? ["pk8"] : [])],
-      clearable: true,
-      onChange: (v) => {
-        state.keyPath = v;
-        rerender();
-      },
-    })
-  );
+  if (!updating) {
+    step2.appendChild(
+      renderFilePickerRow({
+        label: t("certPathLabel"),
+        value: state.certPath,
+        extensions: ["pem", "crt", "cer", "der", "bin", ...(isCarPlay ? ["p7b"] : [])],
+        clearable: true,
+        onChange: (v) => {
+          state.certPath = v;
+          rerender();
+        },
+      })
+    );
+    step2.appendChild(
+      renderFilePickerRow({
+        label: t("keyPathLabel"),
+        value: state.keyPath,
+        extensions: ["pem", "key", "der", "bin", ...(isCarPlay ? ["pk8"] : [])],
+        clearable: true,
+        onChange: (v) => {
+          state.keyPath = v;
+          rerender();
+        },
+      })
+    );
+  }
 
   root.appendChild(step2);
 
@@ -199,37 +205,24 @@ export function renderCicView(
     rerender,
   });
 
-  // Install vs Uninstall mode
-  const installRadio = el("input", {
-    attrs: { type: "radio", name: "cic-mode", value: "install" },
-  });
-  installRadio.checked = !state.uninstallMode;
-  installRadio.addEventListener("change", () => {
-    state.uninstallMode = false;
-    rerender();
-  });
-
-  const uninstallRadio = el("input", {
-    attrs: { type: "radio", name: "cic-mode", value: "uninstall" },
-  });
-  uninstallRadio.checked = state.uninstallMode;
-  uninstallRadio.addEventListener("change", () => {
-    state.uninstallMode = true;
-    rerender();
-  });
+  // What the stick is for
+  const modeChoice = (mode: CicStickMode, label: string) => {
+    const radio = el("input", { attrs: { type: "radio", name: "cic-mode", value: mode } });
+    radio.checked = state.mode === mode;
+    radio.addEventListener("change", () => {
+      state.mode = mode;
+      rerender();
+    });
+    return el("label", { className: "checkbox-label" }, [radio, label]);
+  };
 
   step3.appendChild(
     el("div", { className: "field" }, [
       el("label", { text: t("cicModeLabel") }),
       el("div", { className: "checkbox-row" }, [
-        el("label", { className: "checkbox-label" }, [
-          installRadio,
-          t("cicModeInstall"),
-        ]),
-        el("label", { className: "checkbox-label" }, [
-          uninstallRadio,
-          t("cicModeUninstall"),
-        ]),
+        modeChoice("install", t("cicModeInstall")),
+        isCarPlay ? modeChoice("update", t("cicModeUpdate")) : null,
+        modeChoice("uninstall", t("cicModeUninstall")),
       ]),
     ])
   );
@@ -272,9 +265,9 @@ export function renderCicView(
         state.selectedPackageId,
         selectedRelease,
         selectedDrive.mount_point,
-        state.certPath,
-        state.keyPath,
-        state.uninstallMode
+        updating ? null : state.certPath,
+        updating ? null : state.keyPath,
+        state.mode
       );
     } catch (err) {
       state.opError = formatError(err);

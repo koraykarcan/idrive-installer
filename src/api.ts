@@ -283,13 +283,15 @@ export function prepareNbtUsb(
   return invoke<OperationResult>("prepare_nbt_usb_cmd", { release, usbMount });
 }
 
+export type CicStickMode = "install" | "update" | "uninstall";
+
 export function prepareCicUsb(
   packageId: string,
   release: ReleaseInfo,
   usbMount: string,
   certPath: string | null,
   keyPath: string | null,
-  uninstallMode: boolean
+  mode: CicStickMode
 ): Promise<OperationResult> {
   return invoke<OperationResult>("prepare_cic_usb_cmd", {
     packageId,
@@ -297,7 +299,7 @@ export function prepareCicUsb(
     usbMount,
     certPath,
     keyPath,
-    uninstallMode,
+    mode,
   });
 }
 
