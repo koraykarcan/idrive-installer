@@ -80,8 +80,7 @@ const NBTEVO: &str = "D=/var/opt/hmi/data/rw/carplaymenu; T=; N=; \
     rm -f $D/boot_pending; [ -d $D ] && echo 1 > $D/restart_asked; \
     sync; $N $T appreset || exit 1; sleep 20; echo IDI_STILL_UP";
 
-/// `taken` is true from the moment an EntryNav2 may be going down, also if this future is dropped then. No
-/// other unit can have a job of this app.
+/// `taken` is true from the moment the unit may be going down, also if this future is dropped then.
 pub async fn restart_over_ssh(session: &SshSession, unit: UnitFamily, taken: &mut bool) -> SshRestart {
     restart(session, unit, PROBE_PAUSE, taken).await
 }
@@ -120,7 +119,7 @@ async fn restart(session: &SshSession, unit: UnitFamily, pause: Duration, taken:
     if !answers(session, &are_you_there).await {
         return SshRestart::Failed(NO_ANSWER.into());
     }
-    *taken = unit == UnitFamily::Entrynav2;
+    *taken = true;
     let reply = session
         .exec(&command, Duration::from_secs(60))
         .await
@@ -134,13 +133,13 @@ async fn restart(session: &SshSession, unit: UnitFamily, pause: Duration, taken:
     judge(reply, still_up)
 }
 
-/// Whether the reply of an EntryNav2 proves that no restart began: the command did not run, or it ended with
-/// its own `exit 1` after both ways to restart failed. Another code can come from a shell that systemd has
+/// Whether the reply proves that no restart began: the command did not run, found no tool, or ended with its
+/// own `exit 1` after every way to restart failed. Another code can come from a shell that the unit has
 /// stopped.
 fn did_not_begin(reply: &Result<(i32, String), String>) -> bool {
     match reply {
         Err(e) => e.starts_with(COMMAND_REFUSED),
-        Ok((code, out)) => *code == 1 && !out.contains(ACCEPTED),
+        Ok((code, out)) => out.contains(NO_TOOL) || (*code == 1 && !out.contains(ACCEPTED)),
     }
 }
 
@@ -279,8 +278,7 @@ mod tests {
     }
 
     #[test]
-    fn an_entrynav2_may_be_going_down_unless_it_proves_that_it_is_not() {
-        let mark = |reply, after| run_and_mark(UnitFamily::Entrynav2, EN2_PROBE, reply, after).2;
+    fn a_unit_may_be_going_down_unless_it_proves_that_it_is_not() {
         let may_go_down: [fn() -> Vec<Step>; 7] = [
             || done(0, "IDI_ACCEPTED\nIDI_STILL_UP\n"),
             // The other command took the restart.
@@ -293,19 +291,18 @@ mod tests {
             || vec![Step::Eof, Step::Close],
             || vec![Step::Disconnect],
         ];
-        for reply in may_go_down {
-            assert!(mark(reply, 0), "{:?}", reply().len());
-        }
-        for did_not_begin in [|| done(1, ""), || vec![Step::Refuse]] {
-            assert!(!mark(did_not_begin, 0));
-            // It proves nothing if the unit is gone after that.
-            assert!(mark(did_not_begin, 1));
-        }
-        // These cannot have a job of this app, and the next car may be an EntryNav2.
-        for (unit, probe) in [(UnitFamily::Nbt, NBT_PROBE), (UnitFamily::Nbtevo, EVO_TARGET)] {
-            for (reply, after) in [(may_go_down[2], 0), (may_go_down[6], 1)] {
-                assert!(!run_and_mark(unit, probe, reply, after).2);
+        for (unit, probe) in
+            [(UnitFamily::Entrynav2, EN2_PROBE), (UnitFamily::Nbt, NBT_PROBE), (UnitFamily::Nbtevo, EVO_TARGET)]
+        {
+            let mark = |reply, after| run_and_mark(unit, probe, reply, after).2;
+            for reply in may_go_down {
+                assert!(mark(reply, 0), "{unit:?} {}", reply().len());
             }
+            for did_not_begin in [|| done(1, ""), || vec![Step::Refuse], || done(0, "IDI_NO_TOOL\n")] {
+                assert!(!mark(did_not_begin, 0), "{unit:?}");
+            }
+            // It proves nothing if the unit is gone after that.
+            assert!(mark(|| done(1, ""), 1), "{unit:?}");
         }
         // Nothing was sent.
         let (result, _, taken) = run_and_mark(UnitFamily::Entrynav2, NBT_PROBE, may_go_down[2], 0);

@@ -21,7 +21,7 @@ const key = "HOST_KEY_MISMATCH: expected SHA256:a, head unit presented SHA256:b.
 const unclear =
   "Not restarted: the head unit did not say whether it is still installing or removing a package. Wait a few minutes, then try again. If nothing changes, hold the head unit power button for about 30 seconds.";
 
-// Messages of entrynav2.rs, entrynav2_job.rs, reboot.rs and commands.rs, and what the Turkish text must say.
+// Messages of entrynav2.rs, entrynav2_job.rs, own_work.rs, reboot.rs and commands.rs, and what the Turkish text must say.
 const cases = [
   [`Nothing was changed on the head unit. ${lost}`, "hiçbir şey değiştirilmedi", lost],
   ["The head unit did not say what is installed. Nothing was changed.", "Hiçbir şey değiştirilmedi"],
@@ -96,6 +96,12 @@ const cases = [
     "Yeniden başlatılmadı",
     "hâlâ sürüyor olabilir",
     "5 dakika",
+  ],
+  [
+    "Not restarted: the SSH unlocker that this app opened is still open and may be writing to the head unit. Let it finish and close its window, then try again.",
+    "Yeniden başlatılmadı",
+    "hâlâ açık",
+    "penceresini kapatın",
   ],
   [key, "Ünitenin SSH anahtarı değişmiş", "SHA256:b"],
   [

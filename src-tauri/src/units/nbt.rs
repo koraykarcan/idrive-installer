@@ -4,6 +4,7 @@ use crate::core::logger::Logger;
 use crate::core::ssh::{posix_cksum, SshAuth, SshSession};
 use crate::core::usb::write_verified_file;
 use crate::releases::catalog::UnitFamily;
+use crate::units::own_work::Following;
 use crate::units::{
     complete_answer, detect_python3, parse_df_avail_kb, probe_ssh_unit, safe_segment,
     OperationResult, SshConnectionParams,
@@ -717,6 +718,7 @@ pub async fn install_nbt(
         format!("Host key: {host_fp}"),
         format!("System: {}", probe.os_info),
     ];
+    let _work = Following::steps()?;
     let preflight_warnings = nbt_preflight(&session, true, logger).await?;
     details.extend(preflight_warnings);
 
@@ -1003,6 +1005,7 @@ pub async fn uninstall_nbt(
     }
 
     let by_request = unit_reads_requests(&session).await?;
+    let mut work = Following::steps()?;
     logger.info(LOG_SRC, "Disabling and stopping NBT CarPlay/AA services...");
     if !by_request {
         let _ = session
@@ -1043,8 +1046,8 @@ pub async fn uninstall_nbt(
 
     let mut details = vec![format!("Host key: {host_fp}")];
     for dir in [PLUGIN_DIR, RT_DIR, UPDATE_DIR] {
-        let rm = session
-            .exec(&format!("rm -rf '{dir}' 2>/dev/null; test ! -e '{dir}'"), Duration::from_secs(20))
+        let rm = work
+            .exec(&session, &format!("rm -rf '{dir}' 2>/dev/null; test ! -e '{dir}'"), Duration::from_secs(20))
             .await?;
         if rm.exit_code != 0 {
             return Err(format!("Could not remove {dir} from head unit."));
@@ -1205,7 +1208,8 @@ fn write_and_verify_usb_file(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::ssh::fake::{block_on, connect, done, Step};
+    use crate::core::ssh::fake::{block_on, connect, done, listen, Step};
+    use crate::units::own_work::{own_job_may_run, with_own_work, OwnWork, Restarting, UNIT_RESTARTS};
     use std::io::{Cursor, Write};
 
     fn make_zip(files: &[(&str, &[u8])]) -> Vec<u8> {
@@ -1549,5 +1553,85 @@ mod tests {
         assert!(err.contains("Python"));
 
         let _ = fs::remove_dir_all(&base);
+    }
+
+    /// Installs or removes a package on a unit that answers the last change with `last`. `may_restart` is
+    /// asked before every command that changes the unit.
+    fn run_on_unit(
+        install: bool,
+        last: fn() -> Vec<Step>,
+        may_restart: impl Fn(&str) + Send + Sync + 'static,
+    ) -> Result<OperationResult, String> {
+        let dir = std::env::temp_dir().join(format!("idi-nbt-run-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let archive = dir.join("package.zip");
+        let entries = valinet_entries();
+        let files: Vec<(&str, &[u8])> = entries.iter().map(|e| (e.path.as_str(), e.data.as_slice())).collect();
+        fs::write(&archive, make_zip(&files)).unwrap();
+        let logger = Logger::new(dir.join("logs"));
+        let result = block_on(async {
+            let (port, _) = listen(move |command| {
+                if ["touch ", "mkdir ", "rm ", "slay "].iter().any(|change| command.contains(change)) {
+                    may_restart(command);
+                }
+                match command {
+                    c if c.starts_with("uname -a") => {
+                        done(0, "QNX hu 6.5.0 x86pc x86\n---MARKER---\nHAS_INTEL\nHAS_NBT_RW\nIDI_ANSWER_END\n")
+                    }
+                    c if c.contains("OK_WRITE") => done(0, "OK_WRITE\n"),
+                    c if c.starts_with("uname -s") => done(0, &format!("{GOOD_UNIT}OURS\nIDI_ANSWER_END\n")),
+                    c if c.starts_with("df ") => done(0, "/dev/x 9000000 0 9000000 0% /var/opt/hmi\n"),
+                    c if c.starts_with("test -f") => done(1, ""),
+                    c if c.contains(&format!("rm -rf '{UPDATE_DIR}'")) => last(),
+                    _ => done(0, ""),
+                }
+            })
+            .await;
+            let params = SshConnectionParams {
+                host: "127.0.0.1".into(),
+                port,
+                user: "root".into(),
+                password: String::new(),
+                expected_host_key: None,
+            };
+            if install {
+                install_nbt(&params, "nbt_valinet", &archive, &logger).await
+            } else {
+                uninstall_nbt(&params, &logger).await
+            }
+        });
+        let _ = fs::remove_dir_all(&dir);
+        result
+    }
+
+    #[test]
+    fn no_restart_while_this_app_changes_the_unit() {
+        for install in [true, false] {
+            with_own_work(OwnWork::NONE, || {
+                let result = run_on_unit(install, || done(1, ""), |command| {
+                    assert!(Restarting::start().is_err(), "{command}");
+                });
+                // It came to the last change, so every check above held. Its end was seen.
+                let error = result.unwrap_err();
+                assert!(error.contains(UPDATE_DIR), "{error}");
+                assert!(!own_job_may_run(false) && Restarting::start().is_ok());
+            });
+        }
+        // The link drops while a folder is being removed.
+        with_own_work(OwnWork::NONE, || {
+            run_on_unit(false, || vec![Step::Disconnect], |_| ()).unwrap_err();
+            assert!(own_job_may_run(false));
+        });
+    }
+
+    #[test]
+    fn nothing_is_changed_while_the_unit_goes_down() {
+        for install in [true, false] {
+            with_own_work(OwnWork { restarts: 1, ..OwnWork::NONE }, || {
+                let result = run_on_unit(install, || vec![], |command| panic!("{command}"));
+                assert_eq!(result.unwrap_err(), UNIT_RESTARTS);
+                assert!(!own_job_may_run(false));
+            });
+        }
     }
 }

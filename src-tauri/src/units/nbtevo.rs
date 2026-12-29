@@ -14,6 +14,7 @@ use crate::core::logger::Logger;
 use crate::core::ssh::{posix_cksum, SshAuth, SshSession};
 use crate::releases::catalog::{UnitFamily, CPA_FIRST_GUARDED_HUD};
 use crate::releases::parse_version;
+use crate::units::own_work::Following;
 use crate::units::{
     probe_ssh_unit, safe_segment, still_starting, NoTarget, OperationResult, SshConnectionParams,
     EVO_NEEDS_ID5,
@@ -557,7 +558,9 @@ async fn backup_cpa_files_locally(
 
     let file_count = downloaded.len();
     let backup_path = tokio::task::spawn_blocking(move || -> Result<PathBuf, String> {
+        // A test must not leave files between the backups of the user.
         let backup_dir = dirs::data_local_dir()
+            .filter(|_| !cfg!(test))
             .unwrap_or_else(std::env::temp_dir)
             .join("idrive-installer")
             .join("backups");
@@ -824,6 +827,7 @@ async fn install_carplay_adv(
     ));
 
     // 3. Stage installer script and plugin files using verified uploads
+    let mut work = Following::steps()?;
     let prep = session
         .exec(
             &omap.ksh_cmd(&format!("rm -rf {CPA_STAGE}; mkdir -p {CPA_STAGE}/CarPlayMenu")),
@@ -877,8 +881,8 @@ async fn install_carplay_adv(
     let args = format!(
         "install --payload {CPA_STAGE}/CarPlayMenu --kind {kind} --mode {mode}{hmi_arg} --yes"
     );
-    let run_res = session
-        .exec(&on_unit_cpa_cmd(&omap.on_prefix, &args), Duration::from_secs(1800))
+    let run_res = work
+        .exec(session, &on_unit_cpa_cmd(&omap.on_prefix, &args), Duration::from_secs(1800))
         .await;
 
     let exec_out = match run_res {
@@ -1107,6 +1111,7 @@ async fn install_aa(
     }
 
     // Stage script and payload files using verified uploads
+    let mut work = Following::steps()?;
     let prep = session
         .exec(
             &omap.ksh_cmd(&format!("rm -rf {AA_UPLOAD}; mkdir -p {AA_UPLOAD}/plugin")),
@@ -1168,7 +1173,7 @@ async fn install_aa(
     let run_cmd = omap.ksh_cmd(&format!(
         "/bin/ksh {AA_UPLOAD}/run.sh > {AA_UPLOAD}/run.log 2>&1 < /dev/null; R=$?; cat {AA_UPLOAD}/run.log; exit $R"
     ));
-    let exec_out = match session.exec(&run_cmd, Duration::from_secs(600)).await {
+    let exec_out = match work.exec(session, &run_cmd, Duration::from_secs(600)).await {
         Ok(out) => out,
         Err(e) => {
             return Err(format!(
@@ -1293,6 +1298,7 @@ async fn uninstall_aa(
     logger: &Logger,
 ) -> Result<OperationResult, String> {
     let mut details = Vec::new();
+    let mut work = Following::steps()?;
     let prep = session
         .exec(
             &omap.ksh_cmd(&format!("rm -rf {AA_UPLOAD}; mkdir -p {AA_UPLOAD}")),
@@ -1320,7 +1326,7 @@ async fn uninstall_aa(
     let run_cmd = omap.ksh_cmd(&format!(
         "/bin/ksh {AA_UPLOAD}/run.sh > {AA_UPLOAD}/run.log 2>&1 < /dev/null; R=$?; cat {AA_UPLOAD}/run.log; exit $R"
     ));
-    let exec_out = match session.exec(&run_cmd, Duration::from_secs(300)).await {
+    let exec_out = match work.exec(session, &run_cmd, Duration::from_secs(300)).await {
         Ok(out) => out,
         // Keep the staging folder: the script may still be running on the unit.
         Err(e) => {
@@ -1417,6 +1423,7 @@ async fn uninstall_carplay_adv(
         );
     }
 
+    let mut work = Following::steps()?;
     let prep = session
         .exec(
             &omap.ksh_cmd(&format!("rm -rf {CPA_STAGE}; mkdir -p {CPA_STAGE}")),
@@ -1440,8 +1447,9 @@ async fn uninstall_carplay_adv(
     }
 
     logger.info(LOG_SRC, "Running CarPlay Advanced Settings' own uninstaller on head unit...");
-    let exec_out = match session
+    let exec_out = match work
         .exec(
+            session,
             &on_unit_cpa_cmd(&omap.on_prefix, "uninstall --yes"),
             Duration::from_secs(600),
         )
@@ -1501,6 +1509,8 @@ async fn uninstall_carplay_adv(
 mod tests {
     use super::*;
     use crate::core::archive::{extract_archive_by_name, extract_zip_bytes};
+    use crate::core::ssh::fake;
+    use crate::units::own_work::{own_job_may_run, with_own_work, OwnWork, Restarting, UNIT_RESTARTS};
 
     fn extract_entries_from_bytes(filename: &str, bytes: &[u8]) -> Result<Vec<ArchiveEntry>, String> {
         let lower = filename.to_ascii_lowercase();
@@ -1778,7 +1788,6 @@ mod tests {
 
     #[test]
     fn an_unreadable_carplay_library_is_not_taken_for_an_unlisted_build() {
-        use crate::core::ssh::fake;
         let logs = std::env::temp_dir().join(format!("idi-cpa-library-{}", std::process::id()));
         let (result, commands) = fake::block_on(async {
             let (session, seen) = fake::connect(|command| match command {
@@ -1802,11 +1811,10 @@ mod tests {
 
     #[test]
     fn a_dropped_link_keeps_the_running_aa_uninstaller() {
-        use crate::core::ssh::{fake, posix_cksum};
         let logs = std::env::temp_dir().join(format!("idi-aa-uninstall-{}", std::process::id()));
         let script = aa_uninstall_script();
         let sum = format!("{} {} x", posix_cksum(script.as_bytes()), script.len());
-        let (result, commands) = fake::block_on(async {
+        let (result, commands) = with_own_work(OwnWork::NONE, || fake::block_on(async {
             let (session, seen) = fake::connect(move |command| match command {
                 c if c.contains("/run.log") => vec![fake::Step::Eof, fake::Step::Close],
                 c if c.starts_with("cksum") => fake::done(0, &sum),
@@ -1817,9 +1825,120 @@ mod tests {
             let result = uninstall_aa(&session, &omap, &Logger::new(logs.clone())).await;
             let commands = seen.commands.lock().unwrap().clone();
             (result, commands)
-        });
+        }));
         let _ = std::fs::remove_dir_all(&logs);
         assert!(result.unwrap_err().starts_with("The link dropped while the head unit was removing"));
         assert!(commands.last().unwrap().contains("/run.log"), "{commands:?}");
+    }
+
+    /// Installs or removes a package on a unit that answers its script with `reply`. `may_restart` is asked
+    /// before every command that changes the unit.
+    fn run_on_unit(
+        package: &'static str,
+        install: bool,
+        reply: fn() -> Vec<fake::Step>,
+        may_restart: impl Fn(&str) + Send + 'static,
+    ) -> (Result<OperationResult, String>, Vec<String>) {
+        let logs = std::env::temp_dir().join(format!("idi-evo-run-{}", std::process::id()));
+        let logger = Logger::new(logs.clone());
+        let files = |names: &[&str]| names.iter().map(|n| (n.to_string(), b"x".to_vec())).collect::<Vec<_>>();
+        let cpa = CarPlayAdvRelease { script: b"VERSION=2.0.0\n".to_vec(), plugin: files(&["boot.sh"]) };
+        let aa = AaRelease { bins: files(&["nbt-aad"]), plugin: files(&["libNbtAad.so"]) };
+        let script = match (package, install) {
+            ("aa", true) => aa_install_script().into_bytes(),
+            ("aa", false) => aa_uninstall_script().into_bytes(),
+            _ => cpa.script.clone(),
+        };
+        let sum = |data: &[u8]| format!("{} {} x", posix_cksum(data), data.len());
+        let (of_script, of_file) = (sum(&script), sum(b"x"));
+        let result = fake::block_on(async {
+            let (session, seen) = fake::connect(move |command| {
+                if ["rm ", "mkdir ", "mv ", "cat > ", "/run.log"].iter().any(|change| command.contains(change)) {
+                    may_restart(command);
+                }
+                match command {
+                    c if c.contains("/run.log") => reply(),
+                    c if c.starts_with("cksum") && c.contains(".sh.tmp") && !c.contains("boot.sh") => {
+                        fake::done(0, &of_script)
+                    }
+                    c if c.starts_with("cksum") => fake::done(0, &of_file),
+                    c if c.contains("echo RECORD_END") => fake::done(0, "RECORD_END\nSTATE_END\n"),
+                    c if c.contains("walk()") => fake::done(0, &format!("{START_SCREEN}\n")),
+                    c if c.contains("echo CARPLAY_SW") => fake::done(0, "CARPLAY_SW\n"),
+                    c if c.starts_with("cat '") => fake::done(0, "content"),
+                    _ => fake::done(0, ""),
+                }
+            })
+            .await;
+            let omap = OmapTarget { on_prefix: String::new(), fs_prefix: String::new() };
+            let result = match (package, install) {
+                ("aa", true) => install_aa(&session, &omap, &aa, &logger).await,
+                ("aa", false) => uninstall_aa(&session, &omap, &logger).await,
+                (_, true) => install_carplay_adv(&session, &omap, &cpa, &logger).await,
+                (_, false) => uninstall_carplay_adv(&session, &omap, &cpa, &logger).await,
+            };
+            let commands = seen.commands.lock().unwrap().clone();
+            (result, commands)
+        });
+        for entry in logger.snapshot() {
+            if let Some((_, zip)) = entry.message.split_once(" head unit files to ") {
+                std::fs::remove_file(zip).unwrap();
+            }
+        }
+        let _ = std::fs::remove_dir_all(&logs);
+        result
+    }
+
+    const OPERATIONS: [(&str, bool); 4] = [("aa", true), ("aa", false), ("cpa", true), ("cpa", false)];
+    const SCRIPT_ENDS_WELL: &str =
+        "INSTALL_DONE\nUNINSTALL_DONE\nSUCCESS: install completed\nSUCCESS: uninstall completed\n";
+
+    #[test]
+    fn no_restart_while_this_app_changes_the_unit() {
+        for (package, install) in OPERATIONS {
+            with_own_work(OwnWork::NONE, || {
+                let (result, commands) = run_on_unit(
+                    package,
+                    install,
+                    || fake::done(0, SCRIPT_ENDS_WELL),
+                    |command| assert!(Restarting::start().is_err(), "{command}"),
+                );
+                // Every command was answered, so every check above held.
+                result.unwrap();
+                assert!(commands.iter().any(|c| c.contains("/run.log")));
+                // The restart that activates the package.
+                assert!(!own_job_may_run(false) && Restarting::start().is_ok());
+            });
+        }
+    }
+
+    #[test]
+    fn a_script_that_goes_on_without_the_link_counts_as_lost() {
+        for (package, install) in OPERATIONS {
+            let lost = |reply| {
+                with_own_work(OwnWork::NONE, || {
+                    let (result, _) = run_on_unit(package, install, reply, |_| ());
+                    (result.unwrap_err(), own_job_may_run(false))
+                })
+            };
+            let (error, lost_link) = lost(|| vec![fake::Step::Disconnect]);
+            assert!(error.starts_with("The link dropped while") && lost_link, "{error}");
+            // It ended, or never began.
+            for reply in [|| fake::done(1, "ERROR: x\n"), || vec![fake::Step::Refuse]] {
+                let (error, after_its_end) = lost(reply);
+                assert!(!after_its_end, "{error}");
+            }
+        }
+    }
+
+    #[test]
+    fn nothing_is_changed_while_the_unit_goes_down() {
+        for (package, install) in OPERATIONS {
+            with_own_work(OwnWork { restarts: 1, ..OwnWork::NONE }, || {
+                let (result, _) = run_on_unit(package, install, || vec![], |command| panic!("{command}"));
+                assert_eq!(result.unwrap_err(), UNIT_RESTARTS);
+                assert!(!own_job_may_run(false));
+            });
+        }
     }
 }

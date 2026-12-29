@@ -63,6 +63,7 @@ export const TURKISH: ReadonlyArray<[RegExp, string]> = [
   [/^Not restarted: the head unit is still installing or removing a package\..*$/s, "Yeniden başlatılmadı: ünitede hâlâ süren bir kurulum veya kaldırma var. Birkaç dakika bekleyip tekrar deneyin."],
   [/^Not restarted: the head unit did not say whether .*\(SSH authentication failed\..*\)$/s, "Yeniden başlatılmadı: SSH girişi başarısız olduğu için ünitede süren bir işlem olup olmadığı sorulamadı. root parolasını kontrol edip tekrar deneyin."],
   [/^Not restarted: the head unit did not say whether .*? about 30 seconds\. \((.*)\)$/s, "Yeniden başlatılmadı: ünite, süren bir kurulum veya kaldırma olup olmadığını bildirmedi. Birkaç dakika bekleyip tekrar deneyin. Durum değişmezse ünitenin güç düğmesini yaklaşık 30 saniye basılı tutun. ($1)"],
+  [/^Not restarted: the SSH unlocker that this app opened is still open.*$/s, "Yeniden başlatılmadı: bu uygulamanın açtığı SSH kilit açma aracı hâlâ açık ve üniteye yazıyor olabilir. İşini bitirmesini bekleyip penceresini kapatın, sonra tekrar deneyin."],
   [/^Not restarted: what this app started on the head unit may still be running\..*$/s, "Yeniden başlatılmadı: bu uygulamanın ünitede başlattığı işlem hâlâ sürüyor olabilir. Kontağı 5 dakika açık tutun, sonra yeniden bağlanıp kontrol edin."],
   [/^CIC HIGH has no SSH\.$/, "CIC HIGH ünitesinde SSH yok."],
   [/^Expected QNX on NBT EVO, but detected '(.*?)' \((.*?)\)\..*$/s, "Bağlı ünite NBT EVO değil (bulunan sistem: $1, $2). Ünitede hiçbir şey değiştirilmedi."],

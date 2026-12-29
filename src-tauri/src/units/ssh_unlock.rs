@@ -5,6 +5,7 @@ use crate::core::net::{
     discover_gateway_udp, gateway_read, parse_svk_swfl, verify_evo_007_family,
 };
 use crate::core::usb::write_verified_file;
+use crate::units::own_work::Unlocker;
 use crate::units::{detect_python3, OperationResult};
 use std::fs;
 use std::net::IpAddr;
@@ -417,6 +418,18 @@ fn find_named_executable(written: &[PathBuf], name: &str) -> Option<PathBuf> {
         .cloned()
 }
 
+/// Opens an unlocker that writes to the head unit when its user says so. A reset in the middle can leave a
+/// unit that does not start. Its process does all the work, so nothing goes on after it has ended.
+fn open_unlocker(mut command: Command, name: &str) -> Result<(), String> {
+    let open = Unlocker::start()?;
+    let mut child = command.spawn().map_err(|e| format!("Failed to launch {name}: {e}"))?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+        drop(open);
+    });
+    Ok(())
+}
+
 /// Safety-gated launcher for `Xayanix/nbt-evo-ssh-unlocker` (commit `1791228bb5d8`).
 /// FIRST performs the read-only HSFZ/UDS `22 F1 01` SVK check and immediately refuses if any SWFL
 /// is not `007.xxx` (preventing bricking on non-007.xxx units) BEFORE downloading or opening anything.
@@ -521,10 +534,8 @@ pub async fn launch_xayanix_evo_ssh_unlocker(
     if python == "py" {
         cmd.arg("-3");
     }
-    cmd.arg(&gui_script)
-        .current_dir(&tool_dir)
-        .spawn()
-        .map_err(|e| format!("Failed to launch {} via {python}: {e}", gui_script.display()))?;
+    cmd.arg(&gui_script).current_dir(&tool_dir);
+    open_unlocker(cmd, &format!("{} via {python}", gui_script.display()))?;
 
     logger.success(
         LOG_SRC,
@@ -544,6 +555,39 @@ pub async fn launch_xayanix_evo_ssh_unlocker(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn no_restart_while_the_unlocker_is_open() {
+        use crate::units::own_work::{with_own_work, OwnWork, Restarting};
+        let open = std::env::temp_dir().join(format!("idi-unlocker-{}", std::process::id()));
+        fs::write(&open, "").unwrap();
+        with_own_work(OwnWork::NONE, || {
+            // It is not opened while the unit goes down.
+            let restarting = Restarting::start().unwrap();
+            assert!(open_unlocker(Command::new("true"), "x").unwrap_err().starts_with("Not started: "));
+            drop(restarting);
+
+            // It ends by itself too, so that a failed test leaves nothing behind.
+            let wait = "i=0; while [ -e \"$0\" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done";
+            let mut window = Command::new("sh");
+            window.args(["-c", wait]).arg(&open);
+            open_unlocker(window, "x").unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            assert!(Restarting::start().err().unwrap().contains("close its window"));
+            // CarPlay can be installed while the window stays open.
+            assert!(crate::units::own_work::Following::steps().is_ok());
+
+            fs::remove_file(&open).unwrap();
+            let closed = std::time::Instant::now();
+            while Restarting::start().is_err() {
+                assert!(closed.elapsed().as_secs() < 20);
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            assert!(open_unlocker(Command::new("/no/such/program"), "x").unwrap_err().starts_with("Failed to launch x: "));
+            assert!(Restarting::start().is_ok());
+        });
+    }
 
     #[test]
     fn parses_sha256sums_formats() {
