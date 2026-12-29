@@ -639,6 +639,15 @@ async fn stage_aa(
     Ok((notes, usb_only))
 }
 
+/// Says whether something is at one of the places of Android Auto. A link counts too, also one that leads
+/// nowhere, which `test -e` alone does not see: the installation refuses it, so the removal has to take it
+/// away.
+fn aa_is_there() -> String {
+    format!(
+        "for f in '{AA_DIR}' '{AA_PLUGIN}'; do if test -e \"$f\" || test -L \"$f\"; then echo EN_HAS; fi; done; echo EN_CHECKED"
+    )
+}
+
 async fn uninstall_aa(
     operation: &Operation,
     params: &SshConnectionParams,
@@ -649,12 +658,7 @@ async fn uninstall_aa(
     if installed(&session).await?.busy {
         return Err(BUSY.into());
     }
-    let has = session
-        .exec(
-            &format!("test -e '{AA_DIR}' && echo EN_HAS; test -e '{AA_PLUGIN}' && echo EN_HAS; echo EN_CHECKED"),
-            Duration::from_secs(10),
-        )
-        .await?;
+    let has = session.exec(&aa_is_there(), Duration::from_secs(10)).await?;
     if !has.stdout.contains("EN_CHECKED") {
         return Err("The head unit did not say what is installed. Nothing was changed.".into());
     }
@@ -687,13 +691,8 @@ async fn uninstall_aa(
     let stage = new_stage(operation, &session).await?;
     let session = run_job(session, &SshAuth::from(params), stage, JobKind::AaUninstall, logger).await?;
 
-    let left = session
-        .exec(
-            &format!("test -e '{AA_DIR}' -o -e '{AA_PLUGIN}' && echo EN_LEFT; echo EN_CHECKED"),
-            Duration::from_secs(10),
-        )
-        .await?;
-    if left.stdout.contains("EN_LEFT") || !left.stdout.contains("EN_CHECKED") {
+    let left = session.exec(&aa_is_there(), Duration::from_secs(10)).await?;
+    if left.stdout.contains("EN_HAS") || !left.stdout.contains("EN_CHECKED") {
         return Err(
             "Could not completely remove EntryNav2 Android Auto. Restart the head unit and try again."
                 .into(),
@@ -1391,6 +1390,76 @@ pub(crate) mod tests {
                 assert!(!looked, "{looks}");
             }
         }));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Removes Android Auto from a unit whose two places for it are `places` on this computer. The job there
+    /// ends well and does `job` to them. Returns the result and whether the job ran.
+    #[cfg(unix)]
+    fn remove_aa_from(
+        places: [&Path; 2],
+        job: impl Fn() + Send + Sync + 'static,
+    ) -> (Result<OperationResult, String>, bool) {
+        let logs = std::env::temp_dir().join(format!("idi-aa-links-logs-{}", std::process::id()));
+        let logger = Logger::new(logs.clone());
+        let places = places.map(|p| p.to_str().unwrap().to_string());
+        let script = crate::units::entrynav2_job::job_script();
+        let sum = format!("{} {} x", crate::core::ssh::posix_cksum(script.as_bytes()), script.len());
+        let result = with_own_work(OwnWork::NONE, || block_on(async {
+            let (port, seen) = listen(move |command| match command {
+                c if c.starts_with("uname -a") => {
+                    done(0, "Linux entrynav 3.8.13 armv7l GNU/Linux\n---MARKER---\nHAS_EN2\nIDI_ANSWER_END\n")
+                }
+                c if c.contains("EN_CHECKED") => {
+                    let here = c.replace(AA_DIR, &places[0]).replace(AA_PLUGIN, &places[1]);
+                    crate::core::ssh::fake::run_here(&here)
+                }
+                c if c.starts_with("pidof ") => done(0, "IDI_ANSWER_END\n"),
+                c if c.starts_with("cksum ") => done(0, &sum),
+                c if c.contains("answer=$(") => {
+                    job();
+                    done(0, "@@started\n")
+                }
+                c if c.contains("echo \"@@job $run") => done(0, "@@job ended 0 removed\n"),
+                _ => done(0, "@@end\n"),
+            })
+            .await;
+            let params = SshConnectionParams {
+                host: "127.0.0.1".into(),
+                port,
+                user: "root".into(),
+                password: String::new(),
+                expected_host_key: None,
+            };
+            let operation = Operation::start(UnitFamily::Entrynav2).unwrap();
+            let result = uninstall_aa(&operation, &params, &logger).await;
+            let ran = seen.commands.lock().unwrap().iter().any(|c| c.contains("answer=$("));
+            (result, ran)
+        }));
+        let _ = std::fs::remove_dir_all(&logs);
+        result
+    }
+
+    /// The installation refuses these links, so "not installed" would leave no way out.
+    #[cfg(unix)]
+    #[test]
+    fn android_auto_links_that_lead_nowhere_are_removed_and_seen_afterwards() {
+        let dir = std::env::temp_dir().join(format!("idi-aa-links-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let places = [dir.join("aa"), dir.join("EntryAad")];
+        let run = |job: fn(&Path)| {
+            let links = places.clone();
+            remove_aa_from([&places[0], &places[1]], move || links.iter().for_each(|link| job(link)))
+        };
+        let (result, ran) = run(|_| {});
+        assert!(result.unwrap().message.contains("is not installed") && !ran);
+        for link in &places {
+            std::os::unix::fs::symlink(dir.join("nowhere"), link).unwrap();
+            let (result, ran) = run(|_| {});
+            assert!(result.unwrap_err().starts_with("Could not completely remove") && ran, "{link:?}");
+            let (result, ran) = run(|link| _ = std::fs::remove_file(link));
+            assert!(result.unwrap().message.contains("uninstalled") && ran, "{link:?}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

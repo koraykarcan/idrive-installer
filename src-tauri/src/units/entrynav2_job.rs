@@ -69,6 +69,11 @@ pub fn remote(script: &str, vars: &[(&str, String)]) -> String {
     format!("{}{vars}{}", unix(COMMON), unix(script))
 }
 
+/// What `launch.sh` starts on the unit.
+pub(crate) fn job_script() -> String {
+    unix(COMMON) + &unix(JOB)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Installed {
     /// A job of an earlier attempt still runs. Its files in /tmp must not be touched.
@@ -219,7 +224,7 @@ async fn follow_job(
     let Some(session) = link.as_ref() else {
         return Err("The connection to the head unit is lost.".into());
     };
-    let job = unix(COMMON) + &unix(JOB);
+    let job = job_script();
     session
         .upload_verified(&format!("{STAGE}/job.sh"), job.as_bytes(), false)
         .await
@@ -405,7 +410,7 @@ mod tests {
             block_on(async {
                 let sum = std::sync::Arc::new(Mutex::new(Vec::new()));
                 let known = sum.clone();
-                let script = unix(COMMON) + &unix(JOB);
+                let script = job_script();
                 let cksum = format!("{} {} x", posix_cksum(script.as_bytes()), script.len());
                 let (session, seen) = connect(move |command| match command {
                     c if c.starts_with("cksum") => done(0, &cksum),
