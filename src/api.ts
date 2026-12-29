@@ -117,21 +117,11 @@ export interface OperationResult {
   details: string[];
 }
 
-interface CicStickLogFile {
-  name?: string;
-  filename?: string;
-  path?: string;
-  content?: string;
-}
-
 export interface CicStickReport {
-  mount_point?: string;
-  summary?: string;
-  found_files?: string[];
-  files?: CicStickLogFile[];
-  logs?: Array<CicStickLogFile | string>;
-  raw_text?: string;
-  [key: string]: unknown;
+  has_install_log: boolean;
+  status_summary: string;
+  /** File name and content. */
+  log_files: Array<[string, string]>;
 }
 
 // --- Tauri Command Wrappers ---
