@@ -10,6 +10,7 @@ import {
   rebootUnit,
   uninstallSshPackage,
   type DiscoveredUnit,
+  type NbtCheckReport,
   type OperationResult,
   type PackageCatalogItem,
   type SshConnectionParams,
@@ -18,6 +19,7 @@ import {
 } from "../api";
 import { backendText } from "../backendText";
 import { renderOperationBanner, renderSafetyBanner } from "../components/banners";
+import { renderCheckCard } from "../components/checkCard";
 import {
   createReleasePickerState,
   loadReleasesForState,
@@ -66,9 +68,13 @@ export interface UnitViewState extends ReleasePickerState, UsbPickerState {
 
   // Step 4: Actions
   riskAccepted: boolean;
-  busyAction: "install" | "uninstall" | "reboot" | "usb" | null;
+  busyAction: "install" | "uninstall" | "reboot" | "usb" | "check" | null;
   opResult: OperationResult | null;
   opError: string | null;
+
+  // Check of an installed package (NBT)
+  checkReport: NbtCheckReport | null;
+  checkError: string | null;
 }
 
 /** Fills a unit page with a connection that was already made and identified elsewhere. */
@@ -144,6 +150,9 @@ export function createUnitViewState(
     busyAction: null,
     opResult: null,
     opError: null,
+
+    checkReport: null,
+    checkError: null,
   };
 }
 
@@ -980,5 +989,27 @@ export function renderUnitView(
   if (opBanner) step4.appendChild(opBanner);
 
   root.appendChild(step4);
+
+  if (state.unit === "nbt") {
+    root.appendChild(
+      renderCheckCard(state, {
+        params: () => {
+          state.tofuCandidateKey = null;
+          state.tofuErrorDetail = null;
+          return buildSshParams(state);
+        },
+        onHostKey: (fingerprint) => {
+          if (!state.expectedHostKey.trim()) state.expectedHostKey = fingerprint;
+        },
+        onError: (msg) => {
+          if (isHostKeyMismatchError(msg)) {
+            state.tofuErrorDetail = msg;
+            state.tofuCandidateKey = extractHostKeyFingerprint(msg);
+          }
+        },
+        rerender,
+      })
+    );
+  }
   container.appendChild(root);
 }

@@ -197,6 +197,17 @@ const translations = {
     riskCheckRequiredHint: "Devam etmek için yukarıdaki risk onay kutusunu işaretleyin.",
     busyElsewhereHint: "Başka bir ünite sayfasında kurulum veya kaldırma sürüyor. Bitmesini bekleyin.",
 
+    // Check
+    checkTitle: "Sorun mu var? Kontrol et",
+    checkHint:
+      "Uygulama yalnızca okur, ünitede hiçbir şey değiştirmez. Neyin çalıştığını, neyin çalışmadığını ve ne yapmanız gerektiğini gösterir. iDrive açıldıktan sonra en az 2 dakika bekleyin.",
+    checkBtn: "Kontrol Et",
+    checking: "Kontrol ediliyor...",
+    checkStateOk: "Tamam",
+    checkStateProblem: "Sorun",
+    checkStateUnknown: "Bilinmiyor",
+    checkStateNote: "Bilgi",
+
     // USB Picker
     usbTitle: "USB Bellek Seçimi",
     usbRefreshBtn: "USB Sürücüleri Yenile",
@@ -496,6 +507,17 @@ const translations = {
     releaseRequiredHint: "Select a release in Step 3 to continue.",
     riskCheckRequiredHint: "Tick the risk acknowledgement checkbox above to continue.",
     busyElsewhereHint: "An installation or removal is running on the page of another head unit. Wait until it ends.",
+
+    // Check
+    checkTitle: "Something wrong? Check",
+    checkHint:
+      "The app only reads and changes nothing on the head unit. It shows what works, what does not and what to do. Wait at least 2 minutes after iDrive has started.",
+    checkBtn: "Check",
+    checking: "Checking...",
+    checkStateOk: "OK",
+    checkStateProblem: "Problem",
+    checkStateUnknown: "Not known",
+    checkStateNote: "Info",
 
     // USB Picker
     usbTitle: "USB Drive Selection",

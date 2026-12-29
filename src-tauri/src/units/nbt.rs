@@ -15,25 +15,25 @@ use std::path::Path;
 use std::time::Duration;
 
 const LOG_SRC: &str = "nbt";
-const RT_DIR: &str = "/var/opt/hmi/data/rw/NbtAndroidAutoRT";
-const PLUGIN_DIR: &str = "/var/opt/hmi/data/rw/Plugins/NbtAndroidAuto";
+pub(super) const RT_DIR: &str = "/var/opt/hmi/data/rw/NbtAndroidAutoRT";
+pub(super) const PLUGIN_DIR: &str = "/var/opt/hmi/data/rw/Plugins/NbtAndroidAuto";
 /// valinet/nbt-aacp since 2026-12: the package waits here and the unit puts it in place at its next start.
-const UPDATE_DIR: &str = "/var/opt/hmi/data/rw/NbtAndroidAutoUpdate";
+pub(super) const UPDATE_DIR: &str = "/var/opt/hmi/data/rw/NbtAndroidAutoUpdate";
 /// A loader that applies what waits in `UPDATE_DIR` names that folder; older loaders do not.
 const UPDATE_MARK: &[u8] = b"NbtAndroidAutoUpdate";
 /// Optional SRM files (for units without REMOTE_HMI coding). Like upstream's default, never installed here.
-const SRM_GUARD: &str = "/var/opt/sys/libnbt_aa_guard.so";
+pub(super) const SRM_GUARD: &str = "/var/opt/sys/libnbt_aa_guard.so";
 const SRM_FILES: [&str; 2] = [SRM_GUARD, "/var/opt/sys/srm.cfg"];
 /// SSH can answer on a board of the NBT that has no HMI data. Files written there would do nothing, and
 /// what is missing there says nothing about the installation.
-const NO_HMI_DATA: &str = "This is an NBT, but the board that answers over SSH has no HMI data folder (/var/opt/hmi/data/rw). \
+pub(super) const NO_HMI_DATA: &str = "This is an NBT, but the board that answers over SSH has no HMI data folder (/var/opt/hmi/data/rw). \
      If iDrive is still starting, wait 2 minutes and try again. Nothing was changed.";
 const USB_UPDATE_NAME: &str = "UPD12345.BIN";
-const SLOT_INFO: &str = "/fs/ram3/nbt-aa-slot-info";
+pub(super) const SLOT_INFO: &str = "/fs/ram3/nbt-aa-slot-info";
 const SLOT_LINK: &str = "/fs/ram3/nbt-aa-slot";
-const SLOT_MARK: &str = "unproven";
+pub(super) const SLOT_MARK: &str = "unproven";
 const SLOT_PROVEN: &str = "proven";
-const MARGIN_KB: u64 = 30 * 1024;
+pub(super) const MARGIN_KB: u64 = 30 * 1024;
 const MAX_USB_BIN_BYTES: usize = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone)]

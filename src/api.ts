@@ -117,6 +117,22 @@ export interface OperationResult {
   details: string[];
 }
 
+/** "unknown" means that the head unit did not say. It must never be shown like "ok". */
+export type CheckState = "ok" | "problem" | "unknown" | "note";
+
+export interface CheckItem {
+  state: CheckState;
+  text: string;
+  action: string | null;
+}
+
+export interface NbtCheckReport {
+  state: CheckState;
+  summary: string;
+  items: CheckItem[];
+  host_key_fingerprint: string;
+}
+
 export interface CicStickReport {
   has_install_log: boolean;
   status_summary: string;
@@ -238,6 +254,11 @@ export function probeUnit(
 /** Read-only: asks the head unit what it is, for users who do not know. */
 export function identifyUnit(params: SshConnectionParams): Promise<UnitProbeResult> {
   return invoke<UnitProbeResult>("identify_unit_cmd", { params });
+}
+
+/** Read-only: what of CarPlay / Android Auto works on an NBT and what does not. */
+export function checkNbt(params: SshConnectionParams): Promise<NbtCheckReport> {
+  return invoke<NbtCheckReport>("check_nbt_cmd", { params });
 }
 
 export function installSshPackage(

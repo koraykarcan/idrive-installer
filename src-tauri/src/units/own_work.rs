@@ -17,13 +17,13 @@ const GOING_DOWN: Duration = Duration::from_secs(3 * 60);
 pub(crate) const UNIT_RESTARTS: &str = "Not started: this app is restarting the head unit. Nothing was changed on it. Wait 3 minutes, then try again.";
 pub const OWN_JOB_MAY_RUN: &str = "Not restarted: what this app started on the head unit may still be running. Keep the ignition on for 5 minutes, then connect again and check.";
 const UNLOCKER_IS_OPEN: &str = "Not restarted: the SSH unlocker that this app opened is still open and may be writing to the head unit. Let it finish and close its window, then try again.";
-const OPERATION_RUNS: &str = "Not started: another installation or removal of this app is still running. Wait until it has ended, then try again.";
+const OPERATION_RUNS: &str = "Not started: another installation, removal or check of this app is still running. Wait until it has ended, then try again.";
 const UNLOCKER_CAN_RESTART: &str = "Not started: the SSH unlocker that this app opened is still open and can restart the head unit at any time. Let it finish and close its window, then try again.";
 
 /// Two calls from the window can overlap, so everything is counted.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct OwnWork {
-    /// An installation or removal, from the click to its result.
+    /// An installation, a removal or a check, from the click to its result.
     pub operation: bool,
     /// Work from the moment before its first change until this app saw its end or lost it.
     pub jobs: usize,
@@ -117,7 +117,8 @@ pub fn own_job_may_run(unit_says_no: bool) -> bool {
 }
 
 /// An installation or removal, from the click to its result. One at a time on all pages: it decides by what
-/// it reads first, so another one must not change that in between. This holds for head units at different
+/// it reads first, so another one must not change that in between. Reading the state or the logs of a head
+/// unit is one too: it must not describe a unit that an installation is changing. This holds for head units at different
 /// addresses too, because one unit can have several. Nothing changes a head unit without this value.
 pub struct Operation(());
 

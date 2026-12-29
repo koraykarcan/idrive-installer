@@ -607,7 +607,7 @@ mod tests {
                     launch_xayanix_evo_ssh_unlocker(&client, &dir, Some("no address"), &logger).await.unwrap_err()
                 };
                 let operation = Operation::start(UnitFamily::Nbtevo).unwrap();
-                assert!(launch().await.starts_with("Not started: another installation or removal"));
+                assert!(launch().await.starts_with("Not started: another installation, removal or check"));
                 drop(operation);
                 assert!(launch().await.starts_with("Invalid gateway IP 'no address'"));
             })

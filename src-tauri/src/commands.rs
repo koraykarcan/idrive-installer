@@ -11,8 +11,9 @@ use crate::releases::{
 use crate::units::cic::{prepare_cic_usb, read_cic_usb_logs, CicStickMode, CicStickReport};
 use crate::units::entrynav2::{install_entrynav2, uninstall_entrynav2};
 use crate::units::nbt::{install_nbt, prepare_nbt_valinet_usb, uninstall_nbt};
+use crate::units::nbt_check::{check_nbt, NbtCheckReport};
 use crate::units::nbtevo::{install_nbtevo, uninstall_nbtevo};
-use crate::units::own_work::{own_job_may_run, Operation, Restarting, OWN_JOB_MAY_RUN};
+use crate::units::own_work::{may_start_a_job, own_job_may_run, Operation, Restarting, OWN_JOB_MAY_RUN};
 use crate::units::reboot::{restart_over_ssh, SshRestart, CIC_HAS_NO_SSH};
 use crate::units::ssh_unlock::{
     launch_bavarian_ssh_client, launch_xayanix_evo_ssh_unlocker, write_user_nbt_ssh_bin_to_usb,
@@ -231,6 +232,27 @@ pub async fn identify_unit_cmd(
         ),
     }
     Ok(report)
+}
+
+/// Says what of CarPlay / Android Auto works on an NBT. Changes nothing there.
+#[tauri::command]
+pub async fn check_nbt_cmd(
+    params: SshConnectionParams,
+    state: State<'_, AppState>,
+) -> Result<NbtCheckReport, String> {
+    check_installed(&params, &state.logger).await
+}
+
+async fn check_installed(params: &SshConnectionParams, logger: &Logger) -> Result<NbtCheckReport, String> {
+    let operation = start_reading(UnitFamily::Nbt)?;
+    check_nbt(&operation, params, logger).await
+}
+
+/// Reading a head unit counts as an operation, see `Operation`. A unit that this app restarts would only give
+/// half an answer.
+fn start_reading(unit: UnitFamily) -> Result<Operation, String> {
+    may_start_a_job()?;
+    Operation::start(unit)
 }
 
 #[tauri::command]
@@ -931,6 +953,65 @@ mod tests {
     }
 
     #[test]
+    fn a_check_and_work_on_a_unit_keep_each_other_away() {
+        let (app, dir) = app("check");
+        let busy = "Not started: another installation, removal or check";
+        with_own_work(OwnWork::NONE, || {
+            block_on(async {
+                for check_first in [true, false] {
+                    let asked = std::sync::Arc::new(tokio::sync::Notify::new());
+                    let there = asked.clone();
+                    let (at_work, _) = listen(move |command| {
+                        there.notify_one();
+                        let mut steps = vec![Step::Wait(Duration::from_millis(50))];
+                        steps.extend(empty_unit(UnitFamily::Nbt, command));
+                        steps
+                    })
+                    .await;
+                    let (other, seen) = listen(|command| empty_unit(UnitFamily::Nbt, command)).await;
+                    let params = |port| at_port(port).unwrap();
+                    let meanwhile = async {
+                        asked.notified().await;
+                        let check = check_installed(&params(other), &app.logger).await;
+                        assert!(check.unwrap_err().starts_with(busy));
+                        for refused in [install(&app, other, UnitFamily::Nbt, false).await, uninstall(&app, other, UnitFamily::Nbt).await] {
+                            assert!(refused.unwrap_err().starts_with(busy));
+                        }
+                    };
+                    let work = async {
+                        if check_first {
+                            check_installed(&params(at_work), &app.logger).await.map(|_| ())
+                        } else {
+                            uninstall(&app, at_work, UnitFamily::Nbt).await.map(|_| ())
+                        }
+                    };
+                    let (done, ()) = tokio::join!(work, meanwhile);
+                    done.unwrap();
+                    assert!(seen.commands.lock().unwrap().is_empty());
+                }
+            });
+        });
+        // A unit that goes down gives half an answer.
+        with_own_work(OwnWork { restarts: 1, ..OwnWork::NONE }, || {
+            let refused = block_on(check_installed(&at_port(1).unwrap(), &app.logger)).unwrap_err();
+            assert_eq!(refused, crate::units::own_work::UNIT_RESTARTS);
+        });
+        // A check that lost its unit has changed nothing, so nothing has to wait for it.
+        with_own_work(OwnWork::NONE, || {
+            block_on(async {
+                let (port, _) = listen(|command| match command {
+                    c if c.starts_with("uname") => empty_unit(UnitFamily::Nbt, c),
+                    _ => vec![Step::Disconnect],
+                })
+                .await;
+                assert!(check_installed(&at_port(port).unwrap(), &app.logger).await.is_err());
+                assert!(!own_job_may_run(false) && Operation::start(UnitFamily::Nbt).is_ok());
+            });
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_second_operation_is_refused_from_the_first_command_of_the_first_one() {
         let (app, dir) = app("second-operation");
         let all = SSH_FAMILIES.iter().flat_map(|unit| [(*unit, true), (*unit, false)]);
@@ -953,7 +1034,7 @@ mod tests {
                             asked.notified().await;
                             for refused in [install(&app, other, second, false).await, uninstall(&app, other, second).await] {
                                 let error = refused.unwrap_err();
-                                assert!(error.starts_with("Not started: another installation or removal"), "{pages}: {error}");
+                                assert!(error.starts_with("Not started: another installation, removal or check"), "{pages}: {error}");
                             }
                             assert!(seen.commands.lock().unwrap().is_empty(), "{pages}");
                         };
