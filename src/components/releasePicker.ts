@@ -211,7 +211,7 @@ export function renderReleasePickerCard(
           el("span", { className: "pkg-tab-name", text: pkg.name }),
           el("span", {
             className: "pkg-tab-meta mono",
-            text: `${pkg.repo} • ${pkg.license}`,
+            text: `${pkg.repo} • ${backendText(pkg.license)}`,
           }),
         ]
       );

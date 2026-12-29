@@ -308,7 +308,7 @@ const translations = {
 
     creditsTitle: "Üçüncü Taraf Katkıda Bulunanlar & Bildirimler",
     creditsIntro:
-      "Bu araç aşağıdaki açık kaynak projelere ve topluluk geliştiricilerine güvenir. Her paket kendi upstream lisansına tabidir ve kullanıcı adına doğrudan ilgili depodan indirilir.",
+      "Bu araç aşağıdaki projelere ve topluluk geliştiricilerine güvenir. Her paket kendi lisansına tabidir ve kullanıcı adına doğrudan ilgili depodan indirilir.",
     disclaimerText:
       "Bu uygulama bağımsız bir açık kaynak araçtır; BMW AG, MINI veya Apple Inc. ile hiçbir bağlantısı veya onayı yoktur.",
   },
@@ -617,7 +617,7 @@ const translations = {
 
     creditsTitle: "Third-Party Credits & Notices",
     creditsIntro:
-      "This utility builds upon the work of the open-source projects and community contributors below. Each package remains subject to its upstream license and is downloaded directly from its repository.",
+      "This utility builds upon the work of the projects and community contributors below. Each package remains subject to its own license and is downloaded directly from its repository.",
     disclaimerText:
       "This is an independent open-source tool and is not affiliated with, endorsed by, or sponsored by BMW AG, MINI, or Apple Inc.",
   },

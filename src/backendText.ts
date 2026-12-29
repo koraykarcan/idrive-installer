@@ -128,6 +128,10 @@ export const TURKISH: ReadonlyArray<[RegExp, string]> = [
   [/^Found (\d+) log\/text file\(s\).*$/s, "USB bellekte $1 günlük dosyası bulundu. İçerikleri aşağıda."],
   [/^No CIC install logs found.*$/s, "Bu bellekte henüz CIC kurulum kaydı yok. CIC tamamen açıldıktan sonra belleği araca takın ve kendiliğinden yeniden başlamasını bekleyin."],
   [/^Note: CICVER dump folder detected.*$/s, "Not: Bellekte CICVER klasörü var. fs0.img dosyasını kimseyle paylaşmayın, aracınıza özel bilgiler içerir."],
+  [/^GPL-3\.0-or-later, parts (PolyForm Noncommercial 1\.0\.0)$/, "GPL-3.0-or-later, bazı bölümleri $1"],
+  [/^No license for the whole project; parts (GPL-3\.0) and (PolyForm Noncommercial 1\.0\.0)$/, "Projenin tümü için lisans belirtilmemiş; bölümleri $1 ve $2"],
+  [/^Freeware, non-commercial$/, "Ücretsiz, ticari olmayan kullanım için"],
+  [/^No license stated$/, "Lisans belirtilmemiş"],
   [/^Note: AADUMP folder detected.*$/s, "Not: Bellekte AADUMP klasörü var (desteklenmeyen CIC yazılımının dökümü)."],
 ];
 

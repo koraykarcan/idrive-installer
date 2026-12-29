@@ -26,6 +26,13 @@ const HOST_KEY_MISMATCH =
 
 // The English texts are the ones in src-tauri/src.
 const cases = [
+  ["No license stated", "Lisans belirtilmemiş"],
+  ["Freeware, non-commercial", "Ücretsiz, ticari olmayan kullanım için"],
+  ["GPL-3.0-or-later, parts PolyForm Noncommercial 1.0.0", "GPL-3.0-or-later, bazı bölümleri PolyForm Noncommercial 1.0.0"],
+  [
+    "No license for the whole project; parts GPL-3.0 and PolyForm Noncommercial 1.0.0",
+    "Projenin tümü için lisans belirtilmemiş; bölümleri GPL-3.0 ve PolyForm Noncommercial 1.0.0",
+  ],
   [HOST_KEY_MISMATCH, "Ünitenin SSH anahtarı değişmiş. Beklenen: SHA256:abc, gelen: SHA256:def."],
   ["The head unit refused to run a command over SSH.", "Ünite SSH üzerinden komut çalıştırmayı reddetti."],
   ["The head unit refused to run a command over SSH (ConnectFailed).", "Ünite SSH üzerinden komut çalıştırmayı reddetti."],
