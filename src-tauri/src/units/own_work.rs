@@ -357,6 +357,41 @@ mod tests {
     }
 
     #[test]
+    fn the_end_of_another_command_does_not_hide_a_lost_one() {
+        let run = |reply: fn() -> Vec<Step>| {
+            with_own_work(OwnWork::NONE, || {
+                block_on(async {
+                    let [asked, answered] = [(); 2].map(|_| std::sync::Arc::new(tokio::sync::Notify::new()));
+                    let there = asked.clone();
+                    let (session, _) = connect(move |command| {
+                        if command == "change" {
+                            return reply();
+                        }
+                        there.notify_one();
+                        [vec![Step::Wait(Duration::from_millis(100))], done(0, "")].into_iter().flatten().collect()
+                    })
+                    .await;
+                    // It starts before the work and ends during it.
+                    let read = async {
+                        session.exec("read", LONG).await.unwrap();
+                        answered.notify_one();
+                    };
+                    let work = async {
+                        asked.notified().await;
+                        let _work = Changing::start(&session).unwrap();
+                        let _ = session.exec("change", LONG).await;
+                        answered.notified().await;
+                    };
+                    tokio::join!(read, work);
+                });
+                own_job_may_run(true)
+            })
+        };
+        assert!(run(|| vec![Step::Close]));
+        assert!(!run(|| done(1, "")));
+    }
+
+    #[test]
     fn a_lost_job_and_a_lost_command_do_not_settle_each_other() {
         let in_an_hour = Some(Instant::now() + LONG * 60);
         let session = block_on(async { connect(|_| vec![]).await.0 });

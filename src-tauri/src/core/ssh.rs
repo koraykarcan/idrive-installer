@@ -273,6 +273,20 @@ async fn log_in(handle: &mut client::Handle<HostKeyHandler>, auth: &SshAuth) -> 
     Ok(authed)
 }
 
+/// A command or upload on its way, from the moment it was sent.
+struct Sent<'a> {
+    unseen_ends: &'a AtomicUsize,
+    end_seen: bool,
+}
+
+impl Drop for Sent<'_> {
+    fn drop(&mut self) {
+        if !self.end_seen {
+            self.unseen_ends.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}
+
 pub struct SshSession {
     handle: client::Handle<HostKeyHandler>,
     pub host_key_fingerprint: String,
@@ -364,8 +378,8 @@ impl SshSession {
         })
     }
 
-    /// How many commands and uploads were sent whose end nobody saw: the link dropped, the time ran out or
-    /// nobody waited any more. They may still run on the unit.
+    /// How many commands and uploads ended for this app before anybody saw their end: the link dropped, the
+    /// time ran out or nobody waited any more. They may still run on the unit. Never goes down.
     pub fn unseen_ends(&self) -> usize {
         self.unseen_ends.load(Ordering::Relaxed)
     }
@@ -392,7 +406,7 @@ impl SshSession {
                 .exec(true, command)
                 .await
                 .map_err(|e| format!("SSH exec error: {e}"))?;
-            self.unseen_ends.fetch_add(1, Ordering::Relaxed);
+            let mut on_unit = Sent { unseen_ends: &self.unseen_ends, end_seen: false };
             let send = async {
                 for chunk in input.unwrap_or_default().chunks(UPLOAD_CHUNK_BYTES) {
                     write.data(chunk).await?;
@@ -418,9 +432,7 @@ impl SshSession {
                 }
             }
             let code = end.code();
-            if !code.as_ref().is_err_and(|e| !e.starts_with(COMMAND_REFUSED)) {
-                self.unseen_ends.fetch_sub(1, Ordering::Relaxed);
-            }
+            on_unit.end_seen = code.as_ref().map_or_else(|e| e.starts_with(COMMAND_REFUSED), |_| true);
             code
         })
         .await;
