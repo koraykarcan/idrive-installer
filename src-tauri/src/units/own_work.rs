@@ -1,6 +1,7 @@
-//! Keeps what this app does to a head unit apart, on all pages: one installation or removal at a time, and
-//! no restart or SSH unlocker during it. The gateway resets whatever head unit is connected, also one that
-//! does not answer over SSH, and then nobody else can tell whether something runs there.
+//! Keeps what this app does to a head unit apart, on all pages: one installation or removal at a time, no SSH
+//! unlocker during it, and no restart from its first change on. The gateway resets whatever head unit is
+//! connected, also one that does not answer over SSH, and then nobody else can tell whether something runs
+//! there.
 
 use crate::core::ssh::SshSession;
 use crate::releases::catalog::UnitFamily;
