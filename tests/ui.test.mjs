@@ -41,6 +41,8 @@ let identify;
 let backendText;
 let setLang;
 let releases = [];
+/** What the Rust side answers to a download. */
+let downloaded;
 
 before(async () => {
   globalThis.document = {
@@ -49,7 +51,9 @@ before(async () => {
     createTextNode: (text) => new FakeElement("#text", text),
   };
   globalThis.window = {
-    __TAURI_INTERNALS__: { invoke: async () => ({ releases, offline: false }) },
+    __TAURI_INTERNALS__: {
+      invoke: async (command) => (command === "download_release_cmd" ? downloaded : { releases, offline: false }),
+    },
   };
   vite = await createServer({
     configFile: false,
@@ -99,6 +103,29 @@ test("refreshing keeps the pre-release box as the user set it", async () => {
   assert.equal(state.selectedPackageId, "two");
   await load();
   assert.equal(state.includePrerelease, true, "another package starts fresh");
+});
+
+test("only a file with a published digest is called verified", async () => {
+  setLang("en");
+  const release = (tag_name, sha256) => ({
+    package_id: "one", tag_name, name: "", channel: "stable", recommended: false, published_at: "", notes: "",
+    html_url: "", cached_locally: true, cached_path: null, asset: { name: "a.zip", download_url: "https://x", size: 1, sha256 },
+  });
+  const state = picker.createReleasePickerState("one");
+  state.releases = [release("v2", "ab"), release("v1", null)];
+  let done;
+  const show = () => picker.renderReleasePickerCard(state, { title: "", packages: [], rerender: () => done?.() }).card;
+  const rows = show().all().filter((e) => e.className?.startsWith("list-row") && !e.className.startsWith("list-row-"));
+  assert.deepEqual(rows.map((r) => r.textContent.includes("Not verified")), [false, true]);
+  assert.ok(rows.every((r) => r.textContent.includes("Cached offline")));
+
+  for (const [verified, says] of [[true, /SHA-256 verified/], [false, /ready but not verified/]]) {
+    downloaded = { path: "/x", verified };
+    const finished = new Promise((resolve) => (done = () => state.downloadingTag === null && resolve()));
+    show().all().find((e) => e.textContent === "Pre-download (For Offline Use)" && e.tag === "button").dispatchEvent(new Event("click"));
+    await finished;
+    assert.match(state.downloadMessage, says);
+  }
 });
 
 test("the identify page says that iDrive 5 or 6 is needed", () => {

@@ -152,11 +152,20 @@ pub async fn fetch_releases_cmd(
     Ok(ReleaseListResponse { releases, offline })
 }
 
+#[derive(Debug, Serialize)]
+pub struct DownloadedRelease {
+    pub path: String,
+    /// Whether the file was compared with a digest that its project published.
+    pub verified: bool,
+}
+
+const NOT_VERIFIED: &str = "not verified: no SHA-256 of its project is known for this file";
+
 #[tauri::command]
 pub async fn download_release_cmd(
     release: ReleaseInfo,
     state: State<'_, AppState>,
-) -> Result<String, String> {
+) -> Result<DownloadedRelease, String> {
     state.logger.info(
         "releases",
         format!("Downloading {} ({})...", release.asset.name, release.tag_name),
@@ -166,10 +175,20 @@ pub async fn download_release_cmd(
     match (from_cache, digest_verified) {
         (true, true) => state.logger.success("releases", format!("Verified cached package (SHA-256: {sha}).")),
         (false, true) => state.logger.success("releases", format!("Downloaded & verified package (SHA-256: {sha}).")),
-        (true, false) => state.logger.warn("releases", format!("Using cached package (no upstream SHA-256 published; local SHA-256: {sha}).")),
-        (false, false) => state.logger.warn("releases", format!("Downloaded package (no upstream SHA-256 published; local SHA-256: {sha}).")),
+        (true, false) => state.logger.warn("releases", format!("Using cached package ({NOT_VERIFIED}; local SHA-256: {sha}).")),
+        (false, false) => state.logger.warn("releases", format!("Downloaded package ({NOT_VERIFIED}; local SHA-256: {sha}).")),
     }
-    Ok(path.to_string_lossy().into_owned())
+    Ok(DownloadedRelease { path: path.to_string_lossy().into_owned(), verified: digest_verified })
+}
+
+/// The package for a USB stick. The log says if nothing is known to compare it with.
+async fn package_for_usb(release: &ReleaseInfo, state: &AppState) -> Result<PathBuf, String> {
+    let (path, sha, _, digest_verified) =
+        ensure_release_cached_with_client(&state.http_client, &state.cache_dir, release).await?;
+    if !digest_verified {
+        state.logger.warn("usb", format!("{} is {NOT_VERIFIED} (local SHA-256: {sha}).", release.asset.name));
+    }
+    Ok(path)
 }
 
 #[tauri::command]
@@ -252,7 +271,7 @@ async fn install_ssh_package(
     let operation = Operation::start(unit)?;
     let (archive_path, sha, _, digest_verified) =
         ensure_release_cached_with_client(&state.http_client, &state.cache_dir, &release).await?;
-    let status = if digest_verified { "SHA-256 verified" } else { "no upstream SHA-256" };
+    let status = if digest_verified { "SHA-256 verified" } else { NOT_VERIFIED };
     state.logger.info(
         "install",
         format!("Starting install of {package_id} {} ({status}: {sha})...", release.tag_name),
@@ -414,8 +433,7 @@ pub async fn prepare_nbt_usb_cmd(
     usb_mount: String,
     state: State<'_, AppState>,
 ) -> Result<OperationResult, String> {
-    let (archive_path, _, _, _) =
-        ensure_release_cached_with_client(&state.http_client, &state.cache_dir, &release).await?;
+    let archive_path = package_for_usb(&release, &state).await?;
     let logger = state.logger.clone();
     tokio::task::spawn_blocking(move || {
         let mount = std::path::Path::new(&usb_mount);
@@ -440,8 +458,7 @@ pub async fn prepare_cic_usb_cmd(
     if let Some(asset) = release.uninstall_asset.take().filter(|_| uninstall_mode) {
         release.asset = asset;
     }
-    let (archive_path, _, _, _) =
-        ensure_release_cached_with_client(&state.http_client, &state.cache_dir, &release).await?;
+    let archive_path = package_for_usb(&release, &state).await?;
     let logger = state.logger.clone();
     tokio::task::spawn_blocking(move || {
         let mount = std::path::Path::new(&usb_mount);

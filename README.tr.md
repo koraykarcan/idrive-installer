@@ -96,7 +96,7 @@ SSH kapalıysa NBT ve NBT EVO için **SSH Aç** sayfasına bakın.
 - **Yazmadan önce denetler:** başka bir ünitenin paketini kurmaz.
 - **Sürüm seçimi:** her projenin normal, beta ve deneme sürümlerini listeler.
 - **İnternetsiz çalışır:** indirilen paketler araçta kullanılmak üzere bilgisayarınızda kalır.
-- **Doğrulanmış indirme:** proje yayımladığında SHA-256 değerini denetler.
+- **Doğrulanmış indirme:** proje yayımladığında SHA-256 değerini denetler, sonra internet olmadan da. Denetlenemeyen dosyanın yanında **Doğrulanmadı** yazar.
 - **SSH yardımcıları:** NBT için kendi `NBT_SSH.BIN` dosyanızı USB belleğe yazar. NBT EVO için `bavarian-ssh-client` veya `Xayanix/nbt-evo-ssh-unlocker` aracını başlatır. İkincisi yalnızca `007.xxx` yazılımda açılır.
 - **Kayıtlar:** her adımı gösterir ve dosyaya kaydeder.
 - **Kendini günceller:** beta sürümler dahil, imzalı güncellemelerle.

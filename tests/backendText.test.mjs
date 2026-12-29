@@ -42,6 +42,13 @@ const cases = [
   ["Could not tell yet whether this is an NBT or an NBT EVO (node hu-jacinto: no hu-intel and no hu-omap board seen). Wait until iDrive has fully started (about 2 minutes after ignition) and try again. Nothing was written.", "Ünitenin NBT mi NBT EVO mu olduğu henüz anlaşılamadı (hu-jacinto: hu-intel ve hu-omap kartı görülmedi). iDrive tamamen açılana kadar bekleyin (kontak açıldıktan sonra yaklaşık 2 dakika) ve yeniden deneyin. Hiçbir şey yazılmadı."],
   ["This is an NBT, but the board that answers over SSH has no HMI data folder (/var/opt/hmi/data/rw). If iDrive is still starting, wait 2 minutes and try again. Nothing was changed.", "Bu bir NBT, ancak SSH üzerinden yanıt veren kartta HMI veri klasörü (/var/opt/hmi/data/rw) yok. iDrive hâlâ açılıyorsa 2 dakika bekleyip tekrar deneyin. Hiçbir şey değiştirilmedi."],
   ["Could not read the head unit's CarPlay library (Timed out downloading /opt/x.so). Nothing was written.", "Ünitenin CarPlay kütüphanesi okunamadı (Timed out downloading /opt/x.so). Hiçbir şey yazılmadı."],
+  ["The downloaded file carplay-1.0.zip is damaged: its SHA-256 is not the one from the download. It was not used. Connect to the internet, refresh the releases and download it again.", "İndirilen carplay-1.0.zip dosyası bozulmuş: SHA-256 değeri indirildiği zamankiyle aynı değil. Dosya kullanılmadı."],
+  ["The copy of /tmp/x on the head unit is not the same as the original (4 of 5 bytes).", "Üniteye yazılan /tmp/x dosyası aslıyla aynı değil (5 bayttan 4 bayt okundu)."],
+  ["EntryNav2 Android Auto detected", "EntryNav2 Android Auto bulundu"],
+  ["EntryNav2 Apple CarPlay detected", "EntryNav2 Apple CarPlay bulundu"],
+  ["EntryNav2 Apple CarPlay and Android Auto detected", "EntryNav2 Apple CarPlay ve Android Auto bulundu"],
+  ["NBT CarPlay/AA detected", "NBT CarPlay/AA bulundu"],
+  ["NBT-AAD detected", "NBT-AAD bulundu"],
   ["Unexpected NBT EVO board 'hu-x' (HMI folder found). Nothing was written.", "Beklenmeyen NBT EVO kartı: hu-x."],
   ["Could not locate iDrive 5/6 HMI folder on QNX node 'hu'. Nothing was written.", "Ünitede iDrive 5/6 klasörü bulunamadı (hu)."],
 ];

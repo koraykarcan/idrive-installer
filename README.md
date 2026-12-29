@@ -87,7 +87,7 @@ If SSH is closed, see the **Open SSH** page for NBT and NBT EVO.
 - **Checks before writing:** a package for another head unit is refused.
 - **Choice of versions:** lists stable, beta and pre-release versions of each project.
 - **Works offline:** downloaded packages are kept on your computer for use in the car.
-- **Verified downloads:** checks SHA-256 whenever the project publishes it.
+- **Verified downloads:** checks SHA-256 whenever the project publishes it, also later without internet. A file that cannot be checked is marked **Not verified**.
 - **SSH helpers:** writes your own `NBT_SSH.BIN` to USB for NBT, and starts `bavarian-ssh-client` or `Xayanix/nbt-evo-ssh-unlocker` for NBT EVO. The second one opens only on `007.xxx` software.
 - **Logs:** shows every step and saves it to a file.
 - **Updates itself,** beta versions included, with signed updates.

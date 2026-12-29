@@ -63,6 +63,7 @@ interface ReleaseAssetInfo {
   name: string;
   download_url: string;
   size: number;
+  /** What the project published; null means that the file cannot be verified. */
   sha256: string | null;
 }
 
@@ -224,8 +225,14 @@ export function fetchReleases(
   return promise;
 }
 
-export function downloadRelease(release: ReleaseInfo): Promise<string> {
-  return invoke<string>("download_release_cmd", { release });
+export interface DownloadedRelease {
+  path: string;
+  /** Whether the file was compared with a digest that its project published. */
+  verified: boolean;
+}
+
+export function downloadRelease(release: ReleaseInfo): Promise<DownloadedRelease> {
+  return invoke<DownloadedRelease>("download_release_cmd", { release });
 }
 
 export function probeUnit(

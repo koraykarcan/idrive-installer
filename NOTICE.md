@@ -7,7 +7,7 @@ and [`oguzkarcan/EntryNav2-CarPlay`](https://github.com/oguzkarcan/EntryNav2-Car
 
 This application does **not** bundle the third-party head unit packages below; it downloads
 official releases directly from their upstream GitHub repositories on demand and verifies
-their SHA-256 digests before installation. Each package remains under its own license.
+their SHA-256 digests before installation if upstream publishes them. Each package remains under its own license.
 
 ## Supported Head Unit Projects
 

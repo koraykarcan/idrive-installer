@@ -321,6 +321,12 @@ export function renderReleasePickerCard(
               text: t("badgeCached"),
             })
           : null,
+        rel.cached_locally && !rel.asset.sha256
+          ? el("span", {
+              className: "badge badge-warn",
+              text: t("badgeNotVerified"),
+            })
+          : null,
       ]);
 
       const dateSuffix =
@@ -360,10 +366,10 @@ export function renderReleasePickerCard(
         state.downloadError = null;
         opts.rerender();
         try {
-          await downloadRelease(rel);
+          const { verified } = await downloadRelease(rel);
           rel.cached_locally = true;
           if (state.selectedPackageId === rel.package_id) {
-            state.downloadMessage = `${t("downloadedOk")} (${rel.tag_name})`;
+            state.downloadMessage = `${t(verified ? "downloadedOk" : "downloadedNotVerified")} (${rel.tag_name})`;
           }
         } catch (err) {
           if (state.selectedPackageId === rel.package_id) {
@@ -395,7 +401,7 @@ export function renderReleasePickerCard(
           el("span", { className: "kv-label", text: t("releaseSha") }),
           el("span", {
             className: "kv-value mono",
-            text: selectedRelease.asset.sha256 ?? "—",
+            text: selectedRelease.asset.sha256 ?? t("releaseShaUnknown"),
           }),
         ]),
         el("div", { className: "kv-item" }, [

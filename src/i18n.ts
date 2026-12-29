@@ -96,6 +96,7 @@ const translations = {
     // Badges
     badgeBeta: "Beta",
     badgeCached: "Çevrimdışı hazır",
+    badgeNotVerified: "Doğrulanmadı",
     badgeStable: "Normal (Stable)",
     badgePrerelease: "Deneme sürümü (Pre-release)",
     badgeRecommended: "Önerilen",
@@ -171,6 +172,9 @@ const translations = {
     preDownloadBtn: "Önceden İndir (Çevrimdışı için)",
     downloading: "İndiriliyor...",
     downloadedOk: "Paket indirildi ve SHA-256 doğrulandı.",
+    downloadedNotVerified:
+      "Paket hazır ama doğrulanmadı: projenin bu dosya için yayımladığı bir SHA-256 değeri bilinmiyor.",
+    releaseShaUnknown: "Bilinmiyor. Dosya doğrulanamaz.",
     releaseSha: "SHA-256",
     releaseSize: "Boyut",
     releaseNotesTitle: "Sürüm Notları",
@@ -392,6 +396,7 @@ const translations = {
     // Badges
     badgeBeta: "Beta",
     badgeCached: "Cached offline",
+    badgeNotVerified: "Not verified",
     badgeStable: "Stable",
     badgePrerelease: "Pre-release",
     badgeRecommended: "Recommended",
@@ -467,6 +472,9 @@ const translations = {
     preDownloadBtn: "Pre-download (For Offline Use)",
     downloading: "Downloading...",
     downloadedOk: "Package downloaded and SHA-256 verified.",
+    downloadedNotVerified:
+      "The package is ready but not verified: no SHA-256 published by its project is known for this file.",
+    releaseShaUnknown: "Unknown. The file cannot be verified.",
     releaseSha: "SHA-256",
     releaseSize: "Size",
     releaseNotesTitle: "Release Notes",
