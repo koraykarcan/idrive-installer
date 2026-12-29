@@ -1,6 +1,6 @@
 pub mod catalog;
 
-use crate::core::http::{build_http_client, download_verified_with_client, sha256_file};
+use crate::core::http::{build_http_client, download_to, sha256_file, Target};
 use catalog::{find_package, PackageCatalogItem};
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
@@ -618,6 +618,8 @@ pub async fn ensure_release_cached_with_client(
     let pkg = find_package(&release.package_id)
         .ok_or_else(|| format!("Unknown package id: {}", release.package_id))?;
     let dest = cache_path_for(cache_root, &release.package_id, &release.tag_name, &release.asset.name)?;
+    // The file and its digest belong together, so nobody else may change one of them until the end.
+    let target = Target::alone(&dest).await;
     let is_cached = tokio::fs::metadata(&dest).await.is_ok_and(|m| m.is_file());
     // What the window sends is not used here: only the file says what was known at the time of the download.
     let stored = stored_digest(&dest);
@@ -658,8 +660,12 @@ pub async fn ensure_release_cached_with_client(
     if stored.as_deref() != published {
         store_digest(&dest, None);
     }
-    let (path, sha, from_cache) =
-        download_verified_with_client(client, &release.asset.download_url, &dest, published).await?;
+    let result = download_to(client, &release.asset.download_url, &target, published).await;
+    if result.is_err() && !dest.exists() {
+        // The file was damaged and there is no new one. Its digest must not wait for another file.
+        store_digest(&dest, None);
+    }
+    let (path, sha, from_cache) = result?;
     if published.is_some() {
         // The file is the published one now.
         store_digest(&path, Some(&sha));
@@ -841,6 +847,8 @@ mod tests {
         let error = cache.online(Some(b"good")).unwrap_err();
         assert!(error.starts_with("Download failed for "), "{error}");
         assert!(cache.listed().is_empty());
+        // Nor does its digest stay for a file that comes here later.
+        assert!(!digest_path(&cache.file).unwrap().exists());
     }
 
     #[test]
