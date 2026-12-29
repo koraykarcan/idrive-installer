@@ -664,6 +664,8 @@ occupy() {
         file) echo other > "$2"; _what='is not a folder' ;;
         folder) mkdir "$2"; _what='is a folder' ;;
         pipe) mkfifo "$2"; _what='is neither a file nor a folder' ;;
+        link) echo keep > "$T/target"; ln -s "$T/target" "$2"; _what='is a link' ;;
+        nowhere) ln -s "$T/nowhere" "$2"; _what='is a link' ;;
     esac
 }
 
@@ -728,6 +730,8 @@ test_wrong_kinds_at_the_names_of_the_installer_are_refused() {
 file var/local/data/CarPlay/.install-backup
 folder opt/carplay/carplayd
 folder ${RULE#"$R"/}
+link var/local/data/CarPlay/carplay.conf.new
+nowhere opt/carplay/carplayd
 END
     cat "$T/installed" - > "$T/new" <<END
 file var/local/data/CarPlay
@@ -744,6 +748,8 @@ folder opt/hmi/data/ro/Plugins/EntryCarPlay/EntryCarPlay.xml
 folder etc/systemd/system/entry-carplay.service
 file etc/udev/rules.d
 pipe ${RULE#"$R"/}
+link opt/carplay/.installed-by-entrycarplay
+nowhere opt/carplay/.installed-by-entrycarplay
 END
     for _state in new installed; do
         [ "$_state" = new ] || { upload 1; job install 1 "0 installed"; }
@@ -752,6 +758,8 @@ END
             cp -pR "$T/clean" "$R"
             occupy "$_kind" "$R/$_path"
             refused_install "$R/$_path" "$_what"
+            [ "$_kind" != link ] || check [ "$(cat "$T/target")" = keep ]
+            check_not [ -e "$T/nowhere" ]
             case $_path in
                 */CarPlay|*/.install-backup)
                     # It is no reason to keep CarPlay.
@@ -763,6 +771,29 @@ END
             mv "$T/clean" "$R"
         done 3< "$T/$_state"
     done
+}
+
+test_folders_on_the_way_may_be_links() {
+    for _path in opt etc/udev; do
+        mkdir -p "$R/usr/$_path"
+        cp -pR "$R/$_path/." "$R/usr/$_path/"
+        rm -r "${R:?}/$_path"
+        ln -s "$R/usr/$_path" "$R/$_path"
+    done
+    tree > "$T/before"
+    upload 1
+    job install 1 "0 installed"
+    upload 2
+    job install 1 "0 installed"
+    check cmp "$STAGE/install-root/opt/carplay/carplayd" "$R/usr/opt/carplay/carplayd"
+    upload 2
+    job uninstall 0 "0 removed"
+    check [ -L "$R/opt" ]
+    check [ -L "$R/etc/udev" ]
+    # After an update the settings stay.
+    rm -r "${DATA:?}"
+    tree > "$T/after"
+    check diff "$T/before" "$T/after"
 }
 
 # A new staging folder can be made, so nobody has the lock.

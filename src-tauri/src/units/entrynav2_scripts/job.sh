@@ -292,11 +292,12 @@ check_folder() {
     [ "$cf" = "$R" ] || [ -d "$cf" ] || refuse "$cf is not a folder"
 }
 
-# install.sh writes this file, next to it first, and can save the one that is there.
+# install.sh writes this file, next to it first, and can save the one that is there. No release and no
+# document of it makes a link at these names. A folder on the way may be one, for example /opt.
 check_file_name() {
     for cn in "$R/$1" "$R/$1.new" "$BACKUP/files/$1"; do
+        check_plain "$cn"
         [ ! -d "$cn" ] || refuse "$cn is a folder"
-        [ ! -e "$cn" ] || [ -f "$cn" ] || refuse "$cn is neither a file nor a folder"
         check_folder "${cn%/*}"
     done
 }
@@ -331,11 +332,7 @@ prepare() {
             check_plain "$BACKUP/${f#./}"
         done < "$JOB/tree1"
     fi
-    if [ "$1" = install ]; then
-        # install.sh writes it if uninstall.sh or its own way back has removed what a link leads to.
-        check_plain "$DATA/carplay.conf"
-        check_names
-    fi
+    [ "$1" != install ] || check_names
     HAD_INSTALL=0
     have_install && HAD_INSTALL=1
     if ! cp "$STAGE/uninstall.sh" "$JOB/uninstall.sh" || ! snapshot_settings || ! save_rollback; then
