@@ -16,6 +16,7 @@ import {
   type UsbPickerState,
 } from "../components/usbPicker";
 import { t } from "../i18n";
+import { guideLink } from "./guideView";
 
 export interface SshOpenViewState extends UsbPickerState {
   nbtBinPath: string | null;
@@ -55,6 +56,7 @@ export function createSshOpenViewState(): SshOpenViewState {
 export function renderSshOpenView(
   container: HTMLElement,
   state: SshOpenViewState,
+  onOpenGuide: () => void,
   rerender: () => void
 ): void {
   clearEl(container);
@@ -76,6 +78,7 @@ export function renderSshOpenView(
       el("div", { className: "view-title-group" }, [
         el("h1", { text: t("sshOpenTitle") }),
         el("p", { text: t("sshOpenDesc") }),
+        guideLink(onOpenGuide),
       ]),
     ])
   );
