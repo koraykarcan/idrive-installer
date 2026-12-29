@@ -954,14 +954,15 @@ async fn install_carplay_adv(
 
 /// Shared QNX `ksh` header for NBT-AAD install/uninstall scripts (matches upstream `evoaa.rs`, but for
 /// `same_file`). `same_file` returns 0 if both files are the same and 1 if not. It returns 2 if the unit has
-/// no tool to tell: upstream takes that for the same.
+/// no tool to tell, and 3 if it has one that cannot read them: upstream takes both for the same.
 const AA_SCRIPT_ROOT: &str = r#"trap '' HUP
 say() { echo "$*"; }
 fail() { say "ERROR: $*"; exit 1; }
 same_file() {
-  a=$(cksum < $1 2>/dev/null)
-  if [ -n "$a" ]; then [ "$a" = "$(cksum < $2 2>/dev/null)" ]; return; fi
-  cmp -s $1 $2 2>/dev/null; a=$?; [ $a -le 1 ] && return $a; return 2
+  a=$(cksum < $1 2>/dev/null) && b=$(cksum < $2 2>/dev/null) && [ -n "$a" ] && { [ "$a" = "$b" ]; return; }
+  cmp -s $1 $2 2>/dev/null; a=$?; [ $a -le 1 ] && return $a
+  case $a in 126|127) cksum < /dev/null >/dev/null 2>&1 || return 2;; esac
+  return 3
 }
 read_only() { mount -ur $R/fs/sda0 2>/dev/null || { sleep 3; mount -ur $R/fs/sda0; } || say "WARN_RW"; }
 case "$0" in */fs/sda1/opt/nbt-aad-upload/run.sh) R=${0%/fs/sda1/opt/nbt-aad-upload/run.sh};; *) fail "started the wrong way ($0). Nothing was changed.";; esac"#;
@@ -980,12 +981,15 @@ aside_failed() {{
   rm -rf $N; fail "the old files could not be moved aside (in use?): they are back as they were. Restart the head unit and try again."
 }}
 new_file() {{
-  cp $1 $2 && same_file $1 $2; case $? in
-    0) return;;
-    2) a="could not be compared with its copy (the head unit has neither cksum nor cmp)";;
-    *) a="did not copy (storage full?)";;
-  esac
-  rm -rf $N; fail "${{1##*/}} $a. Nothing was changed."
+  why="did not copy (storage full?)"
+  if cp $1 $2; then
+    same_file $1 $2; case $? in
+      0) return;;
+      2) why="could not be compared with its copy (the head unit has neither cksum nor cmp)";;
+      3) why="could not be compared with its copy (read error)";;
+    esac
+  fi
+  rm -rf $N; fail "${{1##*/}} $why. Nothing was changed."
 }}
 slay -f nbt-aad >/dev/null 2>&1; slay -f kombi-player >/dev/null 2>&1
 mount -uw $R/fs/sda0 || fail "the system partition could not be made writable. Nothing was changed."
@@ -1870,7 +1874,7 @@ pub(crate) mod tests {
         use std::os::unix::fs::{symlink, PermissionsExt};
         let base = std::env::temp_dir().join(format!("idi-aa-copy-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
-        let install = |name: &str, checks: &[&str], cp: Option<&str>| {
+        let install = |name: &str, checks: &[&str], fakes: &[(&str, &str)]| {
             let (root, tools) = (base.join(name), base.join(name).join("tools"));
             let put = |path: &str, text: &str| {
                 let path = root.join(path.trim_start_matches('/'));
@@ -1889,9 +1893,11 @@ pub(crate) mod tests {
             for tool in ["slay", "mount"] {
                 put(&format!("tools/{tool}"), "#!/bin/sh\nexit 0\n");
             }
+            for (tool, program) in fakes {
+                put(&format!("tools/{tool}"), program);
+            }
             for tool in ["rm", "mkdir", "mv", "chmod", "cp"].iter().chain(checks) {
-                if let ("cp", Some(cp)) = (*tool, cp) {
-                    put("tools/cp", cp);
+                if tools.join(tool).exists() {
                     continue;
                 }
                 let place = ["/bin", "/usr/bin"].iter().map(|dir| Path::new(dir).join(tool)).find(|p| p.exists());
@@ -1911,16 +1917,34 @@ pub(crate) mod tests {
             (new[0], last_script_error(&text))
         };
 
-        let half: Option<&str> = Some("#!/bin/sh\nprintf half > \"$2\"\n");
-        for (name, checks) in [("cksum", &["cksum"][..]), ("cmp", &["cmp"])] {
-            assert!(install(name, checks, None).0, "{name}");
-            let (new, error) = install(&format!("{name}-half"), checks, half);
-            assert!(!new && error == "nbt-aad did not copy (storage full?). Nothing was changed.", "{name}: {error}");
+        const NOT_COPIED: &str = "did not copy (storage full?)";
+        const NO_TOOL: &str = "could not be compared with its copy (the head unit has neither cksum nor cmp)";
+        const NOT_READ: &str = "could not be compared with its copy (read error)";
+        let half = ("cp", "#!/bin/sh\nprintf half > \"$2\"\n");
+        // The exit codes that these tools have for an error.
+        let cp_fails = ("cp", "#!/bin/sh\nexit 2\n");
+        let cmp_fails = ("cmp", "#!/bin/sh\nexit 2\n");
+        // It works, but not with these files.
+        let cksum_fails = ("cksum", "#!/bin/sh\nread line && exit 1\necho 4294967295 0\n");
+        for checks in [&["cksum"][..], &["cmp"], &["cksum", "cmp"]] {
+            assert!(install(&checks.concat(), checks, &[]).0, "{checks:?}");
         }
-        for (name, cp) in [("none", None), ("none-half", half)] {
-            let (new, error) = install(name, &[], cp);
-            assert!(!new && error.starts_with("nbt-aad could not be compared with its copy"), "{name}: {error}");
-            assert!(error.ends_with("Nothing was changed."), "{error}");
+        // One of the two is enough.
+        assert!(install("cksum-fails-cmp", &["cmp"], &[cksum_fails]).0);
+        assert!(install("cksum-cmp-fails", &["cksum"], &[cmp_fails]).0);
+        for (name, checks, fakes, why) in [
+            ("cksum-half", &["cksum"][..], &[half][..], NOT_COPIED),
+            ("cmp-half", &["cmp"], &[half], NOT_COPIED),
+            ("cp-fails", &["cksum"], &[cp_fails], NOT_COPIED),
+            ("cp-fails-none", &[], &[cp_fails], NOT_COPIED),
+            ("none", &[], &[], NO_TOOL),
+            ("none-half", &[], &[half], NO_TOOL),
+            ("cmp-fails", &[], &[cmp_fails], NOT_READ),
+            ("cksum-fails", &[], &[cksum_fails], NOT_READ),
+            ("both-fail", &[], &[cksum_fails, cmp_fails], NOT_READ),
+        ] {
+            let (new, error) = install(name, checks, fakes);
+            assert!(!new && error == format!("nbt-aad {why}. Nothing was changed."), "{name}: {error}");
         }
         let _ = std::fs::remove_dir_all(&base);
     }
