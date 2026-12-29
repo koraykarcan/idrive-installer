@@ -429,6 +429,8 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(100));
             }
             link.write_all(&hsfz_frame(0x0012, &[])).unwrap();
+            // A socket that closes with unread data resets the link. Windows then drops what the app has not read.
+            link.read_exact(&mut [0; 7]).unwrap();
             link.write_all(&answer(&[0x51, 0x01])).unwrap();
         });
         assert_eq!(result, Ok(()));
@@ -440,11 +442,18 @@ mod tests {
     fn a_gateway_that_does_not_read_cannot_hold_a_write() {
         let gateway = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let mut sock = TcpStream::connect(gateway.local_addr().unwrap()).unwrap();
-        let _link = gateway.accept().unwrap();
+        let link = gateway.accept().unwrap().0;
+        // Then a write without a limit ends too, and the test fails instead of hanging.
+        std::thread::spawn(move || {
+            std::thread::sleep(CAR_GIVES_UP);
+            drop(link);
+        });
         let start = Instant::now();
-        // More than all buffers hold: the first write takes a part, and the next one has no time left.
         let limit = Duration::from_secs(3);
-        write_all_deadline(&mut sock, &vec![0; 64 << 20], start + limit).unwrap_err();
+        // Many writes, to 256 MiB in all: more than all buffers hold. Windows can take one large write whole.
+        let data = vec![0; 64 << 10];
+        let stopped = (0..4096).any(|_| write_all_deadline(&mut sock, &data, start + limit).is_err());
+        assert!(stopped);
         assert!(start.elapsed() < limit * 7 / 4, "{:?}", start.elapsed());
     }
 
