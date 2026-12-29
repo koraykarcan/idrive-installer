@@ -101,6 +101,16 @@ export interface UnitViewNav {
   busyElsewhere: boolean;
 }
 
+/** Whether an installation or removal runs on the page of another unit than `unit`. */
+export function isBusyElsewhere(
+  unit: UnitFamily,
+  pages: Pick<UnitViewState, "unit" | "busyAction">[]
+): boolean {
+  return pages.some(
+    (page) => page.unit !== unit && (page.busyAction === "install" || page.busyAction === "uninstall")
+  );
+}
+
 export function createUnitViewState(
   unit: SshUnitFamily,
   defaultPackageId: string

@@ -78,6 +78,19 @@ test("a restart does not keep the host key warning of an earlier attempt", async
   assert.equal(state.tofuCandidateKey, null);
 });
 
+test("only an installation or removal on another page counts as busy elsewhere", () => {
+  const pages = (busyAction) => [
+    { unit: "entrynav2", busyAction: null },
+    { unit: "nbt", busyAction },
+    { unit: "nbtevo", busyAction: null },
+  ];
+  for (const [busyAction, busy] of [["install", true], ["uninstall", true], ["reboot", false], ["usb", false], [null, false]]) {
+    assert.equal(view.isBusyElsewhere("entrynav2", pages(busyAction)), busy, busyAction);
+    assert.equal(view.isBusyElsewhere("nbtevo", pages(busyAction)), busy, busyAction);
+    assert.equal(view.isBusyElsewhere("nbt", pages(busyAction)), false, `own page: ${busyAction}`);
+  }
+});
+
 test("a page waits for the installation on another page", () => {
   const state = view.createUnitViewState("nbt", "");
   state.probeResult = { matches_expected: true, warnings: [], details: [] };
