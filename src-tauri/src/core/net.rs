@@ -116,10 +116,14 @@ fn connect_from(adapter: Option<&Adapter>, addr: &SocketAddr, timeout: Duration)
 /// How long the other adapters may take when one has refused. A head unit on the cable answers at once, and an
 /// adapter without one would hold every "SSH is closed" for the whole time of a connection.
 const AFTER_A_REFUSAL: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 3000 });
+/// How long a server on one of several adapters may take for its greeting. A head unit that is still starting
+/// needs a moment, and a proxy on another adapter never greets.
+const SLOW_GREETING: Duration = Duration::from_secs(6);
+const GREETING_MARGIN: Duration = Duration::from_millis(500);
 
-/// The adapter on which an address proved to be the car: the gateway with its answer, a head unit with a
-/// connection. A refusal proves nothing, because a router or a VPN on another adapter refuses too. It only
-/// matters for computers with two or more adapters.
+/// The adapter on which an address proved to be the car: the gateway with its answer, a head unit with its SSH
+/// greeting. A refusal or an open port proves nothing, because a router, a VPN or a proxy on another adapter does
+/// the same. It only matters for computers with two or more adapters.
 #[derive(Default)]
 struct Routes(Mutex<Option<HashMap<Ipv4Addr, Adapter>>>);
 
@@ -140,82 +144,143 @@ impl Routes {
     }
 
     /// What the search has seen at an address. Nothing there can replace the adapter on which the gateway gave
-    /// its answer. After a refusal, the next connection looks on all adapters.
+    /// its answer. After an answer that is not SSH, the next connection looks on all adapters.
     fn learn(&self, ip: Ipv4Addr, source: &str, adapter: Option<Adapter>, answer: PortState) {
         if source != GATEWAY && answer != PortState::NoAnswer && is_link_local(ip) {
-            self.set(ip, adapter.filter(|_| answer != PortState::Refused));
+            self.set(ip, adapter.filter(|_| answer == PortState::Ssh));
         }
     }
 
-    /// Runs `connect` with the adapter on which `ip` proved itself. If that is not known, or if `ip` refuses
-    /// there, all are tried at the same time and the first connection counts.
+    /// Runs `connect` with the adapter on which `ip` proved itself. If that is not known, or if `ip` refuses or
+    /// does not greet there, all are tried at the same time.
+    ///
+    /// `greets`: whether the server at the other end introduces itself in this time. The first one that does
+    /// counts, and its adapter is remembered. `None`: such a server never speaks first. Then the first connection
+    /// counts, but it proves nothing.
     fn connect<T: Send + 'static>(
         &self,
         ip: Ipv4Addr,
         adapters: Vec<Adapter>,
         connect: impl Fn(Option<&Adapter>) -> IoResult<T> + Send + Sync + 'static,
+        greets: impl Fn(&T, Duration) -> Option<bool> + Send + Sync + 'static,
     ) -> IoResult<T> {
         if adapters.len() < 2 {
             return connect(adapters.first());
         }
         if let Some(known) = self.get(ip).filter(|known| adapters.contains(known)) {
             let result = connect(Some(&known));
-            if result.is_ok() {
+            if result.as_ref().is_ok_and(|link| greets(link, GREETING) != Some(false)) {
                 return result;
             }
-            // The cable may be on another adapter now. A refusal leaves time to look there at once, and
-            // otherwise the next attempt does it.
+            // The cable may be on another adapter now. A refusal or a server that is not SSH leaves time to look
+            // there at once, and otherwise the next attempt does it.
             self.set(ip, None);
             if result.as_ref().is_err_and(|e| e.kind() != ErrorKind::ConnectionRefused) {
                 return result;
             }
         }
         let (answers, first) = mpsc::channel();
-        let connect = Arc::new(connect);
+        let ask = Arc::new((connect, greets));
         for adapter in adapters {
-            let (answers, connect) = (answers.clone(), connect.clone());
+            let (answers, ask) = (answers.clone(), ask.clone());
             // Nobody waits for the others: a connection that comes too late closes by itself.
             std::thread::spawn(move || {
-                let result = connect(Some(&adapter));
-                let _ = answers.send((adapter, result));
+                let (connect, greets) = &*ask;
+                let answer = match connect(Some(&adapter)) {
+                    Err(e) => Answer::Failed(e),
+                    Ok(link) => {
+                        let _ = answers.send(Answer::Accepted);
+                        match greets(&link, SLOW_GREETING) {
+                            Some(true) => Answer::Greeted(link, adapter),
+                            Some(false) => Answer::Silent(link),
+                            None => Answer::Open(link),
+                        }
+                    }
+                };
+                let _ = answers.send(answer);
             });
         }
         drop(answers);
         let mut why = Error::from(ErrorKind::TimedOut);
-        let mut refused_at = None;
+        let mut silent = None;
+        // When to stop: some time after the first answer that is of no use, but not before everything that has
+        // accepted could greet.
+        let mut until = None;
+        let mut greeting_until = Instant::now();
         loop {
-            let next = match refused_at {
+            let next = match until {
                 None => first.recv().ok(),
-                Some(at) => first.recv_timeout(AFTER_A_REFUSAL.saturating_sub(Instant::elapsed(&at))).ok(),
+                Some(until) => {
+                    let left = greeting_until.max(until).saturating_duration_since(Instant::now());
+                    first.recv_timeout(left).ok()
+                }
             };
             match next {
-                Some((adapter, Ok(link))) => {
+                Some(Answer::Accepted) => greeting_until = Instant::now() + SLOW_GREETING + GREETING_MARGIN,
+                Some(Answer::Greeted(link, adapter)) => {
                     self.set(ip, Some(adapter));
                     return Ok(link);
                 }
+                Some(Answer::Open(link)) => return Ok(link),
+                Some(Answer::Silent(link)) => {
+                    until.get_or_insert_with(|| Instant::now() + AFTER_A_REFUSAL);
+                    silent.get_or_insert(link);
+                }
                 // A refusal says more than no answer.
-                Some((_, Err(e))) if e.kind() == ErrorKind::ConnectionRefused => {
-                    refused_at.get_or_insert_with(Instant::now);
+                Some(Answer::Failed(e)) if e.kind() == ErrorKind::ConnectionRefused => {
+                    until.get_or_insert_with(|| Instant::now() + AFTER_A_REFUSAL);
                     why = e;
                 }
-                Some((_, Err(e))) if refused_at.is_none() => why = e,
-                Some(_) => {}
-                None => return Err(why),
+                Some(Answer::Failed(e)) if why.kind() != ErrorKind::ConnectionRefused => why = e,
+                Some(Answer::Failed(_)) => {}
+                // The caller gives a silent one more time and says what is wrong with it.
+                None => return silent.ok_or(why),
             }
         }
     }
 }
 
-/// Connects to `addr`. An address on the ENET cable (169.254.x.x) is reached through the adapter on which it
-/// answers, so that a laptop with Wi-Fi and other adapters does not look for it on the wrong one.
+/// What one adapter has to say while all are tried.
+enum Answer<T> {
+    Failed(Error),
+    /// There is a connection. What it is worth follows.
+    Accepted,
+    Greeted(T, Adapter),
+    /// It did not greet.
+    Silent(T),
+    /// A server that never speaks first.
+    Open(T),
+}
+
+/// Connects to the SSH server at `addr`. An address on the ENET cable (169.254.x.x) is reached through the adapter
+/// on which it greets, so that a laptop with Wi-Fi and other adapters does not look for it on the wrong one.
 pub fn tcp_connect_car(addr: &SocketAddr, timeout: Duration) -> IoResult<TcpStream> {
+    connect_car(addr, timeout, |link, limit| Some(greets_with_ssh(link, limit)))
+}
+
+fn connect_car(
+    addr: &SocketAddr,
+    timeout: Duration,
+    greets: impl Fn(&TcpStream, Duration) -> Option<bool> + Send + Sync + 'static,
+) -> IoResult<TcpStream> {
     let addr = *addr;
     match addr {
         SocketAddr::V4(v4) if is_link_local(*v4.ip()) => {
-            ROUTES.connect(*v4.ip(), cable_adapters(), move |adapter| connect_from(adapter, &addr, timeout))
+            ROUTES.connect(*v4.ip(), cable_adapters(), move |adapter| connect_from(adapter, &addr, timeout), greets)
         }
         _ => connect_from(None, &addr, timeout),
     }
+}
+
+/// Connects to the gateway. It does not speak first over TCP, so a gateway whose address the user typed is asked
+/// over UDP before: that shows its adapter.
+fn connect_gateway(gw: IpAddr, timeout: Duration) -> IoResult<TcpStream> {
+    if let IpAddr::V4(ip) = gw {
+        if is_link_local(ip) && ROUTES.get(ip).is_none() && cable_adapters().len() > 1 {
+            discover_gateway_udp();
+        }
+    }
+    connect_car(&SocketAddr::new(gw, 6801), timeout, |_, _| None)
 }
 
 pub fn hsfz_frame(ctrl: u16, payload: &[u8]) -> Vec<u8> {
@@ -376,16 +441,14 @@ fn gateway_read_on_sock(sock: &mut TcpStream, ecu: u8, uds: &[u8], end: Instant)
 
 /// Sends a read-only UDS request through the HSFZ gateway (TCP 6801, tester 0xF4).
 pub fn gateway_read(gw: IpAddr, ecu: u8, uds: &[u8]) -> Result<Vec<u8>, String> {
-    let addr = SocketAddr::new(gw, 6801);
-    let mut sock = tcp_connect_car(&addr, Duration::from_secs(5))
+    let mut sock = connect_gateway(gw, Duration::from_secs(5))
         .map_err(|e| format!("Cannot reach HSFZ gateway {gw}:6801 ({e})"))?;
     gateway_read_on_sock(&mut sock, ecu, uds, Instant::now() + READ_LIMIT)
 }
 
 /// Sends UDS ECU Hard Reset (0x11 0x01) to head unit (ECU 0x63) via HSFZ gateway.
 pub fn gateway_reboot_hu(gw: IpAddr) -> Result<(), String> {
-    let addr = SocketAddr::new(gw, 6801);
-    let mut sock = tcp_connect_car(&addr, Duration::from_secs(5))
+    let mut sock = connect_gateway(gw, Duration::from_secs(5))
         .map_err(|e| format!("Cannot reach HSFZ gateway {gw}:6801 ({e})"))?;
     gateway_reset_on_sock(&mut sock, RESET_LIMIT)
 }
@@ -516,25 +579,38 @@ const CAR_DATA_LIMIT: Duration = Duration::from_secs(6);
 const SSH_PORTS: [u16; 2] = [22, 31];
 const GATEWAY: &str = "HSFZ Gateway";
 
-/// Whether the server introduces itself as SSH. It may send other lines before that (RFC 4253, 4.2).
-fn greets_with_ssh(link: &mut TcpStream, limit: Duration) -> bool {
+/// Whether the server introduces itself as SSH. It may send other lines before that (RFC 4253, 4.2). Everything it
+/// sent is still there for who reads next.
+fn greets_with_ssh(link: &TcpStream, limit: Duration) -> bool {
     let end = Instant::now() + limit;
-    let mut text = Vec::new();
-    while text.len() < 4096 {
-        match read_exact_deadline(link, 1, end) {
-            Ok(byte) => text.extend(byte),
-            Err(_) => return false,
+    let mut text = [0; 4096];
+    let mut seen = 0;
+    let greets = loop {
+        let left = end.saturating_duration_since(Instant::now());
+        if left.is_zero() || link.set_read_timeout(Some(left)).is_err() {
+            break false;
         }
-        if text.ends_with(b"SSH-") && matches!(text.len().checked_sub(5).map(|i| text[i]), None | Some(b'\n')) {
-            return true;
+        match link.peek(&mut text) {
+            Ok(0) => break false,
+            Ok(n) if text[..n].starts_with(b"SSH-") || text[..n].windows(5).any(|w| w == b"\nSSH-") => break true,
+            Ok(n) if n == text.len() => break false,
+            // It returns at once as long as there is something, also if nothing is new.
+            Ok(n) => {
+                if n == seen {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                seen = n;
+            }
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            Err(_) => break false,
         }
-    }
-    false
+    };
+    link.set_read_timeout(None).is_ok() && greets
 }
 
 fn port_state(connected: IoResult<TcpStream>) -> PortState {
     match connected {
-        Ok(mut link) => match greets_with_ssh(&mut link, GREETING) {
+        Ok(link) => match greets_with_ssh(&link, GREETING) {
             true => PortState::Ssh,
             false => PortState::NotSsh,
         },
@@ -628,7 +704,7 @@ fn candidates(gateway: Option<Ipv4Addr>, neighbours: Vec<Ipv4Addr>, own: &[Ipv4A
 /// The VIN and the software numbers of the head unit, as far as the gateway gives them in time.
 fn read_car_data(gateway: Ipv4Addr) -> (Option<String>, Vec<String>) {
     let end = Instant::now() + CAR_DATA_LIMIT;
-    let Ok(mut sock) = tcp_connect_car(&SocketAddr::from((gateway, 6801)), PORT_ANSWER) else {
+    let Ok(mut sock) = connect_gateway(IpAddr::V4(gateway), PORT_ANSWER) else {
         return (None, Vec::new());
     };
     let vin = gateway_read_on_sock(&mut sock, 0x63, &[0x22, 0xF1, 0x90], end)
@@ -901,6 +977,11 @@ mod tests {
         Adapter { ip: Ipv4Addr::new(169, 254, 7, last), name: format!("en{last}"), index: Some(last.into()) }
     }
 
+    /// Every connection is one to an SSH server.
+    fn ssh<T>(_: &T, _: Duration) -> Option<bool> {
+        Some(true)
+    }
+
     #[test]
     fn a_connection_takes_the_adapter_on_which_the_unit_answers() {
         let routes = Routes::default();
@@ -910,7 +991,7 @@ mod tests {
             2 => Ok(2),
             _ => Err(ErrorKind::TimedOut.into()),
         };
-        assert_eq!(routes.connect(UNIT, cable.clone(), car).unwrap(), 2);
+        assert_eq!(routes.connect(UNIT, cable.clone(), car, ssh).unwrap(), 2);
         assert_eq!(routes.get(UNIT), Some(adapter(2)));
 
         // From then on only that one is asked, until it does not answer any more.
@@ -921,7 +1002,7 @@ mod tests {
                 log.lock().unwrap().push(adapter.unwrap().ip.octets()[3]);
                 answers.then_some(()).ok_or(ErrorKind::TimedOut.into())
             };
-            assert_eq!(routes.connect(UNIT, cable.clone(), car).is_ok(), answers);
+            assert_eq!(routes.connect(UNIT, cable.clone(), car, ssh).is_ok(), answers);
             assert_eq!(std::mem::take(&mut *asked.lock().unwrap()), [2]);
             assert_eq!(routes.get(UNIT), route);
         }
@@ -936,7 +1017,7 @@ mod tests {
             1 => Ok(1),
             _ => Err(ErrorKind::ConnectionRefused.into()),
         };
-        assert_eq!(routes.connect(UNIT, vec![adapter(1), adapter(2)], car).unwrap(), 1);
+        assert_eq!(routes.connect(UNIT, vec![adapter(1), adapter(2)], car, ssh).unwrap(), 1);
         assert_eq!(routes.get(UNIT), Some(adapter(1)));
 
         // Nothing else answers. The user learns that soon, and the next attempt looks everywhere again.
@@ -948,10 +1029,78 @@ mod tests {
             Err(ErrorKind::ConnectionRefused.into())
         };
         let start = Instant::now();
-        let error = routes.connect(UNIT, vec![adapter(1), adapter(2)], refuses).unwrap_err();
+        let error = routes.connect(UNIT, vec![adapter(1), adapter(2)], refuses, ssh).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::ConnectionRefused);
         assert!(start.elapsed() < Duration::from_secs(4), "{:?}", start.elapsed());
         assert_eq!(routes.get(UNIT), None);
+    }
+
+    /// A proxy or a VPN on adapter 1 takes every connection at once and says nothing. The unit on adapter 2 is
+    /// slower and greets.
+    #[test]
+    fn a_proxy_that_accepts_everything_does_not_hold_the_app() {
+        let adapters = || vec![adapter(1), adapter(2)];
+        let connect = |adapter: Option<&Adapter>| {
+            let number = adapter.unwrap().ip.octets()[3];
+            std::thread::sleep(Duration::from_millis(if number == 1 { 0 } else { 150 }));
+            Ok(number)
+        };
+        for before in [None, Some(adapter(1)), Some(adapter(2))] {
+            let routes = Routes::default();
+            routes.set(UNIT, before.clone());
+            let link = routes.connect(UNIT, adapters(), connect, |number: &u8, _| Some(*number == 2));
+            assert_eq!((link.unwrap(), routes.get(UNIT)), (2, Some(adapter(2))), "{before:?}");
+
+            // Nobody greets. The connection is still there for a server that is only slow, but proves nothing.
+            routes.set(UNIT, before.clone());
+            assert_eq!(routes.connect(UNIT, adapters(), connect, |_, _| Some(false)).unwrap(), 1);
+            assert_eq!(routes.get(UNIT), None);
+        }
+
+        // A gateway does not speak first: the connection counts, but only its answer over UDP sets an adapter.
+        let routes = Routes::default();
+        assert_eq!(routes.connect(UNIT, adapters(), connect, |_, _| None).unwrap(), 1);
+        assert_eq!(routes.get(UNIT), None);
+        routes.set(UNIT, Some(adapter(2)));
+        assert_eq!(routes.connect(UNIT, adapters(), connect, |_, _| None).unwrap(), 2);
+        assert_eq!(routes.get(UNIT), Some(adapter(2)));
+    }
+
+    /// The router on adapter 1 refuses, or a proxy there closes at once. The unit on adapter 2 has accepted and
+    /// takes longer for its greeting than another adapter gets for its connection.
+    #[test]
+    fn a_unit_that_greets_late_is_waited_for() {
+        for refuses in [true, false] {
+            let connect = move |adapter: Option<&Adapter>| match adapter.unwrap().ip.octets()[3] {
+                1 if refuses => Err(ErrorKind::ConnectionRefused.into()),
+                number => Ok(number),
+            };
+            let greets = |number: &u8, _| {
+                std::thread::sleep(if *number == 2 { AFTER_A_REFUSAL * 3 } else { Duration::ZERO });
+                Some(*number == 2)
+            };
+            let routes = Routes::default();
+            assert_eq!(routes.connect(UNIT, vec![adapter(1), adapter(2)], connect, greets).unwrap(), 2);
+            assert_eq!(routes.get(UNIT), Some(adapter(2)));
+        }
+    }
+
+    /// With real connections: what the server said is still there for the SSH client.
+    #[test]
+    fn the_greeting_is_left_for_the_ssh_client() {
+        let (proxy, unit) = (server(b""), server(b"Welcome\r\nSSH-2.0-dropbear\r\n"));
+        let connect = move |adapter: Option<&Adapter>| match adapter.unwrap().ip.octets()[3] {
+            1 => TcpStream::connect(proxy),
+            _ => TcpStream::connect(unit),
+        };
+        let routes = Routes::default();
+        let greets = |link: &TcpStream, _| Some(greets_with_ssh(link, Duration::from_millis(500)));
+        let mut link = routes.connect(UNIT, vec![adapter(1), adapter(2)], connect, greets).unwrap();
+        assert_eq!(routes.get(UNIT), Some(adapter(2)));
+        assert_eq!(link.read_timeout().unwrap(), None);
+        let mut text = [0; 27];
+        link.read_exact(&mut text).unwrap();
+        assert_eq!(&text, b"Welcome\r\nSSH-2.0-dropbear\r\n");
     }
 
     #[test]
@@ -969,7 +1118,7 @@ mod tests {
         // Any other address: what was known before, and what is known after the search.
         for before in [None, Some(adapter(2))] {
             for (answer, after) in
-                [(NoAnswer, before.clone()), (Refused, None), (NotSsh, Some(adapter(1))), (Ssh, Some(adapter(1)))]
+                [(NoAnswer, before.clone()), (Refused, None), (NotSsh, None), (Ssh, Some(adapter(1)))]
             {
                 routes.set(UNIT, before.clone());
                 routes.learn(UNIT, "Default ENET", Some(adapter(1)), answer);
@@ -986,9 +1135,9 @@ mod tests {
         let routes = Routes::default();
         routes.set(UNIT, Some(adapter(3)));
         let which = |adapter: Option<&Adapter>| Ok(adapter.map(|a| a.ip.octets()[3]));
-        assert!(matches!(routes.connect(UNIT, vec![adapter(1), adapter(2)], which), Ok(Some(1 | 2))));
-        assert_eq!(routes.connect(UNIT, vec![adapter(1)], which).unwrap(), Some(1));
-        assert_eq!(routes.connect(UNIT, vec![], which).unwrap(), None);
+        assert!(matches!(routes.connect(UNIT, vec![adapter(1), adapter(2)], which, ssh), Ok(Some(1 | 2))));
+        assert_eq!(routes.connect(UNIT, vec![adapter(1)], which, ssh).unwrap(), Some(1));
+        assert_eq!(routes.connect(UNIT, vec![], which, ssh).unwrap(), None);
     }
 
     #[test]
@@ -1000,7 +1149,7 @@ mod tests {
                     false => ErrorKind::TimedOut.into(),
                 })
             };
-            let error = Routes::default().connect(UNIT, vec![adapter(1), adapter(2)], connect).unwrap_err();
+            let error = Routes::default().connect(UNIT, vec![adapter(1), adapter(2)], connect, ssh).unwrap_err();
             assert_eq!(error.kind(), ErrorKind::ConnectionRefused);
         }
     }
