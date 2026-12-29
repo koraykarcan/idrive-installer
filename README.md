@@ -86,6 +86,7 @@ If SSH is closed, see the **Open SSH** page for NBT and NBT EVO.
 - **Finds your head unit** by map name or over the cable.
 - **Checks before writing:** a package for another head unit is refused.
 - **Choice of versions:** lists stable, beta and pre-release versions of each project.
+- **Survives a short interruption (NBT, valinet):** if the connection drops while the files are sent, the app waits and sends only the missing ones.
 - **Works offline:** downloaded packages are kept on your computer for use in the car.
 - **Verified downloads:** checks SHA-256 whenever the project publishes it.
 - **SSH helpers:** writes your own `NBT_SSH.BIN` to USB for NBT, and starts `bavarian-ssh-client` or `Xayanix/nbt-evo-ssh-unlocker` for NBT EVO. The second one opens only on `007.xxx` software.

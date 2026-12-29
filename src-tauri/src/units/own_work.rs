@@ -3,8 +3,9 @@
 //! connected, also one that does not answer over SSH, and then nobody else can tell whether something runs
 //! there.
 
-use crate::core::ssh::SshSession;
+use crate::core::ssh::{SshSession, UnseenEnds};
 use crate::releases::catalog::UnitFamily;
+use std::marker::PhantomData;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -173,20 +174,37 @@ impl Drop for Following {
 /// whether each of them ended, so no change can be forgotten here. Nothing on these units says whether an
 /// earlier one still runs.
 pub(crate) struct Changing<'a> {
-    session: &'a SshSession,
+    operation: PhantomData<&'a Operation>,
+    unseen_ends: UnseenEnds,
     unseen_before: usize,
+    /// Something was lost on an earlier connection, and nobody knows yet that it does not matter.
+    lost_before: bool,
 }
 
 impl<'a> Changing<'a> {
-    pub fn start(_: &'a Operation, session: &'a SshSession) -> Result<Self, String> {
+    pub fn start(_: &'a Operation, session: &SshSession) -> Result<Self, String> {
         own_work().start_a_job()?;
-        Ok(Self { session, unseen_before: session.unseen_ends() })
+        let unseen_ends = session.unseen_ends().clone();
+        Ok(Self { operation: PhantomData, unseen_before: unseen_ends.count(), unseen_ends, lost_before: false })
+    }
+
+    /// The same work goes on over another connection to the same head unit. It never stopped: a restart was
+    /// refused all the time. What was lost before stays lost until `settle`.
+    pub fn go_on(&mut self, session: &SshSession) {
+        self.lost_before = self.lost();
+        self.unseen_ends = session.unseen_ends().clone();
+        self.unseen_before = self.unseen_ends.count();
+    }
+
+    /// The head unit has shown that what was lost on earlier connections did no harm and can do none any more.
+    pub fn settle(&mut self) {
+        self.lost_before = false;
     }
 
     /// Whether something of this work may still run on the head unit, because nobody saw its end. A command
     /// that never started there does not count.
     pub fn lost(&self) -> bool {
-        self.session.unseen_ends() != self.unseen_before
+        self.lost_before || self.unseen_ends.count() != self.unseen_before
     }
 
     /// The error of this work for the user. After a loss the next installation or removal has to wait, which
@@ -517,6 +535,42 @@ mod tests {
         assert!(run(|| vec![Step::Close]));
         assert!(!run(|| vec![Step::Err("full".into()), Step::Exit(1), Step::Close]));
         assert!(!run(|| vec![Step::Refuse]));
+    }
+
+    #[test]
+    fn work_goes_on_over_another_connection() {
+        let run = |first: fn() -> Vec<Step>, settles: bool, second: fn() -> Vec<Step>| {
+            with_own_work(OwnWork::NONE, || {
+                let lost = block_on(async {
+                    let operation = operation();
+                    let (session, _) = connect(move |_| first()).await;
+                    let mut work = Changing::start(&operation, &session).unwrap();
+                    let _ = session.exec("change", LONG).await;
+                    // The old connection need not live any longer.
+                    drop(session);
+                    let (session, _) = connect(move |_| second()).await;
+                    let _ = session.exec("look", LONG).await;
+                    work.go_on(&session);
+                    // It is one job all the time.
+                    assert!(own_work().jobs == 1 && Restarting::start().is_err());
+                    if settles {
+                        work.settle();
+                    }
+                    let _ = session.exec("change", LONG).await;
+                    assert_eq!(work.explain("x".into()) != "x", work.lost());
+                    work.lost()
+                });
+                assert_eq!((own_job_may_run(true), own_work().jobs), (lost, 0));
+                lost
+            })
+        };
+        let (ended, cut): (fn() -> Vec<Step>, fn() -> Vec<Step>) = (|| done(0, ""), || vec![Step::Eof, Step::Close]);
+        assert!(!run(ended, false, ended));
+        assert!(run(cut, false, ended));
+        assert!(!run(cut, true, ended));
+        // Only what was lost before is settled.
+        assert!(run(cut, true, cut));
+        assert!(run(ended, false, cut));
     }
 
     #[test]

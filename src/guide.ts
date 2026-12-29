@@ -61,6 +61,14 @@ const PROBLEM_CONNECTION_LOST = {
     "The installation may be half done, so do not restart the head unit. Fix the cable, wait 5 minutes, press \"{probeBtn}\" and install again. If it still fails, ask on the project's page before you restart.",
   ],
 } as const;
+/** On NBT the app goes on by itself while a staged package is sent, and nothing uses its files before the end. */
+const PROBLEM_CONNECTION_LOST_NBT = {
+  problem: PROBLEM_CONNECTION_LOST.problem,
+  answer: [
+    "Kontağı kapatmayın ve kabloyu yeniden takın. valinet paketinin dosyaları gönderilirken koptuysa program üniteyi 3 dakikaya kadar bekler ve kaldığı yerden kendisi sürdürür. Program hata gösterirse üniteyi yeniden başlatmayın: 5 dakika bekleyin, \"{probeBtn}\" düğmesine basın ve paketi yeniden kurun. Hata sürerse üniteyi yeniden başlatmadan projenin sayfasında sorun.",
+    "Leave the ignition on and plug the cable back in. If it dropped while the files of a valinet package were being sent, the app waits up to 3 minutes for the head unit and goes on by itself. If the app shows an error, do not restart the head unit: wait 5 minutes, press \"{probeBtn}\" and install again. If it still fails, ask on the project's page before you restart.",
+  ],
+} as const;
 /** On EntryNav2 the job runs on the head unit by itself, for CarPlay and for Android Auto. */
 const PROBLEM_CONNECTION_LOST_ENTRYNAV2 = {
   problem: PROBLEM_CONNECTION_LOST.problem,
@@ -343,7 +351,7 @@ export const GUIDES: Record<UnitFamily, UnitGuide> = {
           "Unplug the phone. Put an empty file named disable_aacp.txt on a FAT32 stick, plug it into the car and restart the head unit. The package stays off while the stick is in. Do not code or flash the car meanwhile.",
         ],
       },
-      PROBLEM_CONNECTION_LOST,
+      PROBLEM_CONNECTION_LOST_NBT,
     ],
     links: [
       {

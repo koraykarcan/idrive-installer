@@ -44,6 +44,9 @@ const cases = [
   ["Could not read the head unit's CarPlay library (Timed out downloading /opt/x.so). Nothing was written.", "Ünitenin CarPlay kütüphanesi okunamadı (Timed out downloading /opt/x.so). Hiçbir şey yazılmadı."],
   ["Unexpected NBT EVO board 'hu-x' (HMI folder found). Nothing was written.", "Beklenmeyen NBT EVO kartı: hu-x."],
   ["Could not locate iDrive 5/6 HMI folder on QNX node 'hu'. Nothing was written.", "Ünitede iDrive 5/6 klasörü bulunamadı (hu)."],
+  ["The upload did not finish: this app lost contact with the head unit (SSH command timed out after 20s). Nothing was installed: the head unit ignores an incomplete upload. Keep the ignition on for 5 minutes, then start the installation again: it sends only the missing files.", "Yükleme tamamlanmadı: üniteyle bağlantı koptu (SSH command timed out after 20s)."],
+  [`The upload did not finish: after the connection was lost, another head unit answered (${HOST_KEY_MISMATCH}). Nothing was written to that one, and nothing was installed. Connect the right head unit, then start the installation again.`, `Yükleme tamamlanmadı: bağlantı koptuktan sonra başka bir ünite yanıt verdi (${HOST_KEY_MISMATCH}). O üniteye hiçbir şey yazılmadı`],
+  ["The upload did not finish: 2 of 46 files are not complete on the head unit. Nothing was installed. Start the installation again: it sends only the missing files.", "Yükleme tamamlanmadı: ünitede 46 dosyadan 2 tanesi eksik veya hatalı."],
   ["Refused saving logs through symlink: /x/a.log", "Kaydedilmedi: seçilen dosya başka bir yere giden bir kısayol (/x/a.log)."],
   ["Failed to save logs to C:\\x\\a.log: Access is denied. (os error 5)", "Kayıtlar kaydedilemedi (C:\\x\\a.log): Access is denied."],
 ];

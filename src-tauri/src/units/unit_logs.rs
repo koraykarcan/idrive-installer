@@ -492,6 +492,7 @@ mod tests {
     use std::io::Read;
     use std::path::PathBuf;
 
+    #[cfg(unix)]
     const NBT: &str = "QNX hu 6.5.0 x86pc x86\n---MARKER---\nHAS_INTEL\nHAS_NBT_RW\nIDI_ANSWER_END\n";
     const EVO: &str = "QNX hu-omap 6.5.0 omap armle\nHAS_ID5\nS=QNX\nN=hu-omap\nEVO_ID5\nIDI_ANSWER_END\n";
     const EN2: &str = "Linux entrynav 3.8.13 armv7l GNU/Linux\nHAS_EN2\nIDI_ANSWER_END\n";

@@ -1034,11 +1034,15 @@ pub(super) mod tests {
 
         /// Runs a command of the app here. Every path of the unit leads into the folder.
         pub fn run(&self, command: &str) -> Vec<Step> {
+            self.run_with(command, b"")
+        }
+
+        pub fn run_with(&self, command: &str, input: &[u8]) -> Vec<Step> {
             let root = self.0.to_str().unwrap();
             let paths = regex::Regex::new(r#"(^|['" ])/(var|fs|dev/shmem|net|opt|tmp)/"#).unwrap();
             let command = paths.replace_all(command, format!("${{1}}{root}/${{2}}/"));
             let command = format!("pidin() {{ cat {root}/pidin; }}; sloginfo() {{ cat {root}/sloginfo; }}; {command}");
-            let mut steps = crate::core::ssh::fake::run_here(&command);
+            let mut steps = crate::core::ssh::fake::run_here_with(&command, input);
             for step in &mut steps {
                 if let Step::Out(text) = step {
                     *text = text.replace(root, "");
