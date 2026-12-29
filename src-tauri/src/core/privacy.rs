@@ -124,6 +124,8 @@ enum Kind {
     User,
     /// The key of an SSH server. Reports need its checksum.
     HostKey,
+    /// Only "key": a button, a setting or a secret.
+    Key,
     /// The word says little, so the value stays if `says_nothing` knows all of it.
     Weak,
 }
@@ -132,14 +134,13 @@ enum Kind {
 /// and "Link key" are all "linkkey". Other words can stand before and after them: `bt.link_key_2`.
 const TERMS: &[(Kind, &str)] = &[
     // Secrets
-    (Kind::Text, "password passwd pwd passphrase passwort kennwort passkey passcode psk pskkey presharedkey"),
+    (Kind::Text, "password pass passwd pwd passphrase passwort kennwort passkey passcode psk pskkey presharedkey"),
     (Kind::Text, "secret token credential credentials jwt"),
     (Kind::Line, "cookie bearer authorization"),
     (Kind::Text, "authkey linkkey apikey privatekey publickey sharedkey secretkey accesskey sessionkey pairingkey pairkey"),
     (Kind::Text, "encryptionkey masterkey networkkey wepkey wifikey wpakey securitykey aeskey ltk irk csrk"),
     (Kind::HostKey, "hostkey sshkey sshhostkey"),
     (Kind::Text, "pin pincode wpspin setupcode paircode pairingcode accesscode verificationcode confirmationcode"),
-    (Kind::Weak, "pass"),
     // Networks and devices
     (Kind::Text, "ssid essid networkname wifiname apname accesspoint accesspointname hotspotname"),
     (Kind::Text, "devicename btname bluetoothname phonename hostname friendlyname peername displayname remotename localname"),
@@ -222,8 +223,8 @@ fn kind_of(words: &[String]) -> Option<Kind> {
     if ALWAYS.iter().any(|name| joined.contains(name)) {
         return Some(Kind::Text);
     }
-    // Any other key: see `may_stay`.
-    (words.last().is_some_and(|word| word == "key")).then_some(Kind::Weak)
+    // `bt_key` is taken for a secret.
+    (words.last().is_some_and(|word| word == "key")).then_some(if words.len() == 1 { Kind::Key } else { Kind::Text })
 }
 
 fn is_name_char(c: char) -> bool {
@@ -342,7 +343,7 @@ impl<'a> Line<'a> {
             let mut quotes = Vec::new();
             let mut slashes = 0;
             for (at, c) in self.text.char_indices() {
-                if matches!(c, '"' | '\'' | '`') {
+                if QUOTES.contains(&c) {
                     quotes.push((at, c, slashes, AFTER_VALUE.is_match(&self.text[at + 1..])));
                 }
                 slashes = if c == '\\' { slashes + 1 } else { 0 };
@@ -401,7 +402,7 @@ impl<'a> Line<'a> {
         let value = &self.text[from..];
 
         let slashes = value.len() - value.trim_start_matches('\\').len();
-        if let Some(quote) = value[slashes..].chars().next().filter(|c| matches!(c, '"' | '\'' | '`')) {
+        if let Some(quote) = value[slashes..].chars().next().filter(|c| QUOTES.contains(c)) {
             let start = from + slashes + 1;
             // A line that was cut has no closing quote.
             let end = self.end_of_quoted(start, quote, slashes).unwrap_or(whole);
@@ -420,11 +421,11 @@ impl<'a> Line<'a> {
         let end = match kind {
             Kind::Text | Kind::HostKey if assigned => self.next_name(from),
             Kind::Text | Kind::HostKey | Kind::Line => whole,
-            Kind::Place | Kind::Weak => self.next_name(from),
+            Kind::Place | Kind::Weak | Kind::Key => self.next_name(from),
             Kind::Code | Kind::CodeOrCount | Kind::Position | Kind::User => {
                 let mut end = 0;
                 for word in self.text[from..self.next_name(from)].split_inclusive(char::is_whitespace) {
-                    let bare = word.trim();
+                    let bare = word.trim_matches(|c: char| !c.is_alphanumeric());
                     // "00 11 ab" and "WBA 1C31": the groups of one code.
                     let group = kind != Kind::User
                         && bare.len() <= 17
@@ -461,7 +462,8 @@ impl<'a> Line<'a> {
             let assigned = &line[separator..after] == "=" && !before.ends_with(char::is_whitespace);
             let quoted_name = before.trim_end().ends_with(['"', '\'']);
             let Some(value) = self.value(after, kind, assigned, quoted_name) else { continue };
-            if !may_stay(kind, &name, &line[value.clone()], &line[value.start..]) {
+            let quoted = line[..value.start].ends_with(QUOTES);
+            if !may_stay(kind, &name, &line[value.clone()], &line[value.start..], quoted) {
                 (at, done) = (value.end, value.end);
                 found.push((kind, name, value));
             }
@@ -470,6 +472,7 @@ impl<'a> Line<'a> {
     }
 }
 
+const QUOTES: [char; 3] = ['"', '\'', '`'];
 const GROUPS: [(char, char); 2] = [('[', ']'), ('{', '}')];
 
 /// A value that is only what an earlier rule left, or a mask.
@@ -487,27 +490,38 @@ static NO_POSITION: LazyLock<Regex> = LazyLock::new(|| regex(r"^\s*[\d.]+\s*(?:m
 /// The type of a USB device: `0x12a8`, `05ac:12a8`.
 static USB_TYPE: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)^(?:0x[0-9a-f]{1,4}|(?:0x)?[0-9a-f]{4}:(?:0x)?[0-9a-f]{4})$"));
 /// The name of a setting or a button: "Missing key: CPL_SET_ONLY".
-static SETTING: LazyLock<Regex> = LazyLock::new(|| regex(r"^[A-Za-z]+(?:_[A-Za-z]+)+$"));
+static SETTING: LazyLock<Regex> = LazyLock::new(|| regex(r"^(?:KEY_[A-Z0-9_]{1,30}|[A-Z]+(?:_[A-Z]+)+)$"));
+/// What this app says about the key of a server. Everything after the checksum is no part of the key.
+static CHECKSUM_OF_KEY: LazyLock<Regex> = LazyLock::new(|| regex(r"^(?:expected )?SHA256:[A-Za-z0-9+/]{1,43}=?(?:[^\w+/=]|$)"));
+/// The names of the states that a phone or a connection has: "phone: state=running". No name of a person or a
+/// network is like one of these.
+static STATE: LazyLock<Regex> = LazyLock::new(|| {
+    regex(r"(^|[\s(\[,;])(?:state|status|kind|mode|type|step|phase|reason|code|error|key|ip|port|slot|session|version)=([^\s=])")
+});
 
-/// Whether the value says nothing about anybody. `text` is the line from the value on.
-fn may_stay(kind: Kind, name: &[String], value: &str, text: &str) -> bool {
+/// Whether the value says nothing about anybody. `text` is the line from the value on. `quoted`: the value has quotes
+/// around it, so it is really there and not a word about it.
+fn may_stay(kind: Kind, name: &[String], value: &str, text: &str, quoted: bool) -> bool {
     let value = value.trim();
-    if REMOVED.is_match(value) || (value.len() <= 16 && NO_VALUE.contains(&value.to_lowercase().as_str())) {
+    if REMOVED.is_match(value) || (!quoted && value.len() <= 16 && NO_VALUE.contains(&value.to_lowercase().as_str())) {
         return true;
     }
-    let start = start_of(value, ENOUGH_BYTES);
+    // Nobody looks through a longer one.
+    let known = value.len() <= ENOUGH_BYTES;
+    let harmless = |value: &str| known && says_nothing(value);
     let count = value.len() <= 8
         && value.bytes().filter(u8::is_ascii_digit).count() <= 4
         && value.bytes().all(|b| b.is_ascii_digit() || matches!(b, b',' | b';' | b')'));
     match kind {
         Kind::Text | Kind::Line | Kind::Code => false,
-        Kind::CodeOrCount => count || USB_TYPE.is_match(value) || says_nothing(start),
-        Kind::Place => NO_PLACE.is_match(value),
+        Kind::CodeOrCount => count || USB_TYPE.is_match(value) || harmless(value),
+        Kind::Place => NO_PLACE.is_match(value) && harmless(value),
         Kind::Position => name.iter().any(|word| word == "lat") && NO_POSITION.is_match(text),
         Kind::User => count || matches!(value, "root" | "user" | "admin"),
         // Also "HOST_KEY_MISMATCH: expected SHA256:..., head unit presented SHA256:...".
-        Kind::HostKey => start.contains("SHA256:") || says_nothing(start),
-        Kind::Weak => says_nothing(start) || (name.last().is_some_and(|word| word == "key") && SETTING.is_match(value)),
+        Kind::HostKey => CHECKSUM_OF_KEY.is_match(value),
+        Kind::Key => count || SETTING.is_match(value) || (!quoted && ORDINARY.contains(value)),
+        Kind::Weak => harmless(value) || (!quoted && known && says_nothing(&STATE.replace_all(value, "${1}${2}"))),
     }
 }
 
@@ -534,6 +548,17 @@ static OPTION: LazyLock<Regex> = LazyLock::new(|| regex(r"(?:^|\s)--?[A-Za-z]"))
 /// value like any other. Of the short options only that of `sshpass` is clear: `-p` is a port or a folder too.
 fn without_options(line: &str) -> Cow<'_, str> {
     let starts: Vec<usize> = OPTION.find_iter(line).map(|option| option.end() - 1).collect();
+    let quotes = QUOTES.map(|quote| line.match_indices(quote).map(|(at, _)| at).collect::<Vec<usize>>());
+    // The end of a value in quotes: they close before a space, and the quotes after them come in pairs. If nothing
+    // is clear, it is the end of the line.
+    let end_of_quoted = |start: usize, quote: char| {
+        let quotes = &quotes[QUOTES.iter().position(|q| *q == quote)?];
+        let closes = |n: &usize| {
+            let after = &line[quotes[*n] + 1..];
+            (quotes.len() - n) % 2 == 1 && (after.is_empty() || after.starts_with(char::is_whitespace))
+        };
+        (quotes.partition_point(|at| *at <= start)..quotes.len()).find(closes).map(|n| quotes[n] + 1)
+    };
     let mut out = String::new();
     let mut copied = 0;
     for (n, &start) in starts.iter().enumerate() {
@@ -549,9 +574,14 @@ fn without_options(line: &str) -> Cow<'_, str> {
             let short = line[end + 1..].chars().nth(1).is_none_or(char::is_whitespace);
             end = if short { end } else { option(n + 2) };
         }
+        let from = space + line[space..].len() - line[space..].trim_start().len();
+        let quote = line[from..].trim_start_matches('\\').chars().next().filter(|c| QUOTES.contains(c));
+        if let Some(quote) = quote.filter(|_| from < end) {
+            let start = from + line[from..].find(quote).unwrap_or(0);
+            end = end_of_quoted(start, quote).unwrap_or(line.len());
+        }
         let value = line[space..end].trim();
-        if !value.is_empty() && !may_stay(kind, &name, value, value) {
-            let from = space + line[space..].len() - line[space..].trim_start().len();
+        if !value.is_empty() && !may_stay(kind, &name, value, value, quote.is_some()) {
             out.push_str(&line[copied..from]);
             out.push_str(GONE);
             copied = from + value.len();
@@ -651,12 +681,15 @@ static TECHNICAL: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// Whether every word is ordinary, technical or a small number. A few numbers together can be a telephone number.
+/// "Alice=1" can be the name of a network, and "hunter22=" a secret. For "state=running" see `may_stay`.
 fn says_nothing(text: &str) -> bool {
     let text = MODEL.replace_all(text, " ");
     let mut digits = 0;
     text.split_whitespace().all(|word| {
-        // "state=running", and what an earlier rule left.
-        let word = word.rsplit_once('=').map_or(word, |(_, value)| value);
+        if word.contains('=') {
+            return false;
+        }
+        // Also what an earlier rule left.
         let word = word.trim_matches(|c: char| !c.is_alphanumeric() && !matches!(c, '/' | '+' | '-' | '%'));
         if matches!(word, "removed" | "name" | "user") || TECHNICAL.is_match(word) {
             return true;
@@ -775,6 +808,13 @@ const SERVICES: [&str; 2] = ["-0000-1000-8000-00805f9b34fb", "-deca-fade-deca-de
 
 /// Things that belong to somebody: "Bob's iPhone".
 const OWNED: &str = "iPhone|iPad|iPod|Galaxy|Pixel|phone|Handy|telefon|Samsung|Xiaomi|Redmi|Huawei|OnePlus|MacBook|AirPods|BMW|MINI";
+/// The names of secrets in a sentence: "passphrase from /x/wfd: 'home1234'", "the link key is ...".
+const SECRET_NAME: &str = concat!(
+    "passw(?:or[dt]|d)|passphrase|kennwort|passkey|passcode|(?:^|[^a-z0-9])(?:pass|pwd|psk|pin|secret|token|credentials?",
+    "|(?:pin|setup|pair|pairing|access|verification|confirmation)[ _-]?code",
+    "|(?:pre[ _-]?shared|link|auth|api|private|public|shared|secret|access|session|pairing|pair|encryption|master|network",
+    "|wep|wifi|wpa|security|aes)[ _-]?key)",
+);
 /// Whether this word next to a name can belong to it.
 fn part_of_a_name(word: &str) -> bool {
     !word.is_empty() && !word.contains(['<', '>']) && !ORDINARY.contains(word.to_lowercase().as_str())
@@ -791,10 +831,12 @@ static RULES: LazyLock<Vec<Step>> = LazyLock::new(|| {
             "${1}<user>${2}",
         ),
         // A hex dump can hold any of the things below, and nobody sees it there. The text column follows it.
-        words(with(
-            r"(?i)(?:0x)?(?:[0-9a-f]{8}|[0-9a-f]{4}|[0-9a-f]{2})(?:[ \t,:]{1,3}(?:0x)?(?:[0-9a-f]{8}|[0-9a-f]{4}|[0-9a-f]{2})){7,}\b.*$",
-            "<hex removed>",
-        )),
+        // The start of the word is in the pattern: a match goes up to the end of the line, so refusing it would
+        // cost that each time.
+        with(
+            r"(?i)(^|[^\p{Alphabetic}\pN]|\\[nrt])(?:0x)?(?:[0-9a-f]{8}|[0-9a-f]{4}|[0-9a-f]{2})(?:[ \t,:]{1,3}(?:0x)?(?:[0-9a-f]{8}|[0-9a-f]{4}|[0-9a-f]{2})){7,}\b.*$",
+            "${1}<hex removed>",
+        ),
         // Keys in files and in the form of SSH. A checksum has the name of its file on the same line.
         when(r"(^|\s)([A-Za-z0-9+][A-Za-z0-9+/]{39,}={0,2})\s*$", |c| {
             // Not a long path or name.
@@ -857,9 +899,10 @@ static RULES: LazyLock<Vec<Step>> = LazyLock::new(|| {
         // The telephone and song lists of the instrument cluster.
         with(r"(?i)\b(list [0-9a-f]{1,2}: ).+$", "${1}<removed>"),
         // Secrets in a sentence, and as an option of a command or in XML.
-        with(r"(?i)\b((?:password|passphrase|passkey|PIN) is )\S+", "${1}<removed>"),
+        // What has quotes: see `without_quoted`.
+        with(&format!(r#"(?i)((?:{SECRET_NAME}) is )[^\s"'`<]\S*"#), "${1}<removed>"),
         with(
-            r#"(?i)\b((?:password|passphrase|passkey|psk|PIN)\b (?:from|for|of|in)\b[^:=]{0,60}[:=]\s*)[^\s"'<].*$"#,
+            &format!(r#"(?i)((?:{SECRET_NAME}) (?:from|for|of|in)\b[^:=]{{0,60}}[:=]\s*)[^\s"'`<].*$"#),
             "${1}<removed>",
         ),
         with(r"(?i)\b(PIN\b[^:=]{0,60}[:=]\s*)\d{4,}", "${1}<removed>"),
@@ -867,7 +910,7 @@ static RULES: LazyLock<Vec<Step>> = LazyLock::new(|| {
         with(r#"(?i)\b(sshpass\s+-p\s*)(?:'[^']*'|"[^"]*"|[^\s'"<]\S*)"#, "${1}<removed>"),
         when(r"<([A-Za-z][\w:.-]*)([^<>]*)>([^<>]+)</", |c| {
             let name = words_of(&c[1]);
-            let goes = kind_of(&name).is_some_and(|kind| !may_stay(kind, &name, &c[3], &c[3]));
+            let goes = kind_of(&name).is_some_and(|kind| !may_stay(kind, &name, &c[3], &c[3], false));
             goes.then(|| format!("<{}{}>{GONE}</", &c[1], &c[2]))
         }),
         // Names of phones, with the name of a person in them. mDNS names a phone without quotes.
@@ -1080,6 +1123,12 @@ static PERSONAL: LazyLock<Regex> = LazyLock::new(|| {
     )
 });
 
+static SECRET: LazyLock<Regex> = LazyLock::new(|| regex(&format!("(?i)(?:{SECRET_NAME})(?:[^a-z]|$)")));
+
+/// The place of a value where an earlier rule left nothing: `pin=`, `"pin": "`, `pin is ` and `--pin `.
+static SECRET_GONE: LazyLock<Regex> =
+    LazyLock::new(|| regex(r#"(?:[:=]|\bis|--?[A-Za-z][A-Za-z0-9_-]{0,60})\s*\\*["'`]?<removed>"#));
+
 /// Names of phones and networks that stand in quotes, or in the line of carplayd that names a phone.
 static NAMED: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     vec![
@@ -1267,8 +1316,9 @@ impl Redactor {
 
     fn learn_name(&mut self, name: &str) {
         let name = name.trim_matches(['"', '\'', ',', ';', ' ']);
-        // A path, a number or a setting of a package.
-        if name.contains(['/', '=', '<', '>']) || !name.contains(char::is_alphabetic) || name.len() > 64 {
+        // A path, a number or a setting of a package, or more than the name.
+        let more = || STATE.is_match(name) || NEXT_NAME.is_match(name);
+        if name.contains(['/', '<', '>']) || !name.contains(char::is_alphabetic) || name.len() > 64 || more() {
             return;
         }
         for owner in OWNER.iter().filter_map(|pattern| pattern.captures(name)) {
@@ -1322,9 +1372,10 @@ fn clean_line(line: &str) -> String {
             line = new;
         }
     }
-    if PERSONAL.is_match(&line) {
-        line = without_quoted(&line, '"');
-        line = without_quoted(&line, '\'');
+    if PERSONAL.is_match(&line) || SECRET.is_match(&line) {
+        for quote in QUOTES {
+            line = without_quoted(&line, quote);
+        }
     }
     line
 }
@@ -1352,7 +1403,8 @@ pub fn write_shared_file(path: &Path, content: &[u8]) -> Result<(), String> {
 }
 
 /// Removes everything from the first to the last quote of a line: a name can have quotes itself.
-/// Paths, ordinary words, sensitive names of JSON and what a rule has already replaced stay.
+/// Paths, ordinary words, sensitive names of JSON and what a rule has already replaced stay. After the name of a
+/// secret only the last two do.
 fn without_quoted(line: &str, quote: char) -> String {
     let is_word = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
     // An apostrophe stands in a word; a quote opens before a word or closes after it.
@@ -1360,20 +1412,35 @@ fn without_quoted(line: &str, quote: char) -> String {
     let opens = |at: &usize| !is_word(line[..*at].chars().next_back());
     let closes = |at: &usize| !is_word(line[at + 1..].chars().next());
     // One word after a slash can be a password, so a path has two.
-    let harmless = |inside: &str| REMOVED.is_match(inside) || says_nothing(inside);
+    let secrets: Vec<usize> = SECRET.find_iter(line).map(|name| name.end() - 1).collect();
+    // The secret has already gone, or another name follows with its own value.
+    let mut others: Vec<usize> = SECRET_GONE.find_iter(line).map(|gone| gone.end()).collect();
+    others.extend(NEXT_NAME.find_iter(line).map(|name| name.start()));
+    others.sort_unstable();
+    let is_secret = |open: usize| {
+        let name = secrets.partition_point(|at| *at <= open).checked_sub(1).map(|n| secrets[n]);
+        name.is_some_and(|name| others.partition_point(|at| *at < name) == others.partition_point(|at| *at < open))
+    };
+    let harmless = |open: usize, inside: &str| REMOVED.is_match(inside) || (!is_secret(open) && says_nothing(inside));
     let is_key = |inside: &str, after: &str| {
         inside.len() <= 80 && after.trim_start().starts_with([':', '=']) && kind_of(&words_of(inside)).is_some()
     };
     let mut rest = quotes.iter().copied();
     while let Some(open) = rest.by_ref().find(opens) {
         match rest.by_ref().find(closes) {
-            Some(close) if harmless(&line[open + 1..close]) || is_key(&line[open + 1..close], &line[close + 1..]) => {}
+            Some(close) if harmless(open, &line[open + 1..close]) || is_key(&line[open + 1..close], &line[close + 1..]) => {}
             Some(_) => {
                 let last = quotes.iter().copied().rfind(closes).unwrap_or(line.len());
-                return format!("{}{GONE}{}", &line[..=open], &line[last..]);
+                // One more can begin after them in a line that was cut.
+                let cut = quotes[quotes.partition_point(|at| *at <= last)..].iter().copied().find(opens);
+                let (end, tail) = match cut.filter(|cut| !harmless(*cut, &line[cut + 1..])) {
+                    Some(cut) => (cut + 1, GONE),
+                    None => (line.len(), ""),
+                };
+                return format!("{}{GONE}{}{tail}", &line[..=open], &line[last..end]);
             }
             // A line that was cut has no closing quote.
-            None if harmless(&line[open + 1..]) => break,
+            None if harmless(open, &line[open + 1..]) => break,
             None => return format!("{}{GONE}", &line[..=open]),
         }
     }
@@ -1647,7 +1714,95 @@ mod tests {
         (r"\x1b]0;Bobs phone", &["Bobs"]),
         (r"pass\x1b]0;x\x07word=hunter22", &["hunter22"]),
         (r"ssid=\033]8;;x\033\\Home\033]8;;\033\\", &["Home"]),
+        // A `=` in a name or in a secret
+        ("device connected name=\"Alice=1\" model=\"iPhone15,3\"", &["Alice"]),
+        ("wifi: access point \"Bobs=5GHz\" up on channel 40", &["Bobs", "5GHz"]),
+        ("wifi: access point \"Home=5GHz\" up on channel 40", &["Home", "5GHz"]),
+        ("wifi: access point \"state=ready\" up on channel 40", &["state"]),
+        ("airplay: iPhone \"Alice=1\" (iPhone17,3)", &["Alice"]),
+        ("[BluetoothManager] SDK: phone 'Bob=1' 12:34:56:ab:cd:ef is connected over Bluetooth", &["Bob"]),
+        ("phone: Alice=1", &["Alice"]),
+        ("phone: home=ready", &["home"]),
+        ("phone: state=ready=Alice", &["Alice"]),
+        ("address: BakerStreet=42", &["Baker", "42"]),
+        ("identity=MDEyMzQ1Njc4OWFiY2RlZg=", &["MDEy"]),
+        ("identity=MDEyMzQ1Njc4OWFiY2RlZg==", &["MDEy"]),
+        ("bt_key=YWJjZGVm=", &["YWJj"]),
+        ("pass=MyPass=123", &["MyPass", "123"]),
+        ("phone \"Bob\" and \"Alice", &["Bob", "Alice"]),
+        // A place that begins like an address in a network
+        ("road: 10.0.0.2 Lindenweg", &["Linden"]),
+        // What a code or an option in quotes has in it
+        ("mac_addr=12 34 56 ab cd ef, state=up", &["56 ab", "ef"]),
+        ("mac_addr: 12 34 56 ab cd ef; up", &["56 ab", "ef"]),
+        ("tool --passphrase 'my -secret' --ok", &["my", "secret"]),
+        ("tool --passphrase \"it's --a secret\" --ok 'x'", &["it", "secret"]),
+        (r#"tool --passphrase "a \" -secret" --ok"#, &["secret"]),
+        ("tool --passphrase 'my -secret", &["my", "secret"]),
     ];
+
+    /// What stands after the name of a secret goes, also if it has only ordinary words or looks like a path or a
+    /// number. In quotes it goes even if it says that there is none.
+    #[test]
+    fn a_secret_is_never_judged() {
+        let labels = [
+            "password", "passphrase", "wifi_passphrase", "passkey", "psk", "PIN", "pass", "secret", "token", "link key", "api_key",
+            "bt_key", "aa-key", "setup code",
+        ];
+        let mut leaks = Vec::new();
+        for value in ["home1234", "my carplay", "/a/hunter22", "0x1234567890abcdef", "hunter22=", "state=ready", "MY_HOME", "home", "none"] {
+            for label in labels {
+                let mut lines: Vec<String> = Vec::new();
+                for quote in ['"', '\'', '`'] {
+                    let quoted = format!("{quote}{value}{quote}");
+                    lines.extend([
+                        format!("{label}={quoted} a=1"), format!("{label}: {quoted}, a=1"), format!("the {label} = {quoted}"),
+                        format!("\"{label}\": {quoted}, \"step\": \"ready\""), format!("tool --{label} {quoted} --ok"),
+                    ]);
+                    // Without `=` or `:` only a word that is clear in a sentence counts.
+                    if !["bt_key", "aa-key"].contains(&label) {
+                        lines.extend([
+                            format!("{label} from /x/wfd: {quoted} (decoded, 8 chars"), format!("the {label} is {quoted} now"),
+                            format!("a phone with the {label} {quoted}"), format!("{label} for \"Bobs net\" {quoted}"),
+                        ]);
+                    }
+                }
+                if value != "none" {
+                    lines.extend([
+                        format!("{label}={value}"), format!("{label}: {value}"), format!("<{label}>{value}</{label}>"),
+                        format!("tool --{label} {value} --ok"),
+                    ]);
+                    if !["bt_key", "aa-key"].contains(&label) {
+                        lines.push(format!("{label} from /x/wfd: {value} (decoded, 8 chars"));
+                    }
+                }
+                // An option and a tag of XML have no spaces.
+                for line in lines.iter().filter(|line| !(label.contains(' ') && line.contains(['<', '-']))) {
+                    let cleaned = clean(line);
+                    let left = cleaned.replace(label, "").replace("a phone", "");
+                    if left.contains(value) || value.split(' ').any(|word| left.contains(word)) {
+                        leaks.push(format!("{line} -> {cleaned}"));
+                    }
+                    assert_eq!(clean(&cleaned), cleaned, "cleaned again");
+                }
+            }
+        }
+        assert!(leaks.is_empty(), "{} of them: {:#?}", leaks.len(), &leaks[..leaks.len().min(30)]);
+    }
+
+    /// Nobody looks through a very long value, so nothing is said about it.
+    #[test]
+    fn a_long_value_is_not_judged_by_its_start() {
+        let long = "connected ".repeat(13);
+        for name in ["phone", "title", "host_key", "x_key"] {
+            let cleaned = clean(&format!("{name}: {long}Alice"));
+            assert_eq!(cleaned, format!("{name}: {GONE}"));
+        }
+        assert_eq!(clean(&format!("phone: state=ready, {}Alice", &long[..115])), format!("phone: {GONE}"));
+        assert_eq!(clean(&format!("road: /x/y {long}Lindenweg")), format!("road: {GONE}"));
+        let short = format!("phone: {}", long.trim_end().split_at(99).0);
+        assert_eq!(clean(&short), short);
+    }
 
     #[test]
     fn a_sensitive_name_removes_its_value_in_every_form() {
@@ -1777,6 +1932,11 @@ mod tests {
             "tool --passphrase --verbose",
             "ssid= channel=6",
             "password= user=root",
+            "phone: state=ready kind=carplay, (status=7)",
+            "phone: key=home",
+            "password='' step='ready'",
+            "the password was wrong, state='ready'",
+            "HOST_KEY_MISMATCH: expected SHA256:ccBSjAKu0zGcw8z2GuJpODkfbHkHFg+6hJRdU9HjB2Q, head unit presented SHA256:ddBSjAKu0zGcw8z2GuJpODkfbHkHFg+6hJRdU9HjB2Q. Aborted before sending password.",
             "",
             "\r",
             "",
@@ -1792,7 +1952,14 @@ mod tests {
             (r#"{"pin": 1234, "step": "ready"}"#, r#"{"pin": <removed>, "step": "ready"}"#),
             ("tool --ssid Home --ok -psk a --port 22", "tool --ssid <removed> --ok -psk <removed> --port 22"),
             ("mac_addr=12 34 56 ab cd ef state=up", "mac_addr=<removed> state=up"),
+            ("mac_addr=12 34 56 ab cd ef, state=up", "mac_addr=<removed>, state=up"),
             ("phone: alice state=2", "phone: <removed> state=2"),
+            ("tool --passphrase 'my -secret' --ok", "tool --passphrase <removed> --ok"),
+            ("tool --passphrase \"my --secret\" --port 22 --kind 'usb'", "tool --passphrase <removed> --port 22 --kind 'usb'"),
+            (
+                "[Wireless] Wi-Fi Direct AP: passphrase from /x/wfd: 'home1234' (decoded, 8 chars",
+                "[Wireless] Wi-Fi Direct AP: passphrase from /x/wfd: '<removed>' (decoded, 8 chars",
+            ),
             (r"\x1b]0;Bobs phone\x07step: \x1b]0;x\x1b\\ready", "step: ready"),
         ] {
             assert_eq!(clean(line), expected);
@@ -1844,6 +2011,8 @@ mod tests {
         redactor.learn("airplay: iPhone \"Kermit\" (iPhone17,3)\nssid='Froschteich' ch=6\nname=\"iPhone\"\nname='/x/y'");
         let cleaned = redactor.clean("x Kermit y Froschteich iPhone /x/y Kermits");
         assert_eq!(cleaned, "x <name> y <name> iPhone /x/y Kermits");
+        redactor.learn("phone 'Gonzo=1' joined\nname=\"state=ready\"");
+        assert_eq!(redactor.clean("Gonzo=1 left, state=ready"), "<name> left, state=ready");
 
         // Three letters, small and capital ones, a person in the name of a phone, and names without quotes.
         let mut redactor = Redactor::for_user(Some("/Users/Zoe".into()));
@@ -1928,10 +2097,16 @@ mod tests {
         for part in [
             "key: ", "address: ", "phone: ", "key=", "phone=\"", "phone:[", "phone:{\"", "address=\"\\\" ", "a) :", "serial", "fahrgestell",
             "12_", "a-", "iPhone--", "a-iPhone ", "car's phone ", "Bob's phone ", "'1' ", "--ssid ", "rootkey+1", "a:b:c:d ", "\\e]0;",
-            "0123456789abcdef0123456789abcdef ",
+            "0123456789abcdef0123456789abcdef ", "--psk 'a' ", "--psk 'a", "password 'a' ", "psk ", "`usb` ",
         ] {
             let time = time_for(&part.repeat(MAX_LINE_BYTES / part.len()));
             assert!(time < std::time::Duration::from_secs(8), "{part:?}: {time:?}");
+        }
+        // Dumps that begin in the middle of a word and are too short without their first byte: one second for a line,
+        // where others take 30 ms.
+        for part in ["z00,00,00,00,00,00,00,00;", "z00 00 00 00 00 00 00 00 "] {
+            let time = time_for(&(part.repeat(MAX_LINE_BYTES / part.len()) + "\n").repeat(10));
+            assert!(time < std::time::Duration::from_secs(5), "{part:?}: {time:?}");
         }
         let quotes = format!("ssid=\"{}", "\\\" ".repeat(30_000));
         assert!(time_for(&quotes) < std::time::Duration::from_secs(8));
