@@ -18,7 +18,7 @@ use crate::units::entrynav2_job::{
 };
 use crate::units::own_work::Operation;
 use crate::units::{
-    complete_answer, parse_df_avail_kb, probe_ssh_unit, safe_segment, OperationResult, SshConnectionParams,
+    complete_answer, parse_df_root_kb, probe_ssh_unit, safe_segment, OperationResult, SshConnectionParams,
     ANSWER_END,
 };
 use std::collections::HashMap;
@@ -262,7 +262,7 @@ fn check_carplay_space(out: &str, unpacked_kb: u64) -> Result<(), String> {
         ("root", "/", CARPLAY_MIN_FREE_KB.max(unpacked_kb.max(used_kb) + 1024)),
         ("data", "/var/local/data", backup_kb + 1024),
     ] {
-        match parse_df_avail_kb(section(name)) {
+        match parse_df_root_kb(section(name)) {
             Some(kb) if kb < need_kb => {
                 return Err(format!(
                     "Not enough free space on {path}: {} MB available, {} MB required. Nothing was written.",
@@ -778,19 +778,9 @@ async fn connect_and_probe_entrynav2(
     Ok((session, fp))
 }
 
-/// Size minus used, as the Android Auto project counts it: root may also use the reserved blocks, which
-/// `Available` leaves out.
-fn parse_df_unused_kb(out: &str) -> Option<u64> {
-    let fields: Vec<&str> = out.lines().skip(1).flat_map(str::split_whitespace).collect();
-    let percent = fields.iter().position(|f| f.ends_with('%') && f.len() > 1)?;
-    let size: u64 = fields.get(percent.checked_sub(3)?)?.parse().ok()?;
-    let used: u64 = fields.get(percent - 2)?.parse().ok()?;
-    size.checked_sub(used)
-}
-
 async fn check_root_free_space_kb(session: &SshSession, min_kb: u64) -> Result<u64, String> {
     let df = session.exec("df -k /", Duration::from_secs(15)).await?;
-    match parse_df_unused_kb(&df.stdout) {
+    match parse_df_root_kb(&df.stdout) {
         Some(kb) if kb < min_kb => Err(format!(
             "Not enough free space on /: {} MB available, {} MB required. Nothing was written.",
             kb / 1024,
@@ -1578,7 +1568,7 @@ pub(crate) mod tests {
 
     #[test]
     fn carplay_needs_space_for_the_way_back() {
-        let df = |kb: u64| format!("Filesystem 1K-blocks Used Available Use% Mounted on\n/dev/x\n 500000 1 {kb} 1% /\n");
+        let df = |kb: u64| format!("Filesystem 1K-blocks Used Available Use% Mounted on\n/dev/x\n 500000 {} {kb} 1% /\n", 500000 - kb);
         let out = |tmp: u64, root: u64| {
             format!("@@tmp\n{}@@root\n{}@@data\n{}@@used\n6000\t/opt/carplay\n1500\t/x\n@@backup\n500\t/b\n@@end\n", df(tmp), df(root), df(1524))
         };
@@ -1593,19 +1583,9 @@ pub(crate) mod tests {
         let full = out(90000, 90000).replace("500\t/b", "501\t/b");
         assert!(check_carplay_space(&full, 100).unwrap_err().contains("on /var/local/data:"));
         assert!(check_carplay_space("", 100).is_err());
-    }
-
-    #[test]
-    fn parses_df_output() {
-        let normal = "Filesystem           1K-blocks      Used Available Use% Mounted on\n/dev/mmcblk0p2          512000    300000    212000  59% /\n";
-        assert_eq!(parse_df_avail_kb(normal), Some(212000));
-
-        let wrapped = "Filesystem           1K-blocks      Used Available Use% Mounted on\n/dev/mapper/very-long-root-device\n                        512000    300000     65536  87% /\n";
-        assert_eq!(parse_df_avail_kb(wrapped), Some(65536));
-
-        // 5% reserved blocks count as free.
-        let reserved = "Filesystem 1K-blocks Used Available Use% Mounted on\n/dev/x\n 512000 300000 186400 62% /\n";
-        assert_eq!(parse_df_unused_kb(reserved), Some(212000));
-        assert_eq!(parse_df_unused_kb("df: /: not found"), None);
+        // A real unit with 262 MB left for root, where `Available` says 0.
+        let real = out(90000, 1).replace("500000 499999 1 1%", "4932636 4664236 0 100%");
+        assert!(real.contains(" 0 100% /"));
+        assert!(check_carplay_space(&real, 10000).is_ok());
     }
 }
