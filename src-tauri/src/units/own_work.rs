@@ -181,13 +181,28 @@ impl<'a> Changing<'a> {
         own_work().start_a_job()?;
         Ok(Self { session, unseen_before: session.unseen_ends() })
     }
+
+    /// Whether something of this work may still run on the head unit, because nobody saw its end. A command
+    /// that never started there does not count.
+    pub fn lost(&self) -> bool {
+        self.session.unseen_ends() != self.unseen_before
+    }
+
+    /// The error of this work for the user. After a loss the next installation or removal has to wait, which
+    /// the text of the connection does not say.
+    pub fn explain(&self, error: String) -> String {
+        if !self.lost() {
+            return error;
+        }
+        format!("This app lost contact with the head unit while changing it ({error}). The last step may still be running there: keep the ignition on for 5 minutes, then check the unit and try again.")
+    }
 }
 
 impl Drop for Changing<'_> {
     fn drop(&mut self) {
         let mut own = own_work();
         own.jobs -= 1;
-        if self.session.unseen_ends() != self.unseen_before {
+        if self.lost() {
             own.lost_command_until = Some(Instant::now() + LOST_JOB);
         }
     }

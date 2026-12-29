@@ -27,6 +27,13 @@ const cases = [
   ["The head unit did not say what is installed. Nothing was changed.", "Hiçbir şey değiştirilmedi"],
   ["The installation could not be started: cp: x Nothing was changed on the head unit.", "başlatılamadı: cp: x"],
   ["The installation could not be started:  Nothing was changed on the head unit.", "başlatılamadı"],
+  // Not the 2 minutes of the text for the connection alone: the next installation has to wait for 5.
+  ...[lost, "Upload failed: The head unit refused to run a command over SSH (ConnectFailed).. Nothing was installed."].map((reason) => [
+    `This app lost contact with the head unit while changing it (${reason}). The last step may still be running there: keep the ignition on for 5 minutes, then check the unit and try again.`,
+    `bağlantı koptu (${reason}). Son adım`,
+    "hâlâ sürüyor olabilir",
+    "5 dakika",
+  ]),
   [
     "Head unit compatibility check did not finish (exit 143). Nothing was installed. Reboot the head unit and try again.",
     "uyumluluk testi tamamlanmadı (çıkış kodu 143)",

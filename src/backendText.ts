@@ -64,6 +64,7 @@ export const TURKISH: ReadonlyArray<[RegExp, string]> = [
   [/^The head unit gave no complete answer \(exit (-?\d+)\)\..*$/s, "Ünite eksik yanıt verdi (çıkış kodu $1). Açılıyor veya kapanıyor olabilir: 2 dakika bekleyip tekrar deneyin. Ünitede hiçbir şey değiştirilmedi."],
   [/^Remote mkdir\/cat failed \(exit (-?\d+)\) for (.+?): (.*)$/s, "Dosya üniteye yazılamadı: $2 (çıkış kodu $1). $3"],
   [/^(?:Failed to open SSH channel|SSH exec error|Upload stream error): (.*)$/s, "SSH bağlantısı üzerinden komut çalıştırılamadı: $1"],
+  [/^This app lost contact with the head unit while changing it \((.*)\)\. .*$/s, "Ünitede değişiklik yapılırken bağlantı koptu ($1). Son adım ünitede hâlâ sürüyor olabilir: kontağı 5 dakika açık tutun, sonra üniteyi yeniden kontrol edip tekrar deneyin."],
   [/^The link dropped while the .*$/s, "Ünite işlemi yaparken bağlantı kesildi. İşlem kendi kendine biter: kontağı 5 dakika açık tutun, sonra üniteyi yeniden kontrol edin."],
   [/^Not restarted: this is not the selected head unit \(expected (\S+), detected (\S+)\)\..*$/s, "Yeniden başlatılmadı: bağlı ünite seçilen ünite değil (seçilen: $1, bulunan: $2). iDrive hâlâ açılıyorsa 2 dakika bekleyip tekrar deneyin."],
   [/^Not restarted: the head unit is still installing or removing a package\..*$/s, "Yeniden başlatılmadı: ünitede hâlâ süren bir kurulum veya kaldırma var. Birkaç dakika bekleyip tekrar deneyin."],

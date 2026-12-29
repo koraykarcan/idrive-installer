@@ -720,12 +720,24 @@ pub async fn install_nbt(
         format!("System: {}", probe.os_info),
     ];
     details.extend(nbt_preflight(&session, logger).await?);
-    let _work = Changing::start(operation, &session)?;
-    check_nbt_writable(&session).await?;
+    let work = Changing::start(operation, &session)?;
+    write_nbt(&session, payload, package_id, details, logger).await.map_err(|e| work.explain(e))
+}
+
+/// The installation from its first change on.
+async fn write_nbt(
+    session: &SshSession,
+    payload: ValidatedNbtPayload,
+    package_id: &str,
+    mut details: Vec<String>,
+    logger: &Logger,
+) -> Result<OperationResult, String> {
+    let host_fp = session.host_key_fingerprint.clone();
+    check_nbt_writable(session).await?;
 
     match payload {
         ValidatedNbtPayload::SlotManifest { version, files, staged: true } => {
-            install_staged(&session, &version, &files, logger).await?;
+            install_staged(session, &version, &files, logger).await?;
             details.push(format!("Version: {version}"));
             details.push(format!("Staged {} files for the next start.", files.len()));
             Ok(OperationResult {
@@ -741,13 +753,13 @@ pub async fn install_nbt(
         }
         ValidatedNbtPayload::SlotManifest { version, files, staged: false } => {
             let total_bytes: u64 = files.iter().map(|f| f.data.len() as u64).sum();
-            check_nbt_free_space(&session, total_bytes, logger).await?;
+            check_nbt_free_space(session, total_bytes, logger).await?;
 
             let _ = session
                 .exec(&format!("chmod 700 '{}'", RT_DIR), Duration::from_secs(10))
                 .await;
 
-            let (running, selected) = read_slot_state(&session).await?;
+            let (running, selected) = read_slot_state(session).await?;
             let target_slot = match running {
                 Some('a') => 'b',
                 Some('b') => 'a',
@@ -795,7 +807,7 @@ pub async fn install_nbt(
 
             // 2. Skip unchanged files, upload changed files with cksum verification
             let rt_paths: Vec<String> = runtime_files.iter().map(|(p, _, _)| p.clone()).collect();
-            let existing_sums = remote_cksums(&session, &rt_paths).await?;
+            let existing_sums = remote_cksums(session, &rt_paths).await?;
             let mut uploaded = 0usize;
             let mut skipped = 0usize;
 
@@ -820,7 +832,7 @@ pub async fn install_nbt(
             );
 
             // Files of another version in this slot: boot.sh would still start a program it finds.
-            remove_stale_slot_files(&session, &slot_dir, &rt_paths, logger).await?;
+            remove_stale_slot_files(session, &slot_dir, &rt_paths, logger).await?;
 
             // 3. Write version, clear unproven mark, activate slot
             session
@@ -845,7 +857,7 @@ pub async fn install_nbt(
                 .await?;
 
             // 4. Atomically swap plugin loader directory with backup (plugin.old)
-            swap_plugin_folder(&session, &plugin_files, logger).await?;
+            swap_plugin_folder(session, &plugin_files, logger).await?;
 
             // Packages from before the slots kept their programs in RT_DIR itself. Upstream's installer
             // removes them once the new loader is in place; settings and logs stay.
@@ -890,7 +902,7 @@ pub async fn install_nbt(
                 .chain(runtime_files.iter())
                 .map(|(_, d, _)| d.len() as u64)
                 .sum();
-            check_nbt_free_space(&session, total_bytes, logger).await?;
+            check_nbt_free_space(session, total_bytes, logger).await?;
 
             // Backup existing plugin dir if present
             let staging = format!("{RT_DIR}/plugin.new");
@@ -1007,7 +1019,13 @@ pub async fn uninstall_nbt(
     }
 
     let by_request = unit_reads_requests(&session).await?;
-    let _work = Changing::start(operation, &session)?;
+    let work = Changing::start(operation, &session)?;
+    remove_nbt(&session, by_request, logger).await.map_err(|e| work.explain(e))
+}
+
+/// The removal from its first change on. `by_request`: the installed package removes itself.
+async fn remove_nbt(session: &SshSession, by_request: bool, logger: &Logger) -> Result<OperationResult, String> {
+    let host_fp = session.host_key_fingerprint.clone();
     logger.info(LOG_SRC, "Disabling and stopping NBT CarPlay/AA services...");
     if !by_request {
         let _ = session
@@ -1676,16 +1694,22 @@ pub(crate) mod tests {
             let (_, commands) = with_own_work(OwnWork::NONE, || run_on_unit(operation, |_, _| None));
             let first = first_change(&commands);
             for (n, command) in commands.iter().enumerate() {
-                let lost = |answer: fn() -> Vec<Step>| {
+                let run = |answer: fn() -> Vec<Step>| {
                     with_own_work(OwnWork::NONE, || {
-                        let _ = run_on_unit(operation, move |at, _| (at == n).then(answer));
-                        own_job_may_run(false)
+                        let (result, _) = run_on_unit(operation, move |at, _| (at == n).then(answer));
+                        (own_job_may_run(false), result.err().unwrap_or_default())
                     })
                 };
-                assert_eq!(lost(|| vec![Step::Disconnect]), n >= first, "{operation}: {command}");
+                let (lost, error) = run(|| vec![Step::Disconnect]);
+                assert_eq!(lost, n >= first, "{operation}: {command}");
+                // The next one has to wait, and only then.
+                let waits = error.starts_with("This app lost contact") && error.contains(" for 5 minutes, ");
+                assert_eq!(waits, lost && !error.is_empty(), "{operation}: {command}: {error}");
+                assert!(!waits || error.contains("SSH "), "{operation}: {command}: {error}");
                 // It ended, or never began.
-                assert!(!lost(|| done(1, "")), "{operation}: {command}");
-                assert!(!lost(|| vec![Step::Refuse]), "{operation}: {command}");
+                for (lost, error) in [run(|| done(1, "")), run(|| vec![Step::Refuse])] {
+                    assert!(!lost && !error.contains("5 minutes"), "{operation}: {command}: {error}");
+                }
             }
         }
     }
