@@ -1,5 +1,6 @@
 pub mod cic;
 pub mod entrynav2;
+pub mod entrynav2_job;
 pub mod nbt;
 pub mod nbtevo;
 pub mod reboot;

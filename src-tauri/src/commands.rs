@@ -9,6 +9,7 @@ use crate::releases::{
 };
 use crate::units::cic::{prepare_cic_usb, read_cic_usb_logs, CicStickReport};
 use crate::units::entrynav2::{install_entrynav2, uninstall_entrynav2};
+use crate::units::entrynav2_job::{own_job_may_run, Restarting};
 use crate::units::nbt::{install_nbt, prepare_nbt_valinet_usb, uninstall_nbt};
 use crate::units::nbtevo::{install_nbtevo, uninstall_nbtevo};
 use crate::units::reboot::{restart_over_ssh, SshRestart, CIC_HAS_NO_SSH};
@@ -297,6 +298,8 @@ pub async fn reboot_unit_cmd(
     reboot_unit(params, unit, gateway_ip, &state.logger).await
 }
 
+const OWN_JOB_MAY_RUN: &str = "Not restarted: what this app started on the head unit may still be running. Keep the ignition on for 5 minutes, then connect again and check.";
+
 async fn reboot_unit(
     params: Option<SshConnectionParams>,
     unit: UnitFamily,
@@ -307,11 +310,23 @@ async fn reboot_unit(
     if unit == UnitFamily::Cic {
         return Err(CIC_HAS_NO_SSH.into());
     }
+    let refuse = |reason: &str| {
+        logger.error("reboot", reason);
+        Err(reason.to_string())
+    };
+    // From here to the end no job of this app starts, on whatever page.
+    let Some(mut restarting) = Restarting::start() else {
+        return refuse(OWN_JOB_MAY_RUN);
+    };
+    let mut unit_says_no_job = false;
     if let Some(p) = params {
         logger.info("reboot", format!("Restarting over SSH at {}:{}...", p.host, p.port));
         let (restart, host_key) = match SshSession::connect(&SshAuth::from(&p)).await {
-            Ok(session) => (restart_over_ssh(&session, unit).await, Some(session.host_key_fingerprint)),
-            Err(e) => (SshRestart::without_connection(e), None),
+            Ok(session) => {
+                let restart = restart_over_ssh(&session, unit, &mut restarting.taken).await;
+                (restart, Some(session.host_key_fingerprint))
+            }
+            Err(e) => (SshRestart::without_connection(unit, e), None),
         };
         let done = match restart {
             SshRestart::Restarting => Some(("The head unit is restarting.", true)),
@@ -321,13 +336,12 @@ async fn reboot_unit(
             )),
             SshRestart::Failed(reason) => {
                 logger.warn("reboot", format!("No restart over SSH: {reason}"));
+                // A connected EntryNav2 gets here only after it was asked.
+                unit_says_no_job = unit == UnitFamily::Entrynav2 && host_key.is_some();
                 None
             }
-            // Not the expected unit, or not ready: the gateway reset must not reach it either.
-            SshRestart::Refused(reason) => {
-                logger.error("reboot", &reason);
-                return Err(reason);
-            }
+            // Not the expected unit, not ready or busy: the gateway reset must not reach it either.
+            SshRestart::Refused(reason) => return refuse(&reason),
         };
         if let Some((message, verified)) = done {
             logger.success("reboot", message);
@@ -342,6 +356,10 @@ async fn reboot_unit(
         }
     }
 
+    // The gateway resets whatever head unit is connected and cannot ask it first.
+    if own_job_may_run(unit_says_no_job) {
+        return refuse(OWN_JOB_MAY_RUN);
+    }
     logger.info("reboot", "Falling back to HSFZ UDS ECU hard reset (11 01)...");
     let gw: IpAddr = match gateway_ip.and_then(|s| s.parse().ok()) {
         Some(ip) => ip,
@@ -351,7 +369,7 @@ async fn reboot_unit(
             .map(IpAddr::V4)
             .ok_or_else(|| "No HSFZ gateway found. Hold the head unit power button for ~30 seconds to restart manually.".to_string())?,
     };
-    tokio::task::spawn_blocking(move || gateway_reboot_hu(gw))
+    tokio::task::spawn_blocking(move || restarting.over_gateway(|| gateway_reboot_hu(gw)))
         .await
         .map_err(|e| e.to_string())??;
     logger.success("reboot", format!("Head unit accepted HSFZ reset via {gw}."));
@@ -527,7 +545,11 @@ pub async fn install_app_update_cmd(state: State<'_, AppState>) -> Result<(), St
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::ssh::fake::block_on;
+    use crate::core::net::hsfz_frame;
+    use crate::core::ssh::fake::{block_on, done, listen, Step};
+    use crate::units::entrynav2_job::{with_own_work, Following, OwnWork};
+    use std::io::{Read, Write};
+    use std::time::{Duration, Instant};
 
     #[test]
     fn a_cic_is_refused_before_any_connection() {
@@ -547,5 +569,200 @@ mod tests {
         }
         assert!(logger.snapshot().is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn at_port(port: u16) -> Option<SshConnectionParams> {
+        Some(SshConnectionParams {
+            host: "127.0.0.1".into(),
+            port,
+            user: "root".into(),
+            password: String::new(),
+            expected_host_key: None,
+        })
+    }
+
+    /// Restarts with this computer in place of the gateway, which has nothing that answers there.
+    async fn restart(params: Option<SshConnectionParams>, unit: UnitFamily) -> String {
+        let dir = std::env::temp_dir().join(format!("idi-reboot-job-{}", std::process::id()));
+        let logger = Logger::new(dir.clone());
+        let result = reboot_unit(params, unit, Some("127.0.0.1".into()), &logger).await;
+        let _ = std::fs::remove_dir_all(&dir);
+        result.unwrap_err()
+    }
+
+    const GATEWAY: &str = "Cannot reach HSFZ gateway";
+
+    #[test]
+    fn the_gateway_does_not_reset_a_unit_while_an_own_job_may_run() {
+        let lost_until = |time| OwnWork { lost_until: Some(time), ..OwnWork::NONE };
+        for (unit, params) in [
+            (UnitFamily::Entrynav2, None),
+            (UnitFamily::Entrynav2, at_port(1)),
+            // The page of another unit resets the same one.
+            (UnitFamily::Nbt, None),
+        ] {
+            let run = |own| with_own_work(own, || block_on(restart(params.clone(), unit)));
+            with_own_work(OwnWork::NONE, || {
+                assert!(block_on(restart(params.clone(), unit)).starts_with(GATEWAY));
+                // No reset was sent.
+                assert!(Following::start().is_ok());
+            });
+            assert_eq!(run(OwnWork { jobs: 1, ..OwnWork::NONE }), OWN_JOB_MAY_RUN);
+            assert_eq!(run(lost_until(Instant::now() + Duration::from_secs(60))), OWN_JOB_MAY_RUN);
+            // Later the reset is the way to recover again.
+            assert!(run(lost_until(Instant::now())).starts_with(GATEWAY));
+        }
+    }
+
+    /// An EntryNav2 without a job that answers the restart command with `reply`.
+    async fn entrynav2(reply: impl Fn() -> Vec<Step> + Send + Sync + 'static) -> Option<SshConnectionParams> {
+        let (port, _) = listen(move |command| match command {
+            c if c.starts_with("uname") => {
+                done(0, "Linux entrynav 3.8.13 armv7l GNU/Linux\n---MARKER---\nHAS_EN2\nIDI_ANSWER_END\n")
+            }
+            c if c.contains("job_running && echo @@busy") => done(0, "@@end\n"),
+            c if c.contains("systemctl reboot") => reply(),
+            _ => done(0, ""),
+        })
+        .await;
+        at_port(port)
+    }
+
+    #[test]
+    fn no_job_starts_on_an_entrynav2_that_may_be_going_down() {
+        let dir = std::env::temp_dir().join(format!("idi-reboot-accepted-{}", std::process::id()));
+        let logger = Logger::new(dir.clone());
+        // systemd can still be stopping services when the connection is gone.
+        let accepted: fn() -> Vec<Step> = || {
+            assert!(Following::start().is_err());
+            done(0, "IDI_ACCEPTED\nIDI_STILL_UP\n")
+        };
+        for (reply, says) in [(accepted, "accepted the restart"), (|| vec![Step::Disconnect], "is restarting")] {
+            with_own_work(OwnWork::NONE, || {
+                block_on(async {
+                    let unit = entrynav2(reply).await;
+                    let result = reboot_unit(unit, UnitFamily::Entrynav2, None, &logger).await.unwrap();
+                    assert!(result.message.contains(says), "{}", result.message);
+                });
+                assert!(Following::start().is_err(), "{says}");
+            });
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_ssh_restart_that_nobody_waits_for_still_keeps_jobs_away() {
+        let dir = std::env::temp_dir().join(format!("idi-reboot-dropped-{}", std::process::id()));
+        let logger = Logger::new(dir.clone());
+        with_own_work(OwnWork::NONE, || {
+            block_on(async {
+                let asked = std::sync::Arc::new(tokio::sync::Notify::new());
+                let there = asked.clone();
+                let unit = entrynav2(move || {
+                    there.notify_one();
+                    vec![Step::Wait(Duration::from_secs(60))]
+                })
+                .await;
+                tokio::select! {
+                    _ = reboot_unit(unit, UnitFamily::Entrynav2, None, &logger) => panic!("no answer yet"),
+                    _ = asked.notified() => {}
+                }
+            });
+            assert!(Following::start().is_err());
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The gateway is asked because the unit is still up after the command. That is no sign that it stays up.
+    #[test]
+    fn a_gateway_that_does_not_help_does_not_let_jobs_start() {
+        let run = |reply: fn() -> Vec<Step>, may_start| {
+            let error = block_on(async { restart(entrynav2(reply).await, UnitFamily::Entrynav2).await });
+            assert_eq!(Following::start().is_ok(), may_start, "{error}");
+            // The way out if nothing happens.
+            assert!(Restarting::start().is_some());
+            error
+        };
+        // `systemctl` failed and `reboot` took it.
+        let took_it: fn() -> Vec<Step> = || done(0, "IDI_STILL_UP\n");
+        with_own_work(OwnWork::NONE, || assert!(run(took_it, false).starts_with(GATEWAY)));
+        with_own_work(OwnWork::NONE, || {
+            let gateway = std::net::TcpListener::bind("127.0.0.1:6801").unwrap();
+            let car = std::thread::spawn(move || {
+                let mut link = gateway.accept().unwrap().0;
+                link.read_exact(&mut [0; 10]).unwrap();
+                link.write_all(&hsfz_frame(0x0001, &[0x63, 0xF4, 0x7F, 0x11, 0x22])).unwrap();
+            });
+            assert!(run(took_it, false).starts_with("Head unit refused reset"));
+            car.join().unwrap();
+        });
+        // Both commands failed and the unit is still up: nothing holds the jobs back.
+        with_own_work(OwnWork::NONE, || assert!(run(|| done(1, ""), true).starts_with(GATEWAY)));
+    }
+
+    #[test]
+    fn a_reset_that_nobody_waits_for_still_keeps_jobs_away() {
+        let dir = std::env::temp_dir().join(format!("idi-reboot-gateway-{}", std::process::id()));
+        let logger = Logger::new(dir.clone());
+        with_own_work(OwnWork::NONE, || {
+            // This computer is the gateway.
+            let gateway = std::net::TcpListener::bind("127.0.0.1:6801").unwrap();
+            let (arrived, request) = tokio::sync::oneshot::channel();
+            let (answer, may_answer) = std::sync::mpsc::channel();
+            let car = std::thread::spawn(move || {
+                let mut link = gateway.accept().unwrap().0;
+                link.read_exact(&mut [0; 10]).unwrap();
+                arrived.send(()).unwrap();
+                may_answer.recv().unwrap();
+                link.write_all(&hsfz_frame(0x0001, &[0x63, 0xF4, 0x51, 0x01])).unwrap();
+            });
+            block_on(async {
+                tokio::select! {
+                    _ = reboot_unit(None, UnitFamily::Nbt, Some("127.0.0.1".into()), &logger) => panic!("no answer yet"),
+                    _ = request => {}
+                }
+                // The command is dropped here. Its task still talks to the gateway.
+                assert!(Following::start().is_err());
+                answer.send(()).unwrap();
+            });
+            car.join().unwrap();
+            // The end of `block_on` waited for the task. The head unit took the reset and can still be up.
+            assert!(Following::start().is_err());
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_busy_entrynav2_is_neither_restarted_nor_reset() {
+        let run = |own, answer: &'static str| {
+            with_own_work(own, || {
+                block_on(async {
+                    let (port, seen) = listen(move |command| match command {
+                        c if c.starts_with("uname") => done(
+                            0,
+                            "Linux entrynav 3.8.13 armv7l GNU/Linux\n---MARKER---\nHAS_EN2\nIDI_ANSWER_END\n",
+                        ),
+                        c if c.contains("job_running && echo @@busy") => done(0, answer),
+                        c if c.contains("systemctl reboot") => done(1, ""),
+                        _ => done(0, ""),
+                    })
+                    .await;
+                    let error = restart(at_port(port), UnitFamily::Entrynav2).await;
+                    let asked = seen.commands.lock().unwrap().iter().any(|c| c.contains("systemctl reboot"));
+                    (error, asked)
+                })
+            })
+        };
+        let (error, asked) = run(OwnWork::NONE, "@@busy\n@@end\n");
+        assert!(error.contains("still installing or removing") && !asked, "{error}");
+        let (error, asked) = run(OwnWork::NONE, "@@any\n");
+        assert!(error.contains("did not say whether") && !asked, "{error}");
+        // This app starts a job at this moment. The unit cannot know that yet.
+        let (error, asked) = run(OwnWork { jobs: 1, ..OwnWork::NONE }, "@@end\n");
+        assert!(error == OWN_JOB_MAY_RUN && !asked, "{error}");
+        // The unit says that a lost job is over: both ways are open.
+        let lost_until = Some(Instant::now() + Duration::from_secs(60));
+        let (error, asked) = run(OwnWork { lost_until, ..OwnWork::NONE }, "@@end\n");
+        assert!(error.starts_with(GATEWAY) && asked, "{error}");
     }
 }

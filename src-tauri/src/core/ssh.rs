@@ -731,16 +731,48 @@ pub(crate) mod fake {
         start(reply, true).await
     }
 
+    /// The same server on a port of this computer, for code that connects by itself. It takes any number of
+    /// connections.
+    pub(crate) async fn listen(
+        reply: impl Fn(&str) -> Vec<Step> + Send + Sync + 'static,
+    ) -> (u16, Seen) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let seen = Seen::default();
+        let (reply, seen_there) = (Arc::new(reply), seen.clone());
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                let reply = reply.clone();
+                let server = Server {
+                    reply: move |command: &str| reply(command),
+                    seen: seen_there.clone(),
+                    uploads: Vec::new(),
+                    takes_no_input: false,
+                };
+                tokio::spawn(async move {
+                    if let Ok(running) = server::run_stream(Arc::new(config()), stream, server).await {
+                        let _ = running.await;
+                    }
+                });
+            }
+        });
+        (port, seen)
+    }
+
+    fn config() -> server::Config {
+        server::Config {
+            keys: vec![PrivateKey::from(Ed25519Keypair::from_seed(&[7; 32]))],
+            ..Default::default()
+        }
+    }
+
     async fn start(
         reply: impl Fn(&str) -> Vec<Step> + Send + 'static,
         takes_no_input: bool,
     ) -> (SshSession, Seen) {
         let seen = Seen::default();
         let server = Server { reply, seen: seen.clone(), uploads: Vec::new(), takes_no_input };
-        let mut config = server::Config {
-            keys: vec![PrivateKey::from(Ed25519Keypair::from_seed(&[7; 32]))],
-            ..Default::default()
-        };
+        let mut config = config();
         if takes_no_input {
             // The server never asks for more than this one byte.
             config.window_size = 1;

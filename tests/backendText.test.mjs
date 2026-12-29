@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { createServer } from "vite";
 
 // These modules import each other without file extensions, so Vite has to load them.
 let server;
 let backendText;
+let TURKISH;
 let isHostKeyMismatchError;
 
 before(async () => {
@@ -15,7 +15,7 @@ before(async () => {
     appType: "custom",
     logLevel: "error",
   });
-  ({ backendText } = await server.ssrLoadModule("/src/backendText.ts"));
+  ({ backendText, TURKISH } = await server.ssrLoadModule("/src/backendText.ts"));
   ({ isHostKeyMismatchError } = await server.ssrLoadModule("/src/views/unitView.ts"));
 });
 
@@ -52,14 +52,36 @@ test("restart and SSH messages are shown in Turkish", () => {
   }
 });
 
+/** A message that the pattern matches, as short as it can be. */
+function sampleOf(pattern) {
+  const literal = [];
+  let text = pattern.source
+    .replace(/^\^|\$$/g, "")
+    .replace(/\\([^\w\s])/g, (_, c) => String.fromCharCode(0xe000 + literal.push(c) - 1))
+    .replace(/-\?/g, "")
+    .replace(/\\d[+*]\??/g, "1")
+    .replace(/(?:\\S|\.)[+*]\??/g, "x");
+  // The first choice of every group, from the inside out.
+  while (/\([^()]*\)/.test(text)) text = text.replace(/\((?:\?:)?([^()|]*)[^()]*\)\??/g, "$1");
+  return text.replace(/[\ue000-\uf8ff]/g, (c) => literal[c.charCodeAt(0) - 0xe000]);
+}
+
+// Here a special case stands before the general text for the same start.
+const WITH_SPECIAL_CASES = [
+  "HOST_KEY_MISMATCH: ",
+  "Failed to prepare staging directory ",
+  "Unsupported CIC DSP image for this AAPlugin release.",
+  "Android Auto installation failed.",
+];
+
 test("no message has two translations", () => {
-  const source = readFileSync(new URL("../src/backendText.ts", import.meta.url), "utf8");
-  // The plain text that each pattern starts with, up to its first special character.
-  const starts = [...source.matchAll(/^ {2}\[\/\^([^\\()[\].*+?|$/]+)/gm)].map((m) => m[1]);
-  assert.ok(starts.length > 20, `${starts.length} patterns found`);
-  for (const [i, start] of starts.entries()) {
-    const same = starts.filter((other, j) => j !== i && other.startsWith(start));
-    assert.deepEqual(same, [], start);
+  assert.ok(TURKISH.length > 40, `${TURKISH.length} patterns found`);
+  for (const [i, [pattern]] of TURKISH.entries()) {
+    const message = sampleOf(pattern);
+    const matching = TURKISH.flatMap(([other], j) => (other.test(message) ? [j] : []));
+    assert.equal(matching[0], i, `${pattern} is not used for: ${message}`);
+    if (WITH_SPECIAL_CASES.some((start) => message.startsWith(start))) continue;
+    assert.equal(matching.length, 1, `${pattern} and ${TURKISH[matching[1]]?.[0]} match: ${message}`);
   }
 });
 
