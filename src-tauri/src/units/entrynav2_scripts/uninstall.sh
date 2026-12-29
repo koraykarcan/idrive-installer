@@ -274,6 +274,11 @@ else
                             continue ;;
                     esac
                 fi
+                # install.sh writes only files. rm would stop here, with half of them removed.
+                if [ -d "$target" ] && [ ! -L "$target" ]; then
+                    log_act "keep $target: it is a folder"
+                    continue
+                fi
                 if [ -e "$target" ] || [ -L "$target" ]; then
                     log_act "rm -f $target"
                     [ "$DRY_RUN" -eq 1 ] || rm -f "$target"

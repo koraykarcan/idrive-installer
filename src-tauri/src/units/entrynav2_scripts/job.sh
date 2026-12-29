@@ -307,8 +307,10 @@ prepare() {
 }
 
 do_install() {
-    # A link to a file is not a setting of ours, but it stays and is not written.
-    [ -f "$DATA/carplay.conf" ] || check_plain "$DATA/carplay.conf"
+    # install.sh writes it if uninstall.sh or its own way back has removed what a link leads to, and it
+    # fails at a folder when half of the files are there.
+    check_plain "$DATA/carplay.conf"
+    [ ! -d "$DATA/carplay.conf" ] || refuse "$DATA/carplay.conf is a folder"
     prepare
     step install running
     if [ "$HAD_INSTALL" = 1 ]; then

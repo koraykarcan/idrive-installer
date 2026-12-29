@@ -461,17 +461,14 @@ test_links_among_the_settings_lead_nowhere() {
     check_not [ -L "$DATA/usb" ]
     check [ "$(cat "$DATA/usb")" = stick ]
     check [ -z "$(ls "$T/elsewhere")" ]
-    rm "$R/link-copy"
 
-    # A setting that is a link is not read: what it leads to is no setting.
-    rm "$DATA/carplay.conf"
-    ln -s "$T/secret" "$DATA/carplay.conf"
-    mkdir -p "$BACKUP/files/var/local/data/CarPlay"
-    echo original > "$BACKUP/files/var/local/data/CarPlay/carplay.conf"
-    echo "RESTORE 0644 var/local/data/CarPlay/carplay.conf" >> "$BACKUP/manifest.txt"
+    # A setting that is a link is not read: what it leads to is no setting, so there is no copy of it.
+    rm "$DATA/usb"
+    ln -s "$T/secret" "$DATA/usb"
     upload 1
     job install 1 "0 installed"
-    check [ "$(cat "$DATA/carplay.conf")" = original ]
+    [ -L "$DATA/usb" ] || check_not [ -e "$DATA/usb" ]
+    check [ "$(cat "$T/secret")" = secret ]
 }
 
 test_backup_that_is_a_link_is_refused() {
@@ -610,24 +607,53 @@ test_records_that_are_no_plain_files_are_refused() {
     job uninstall 0 "0 removed"
 }
 
-# install.sh makes carplay.conf if there is none, and writes wherever a link leads.
+exists() {
+    [ -e "$1" ] || [ -L "$1" ]
+}
+
+# Puts something that is no file at the name of carplay.conf.
+odd_conf() {
+    rm -rf "${DATA:?}/carplay.conf"
+    _what='is a link'
+    case $1 in
+        # This one goes with the old version, and install.sh would make it again.
+        installed) ln -s "$R/opt/carplay/carplayd" "$DATA/carplay.conf" ;;
+        kept) echo wired=1 > "$T/kept"; ln -s "$T/kept" "$DATA/carplay.conf" ;;
+        nowhere) ln -s "$T/nowhere" "$DATA/carplay.conf" ;;
+        folder) mkdir "$DATA/carplay.conf"; _what='is a folder' ;;
+        pipe) mkfifo "$DATA/carplay.conf"; _what='is neither a file nor a folder' ;;
+    esac
+}
+
 test_a_carplay_conf_that_is_no_file_is_refused() {
     mkdir -p "$DATA"
-    ln -s "$T/new" "$DATA/carplay.conf"
-    refused_install "$DATA/carplay.conf" 'is a link'
-    check_not [ -e "$T/new" ]
-    rm "$DATA/carplay.conf"
-    mkfifo "$DATA/carplay.conf"
-    refused_install "$DATA/carplay.conf" 'is neither a file nor a folder'
-    rm "$DATA/carplay.conf"
+    for _kind in kept nowhere folder pipe; do
+        odd_conf "$_kind"
+        refused_install "$DATA/carplay.conf" "$_what"
+    done
+    rm -rf "${DATA:?}/carplay.conf"
     upload 1
     job install 1 "0 installed"
-    # Removing CarPlay removes the link too.
-    rm "$DATA/carplay.conf"
-    ln -s "$T/nowhere" "$DATA/carplay.conf"
-    upload 1
-    job uninstall 0 "0 removed"
-    check_not [ -L "$DATA/carplay.conf" ]
+    for _kind in installed kept nowhere folder pipe; do
+        odd_conf "$_kind"
+        refused_install "$DATA/carplay.conf" "$_what"
+        check_not [ -e "$T/nowhere" ]
+    done
+    # Removing CarPlay does not need that file.
+    for _kind in installed kept nowhere folder pipe; do
+        odd_conf "$_kind"
+        upload 1
+        job uninstall 0 "0 removed"
+        # A folder is not from install.sh, so it stays.
+        case $_kind in
+            folder) check [ -d "$DATA/carplay.conf" ] ;;
+            *) check_not exists "$DATA/carplay.conf" ;;
+        esac
+        [ "$_kind" != kept ] || check [ "$(cat "$T/kept")" = wired=1 ]
+        rm -rf "${DATA:?}"
+        upload 1
+        job install 1 "0 installed"
+    done
 }
 
 # A new staging folder can be made, so nobody has the lock.

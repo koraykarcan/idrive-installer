@@ -79,6 +79,11 @@ const cases = [
     "The operation failed. Nothing was changed on the head unit. (ERROR: refused, nothing was changed: /var/local/data/CarPlay/.install-backup cannot be read)",
     "ünitedeki /var/local/data/CarPlay/.install-backup okunamıyor",
   ],
+  [
+    "The operation failed. Nothing was changed on the head unit. (ERROR: refused, nothing was changed: /var/local/data/CarPlay/carplay.conf is a folder)",
+    "ünitedeki /var/local/data/CarPlay/carplay.conf bir dosya olmalı, ama bir klasör",
+    "hiçbir şey değiştirilmedi",
+  ],
   ["Dry run failed (exit 0): the head unit did not report its end. Nothing was changed.", "Deneme çalıştırması başarısız oldu (0)"],
   [
     "Not restarted: the head unit is still installing or removing a package. Wait a few minutes, then try again.",
