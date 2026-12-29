@@ -211,3 +211,54 @@ test("head unit messages reach Turkish users in Turkish", () => {
   for (const [message, turkish] of cases) assert.match(backendText(message), turkish);
   setLang("en");
 });
+
+test("an error of saving the logs reaches Turkish users in Turkish", async () => {
+  const logs = await vite.ssrLoadModule("/src/views/logsView.ts");
+  const invoke = window.__TAURI_INTERNALS__.invoke;
+  window.__TAURI_INTERNALS__.invoke = async (command) => {
+    if (command === "plugin:dialog|save") return "/tmp/x.log";
+    throw "Failed to save logs to /tmp/x.log: No space left on device (os error 28)";
+  };
+  try {
+    setLang("tr");
+    const page = new FakeElement("div");
+    const state = logs.createLogsViewState();
+    await new Promise((done) => {
+      const render = () => logs.renderLogsView(page, [], state, () => {}, done);
+      render();
+      page.all().find((e) => e.className === "btn btn-primary").dispatchEvent(new Event("click"));
+    });
+    logs.renderLogsView(page, [], state, () => {}, () => {});
+    const banner = page.all().find((e) => e.className === "banner banner-danger");
+    assert.match(banner.textContent, /^Kayıtlar kaydedilemedi \(\/tmp\/x\.log\): /);
+  } finally {
+    window.__TAURI_INTERNALS__.invoke = invoke;
+    setLang("en");
+  }
+});
+
+test("every link of the about page leads to the project and may be opened", async () => {
+  const about = await vite.ssrLoadModule("/src/views/aboutView.ts");
+  const invoke = window.__TAURI_INTERNALS__.invoke;
+  const opened = [];
+  window.__TAURI_INTERNALS__.invoke = async (_, args) => void opened.push(args.url);
+  try {
+    const page = new FakeElement("div");
+    about.renderAboutView(page, null, about.createAboutViewState(), () => {});
+    const cards = page.all().filter((e) => e.className === "credit-card");
+    for (const card of cards) {
+      const before = opened.length;
+      const link = card.all().find((e) => e.tag === "button");
+      link.dispatchEvent(new Event("click"));
+      await new Promise((done) => setTimeout(done));
+      assert.equal(opened.length, before + 1, `refused: ${card.textContent}`);
+      const github = opened.at(-1).startsWith("https://github.com/");
+      assert.equal(link.textContent, github ? "Open on GitHub" : "Open website");
+    }
+    assert.ok(cards.length > 5 && opened.includes("https://ssh.bavarian-aa.uk/"), opened.join("\n"));
+    // An account with the same name that has nothing to do with the program.
+    assert.ok(!opened.some((url) => url.includes("BavarianCoding")));
+  } finally {
+    window.__TAURI_INTERNALS__.invoke = invoke;
+  }
+});

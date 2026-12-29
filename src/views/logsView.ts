@@ -8,6 +8,7 @@ import {
   type LogEntry,
   type LogLevel,
 } from "../api";
+import { backendText } from "../backendText";
 import { t } from "../i18n";
 
 const LOG_PAGE_SIZE = 250;
@@ -243,7 +244,7 @@ export function renderLogsView(
   }
   if (state.statusError) {
     root.appendChild(
-      el("div", { className: "banner banner-danger", text: state.statusError })
+      el("div", { className: "banner banner-danger", text: backendText(state.statusError) })
     );
   }
 

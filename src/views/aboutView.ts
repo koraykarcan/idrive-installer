@@ -98,7 +98,7 @@ const CREDITS: CreditItem[] = [
     name: "Bavarian SSH Client",
     project: "Temporary NBT EVO SSH unlock client (SHA-256 verified)",
     license: "Freeware, non-commercial",
-    url: "https://github.com/BavarianCoding",
+    url: "https://ssh.bavarian-aa.uk/",
   },
   {
     name: "Xayanix",
@@ -332,7 +332,7 @@ export function renderAboutView(
     ]);
     const linkBtn = el("button", {
       className: "btn btn-sm",
-      text: t("openOnGithub"),
+      text: t(item.url.startsWith("https://github.com/") ? "openOnGithub" : "openWebsite"),
       attrs: { type: "button", style: "align-self: flex-start; margin-top: 4px;" },
     });
     linkBtn.addEventListener("click", () => {

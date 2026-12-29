@@ -189,6 +189,7 @@ const translations = {
     releaseNotesTitle: "Sürüm Notları",
     noReleaseNotes: "Sürüm notu bulunmuyor.",
     openOnGithub: "GitHub'da Aç",
+    openWebsite: "Web sitesini aç",
     repoLinksTitle: "Geliştirici depoları",
 
     // Step 4: Install / Uninstall / Reboot
@@ -526,6 +527,7 @@ const translations = {
     releaseNotesTitle: "Release Notes",
     noReleaseNotes: "No release notes provided.",
     openOnGithub: "Open on GitHub",
+    openWebsite: "Open website",
     repoLinksTitle: "Developer repositories",
 
     // Step 4: Install / Uninstall / Reboot
