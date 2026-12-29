@@ -26,6 +26,25 @@ const HOST_KEY_MISMATCH =
 
 // The English texts are the ones in src-tauri/src.
 const cases = [
+  [
+    "No HSFZ gateway found. Hold the head unit power button for ~30 seconds to restart manually. If the button does nothing, lock the car, keep the key away for 10 to 30 minutes, then switch the ignition on.",
+    "Araç ağ geçidi bulunamadı. Üniteyi elle yeniden başlatmak için güç düğmesini yaklaşık 30 saniye basılı tutun. Düğme işe yaramazsa arabayı kilitleyin, anahtarı 10 ile 30 dakika uzakta tutun, sonra kontağı açın.",
+  ],
+  [
+    "NBT package 2026.12.20 uploaded and verified. Reboot the head unit: it installs the package at its next start. After an update, plug the phone in, hold BACK and tick the phone once under OPTION > Settings > Connections.",
+    "NBT paketi 2026.12.20 yüklendi ve doğrulandı. Üniteyi yeniden başlatın: paket bir sonraki açılışta kurulur. Güncellemeden sonra telefonu takın, BACK düğmesini basılı tutun ve OPTION > Settings > Connections altında telefonu bir kez işaretleyin.",
+  ],
+  [
+    "Wrote and verified NBT_SSH.BIN on /Volumes/MY.STICK. Eject safely, insert in the NBT USB port, and run iDrive > Settings > Software Update (an error at the end is normal). Leave the stick in for 10 minutes with the ignition on, then restart the head unit with the stick still in: SSH opens on port 31. One owner needed 30 minutes, and some NBT software does not take the stick.",
+    "NBT_SSH.BIN dosyası /Volumes/MY.STICK belleğine yazıldı ve doğrulandı. Belleği güvenle çıkarıp NBT'nin USB girişine takın, iDrive > Ayarlar > Yazılım güncelleme'yi açın (sonunda hata çıkması normaldir). Kontak açıkken belleği 10 dakika takılı bırakın, sonra bellek takılıyken üniteyi yeniden başlatın: SSH 31 numaralı portta açılır. Bir araç sahibinde 30 dakika gerekti, bazı NBT yazılımları ise belleği kabul etmiyor.",
+  ],
+  ["No license stated", "Lisans belirtilmemiş"],
+  ["Freeware, non-commercial", "Ücretsiz, ticari olmayan kullanım için"],
+  ["GPL-3.0-or-later, parts PolyForm Noncommercial 1.0.0", "GPL-3.0-or-later, bazı bölümleri PolyForm Noncommercial 1.0.0"],
+  [
+    "No license for the whole project; parts GPL-3.0 and PolyForm Noncommercial 1.0.0",
+    "Projenin tümü için lisans belirtilmemiş; bölümleri GPL-3.0 ve PolyForm Noncommercial 1.0.0",
+  ],
   [HOST_KEY_MISMATCH, "Ünitenin SSH anahtarı değişmiş. Beklenen: SHA256:abc, gelen: SHA256:def."],
   ["The head unit refused to run a command over SSH.", "Ünite SSH üzerinden komut çalıştırmayı reddetti."],
   ["The head unit refused to run a command over SSH (ConnectFailed).", "Ünite SSH üzerinden komut çalıştırmayı reddetti."],
@@ -42,6 +61,13 @@ const cases = [
   ["Could not tell yet whether this is an NBT or an NBT EVO (node hu-jacinto: no hu-intel and no hu-omap board seen). Wait until iDrive has fully started (about 2 minutes after ignition) and try again. Nothing was written.", "Ünitenin NBT mi NBT EVO mu olduğu henüz anlaşılamadı (hu-jacinto: hu-intel ve hu-omap kartı görülmedi). iDrive tamamen açılana kadar bekleyin (kontak açıldıktan sonra yaklaşık 2 dakika) ve yeniden deneyin. Hiçbir şey yazılmadı."],
   ["This is an NBT, but the board that answers over SSH has no HMI data folder (/var/opt/hmi/data/rw). If iDrive is still starting, wait 2 minutes and try again. Nothing was changed.", "Bu bir NBT, ancak SSH üzerinden yanıt veren kartta HMI veri klasörü (/var/opt/hmi/data/rw) yok. iDrive hâlâ açılıyorsa 2 dakika bekleyip tekrar deneyin. Hiçbir şey değiştirilmedi."],
   ["Could not read the head unit's CarPlay library (Timed out downloading /opt/x.so). Nothing was written.", "Ünitenin CarPlay kütüphanesi okunamadı (Timed out downloading /opt/x.so). Hiçbir şey yazılmadı."],
+  ["The downloaded file carplay-1.0.zip is damaged: its SHA-256 is not the one from the download. It was not used. Connect to the internet, refresh the releases and download it again.", "İndirilen carplay-1.0.zip dosyası bozulmuş: SHA-256 değeri indirildiği zamankiyle aynı değil. Dosya kullanılmadı."],
+  ["The copy of /tmp/x on the head unit is not the same as the original (4 of 5 bytes).", "Üniteye yazılan /tmp/x dosyası aslıyla aynı değil (5 bayttan 4 bayt okundu)."],
+  ["EntryNav2 Android Auto detected", "EntryNav2 Android Auto bulundu"],
+  ["EntryNav2 Apple CarPlay detected", "EntryNav2 Apple CarPlay bulundu"],
+  ["EntryNav2 Apple CarPlay and Android Auto detected", "EntryNav2 Apple CarPlay ve Android Auto bulundu"],
+  ["NBT CarPlay/AA detected", "NBT CarPlay/AA bulundu"],
+  ["NBT-AAD detected", "NBT-AAD bulundu"],
   ["Unexpected NBT EVO board 'hu-x' (HMI folder found). Nothing was written.", "Beklenmeyen NBT EVO kartı: hu-x."],
   ["Could not locate iDrive 5/6 HMI folder on QNX node 'hu'. Nothing was written.", "Ünitede iDrive 5/6 klasörü bulunamadı (hu)."],
   ["The upload did not finish: this app lost contact with the head unit (SSH command timed out after 20s). Nothing was installed: the head unit ignores an incomplete upload. Keep the ignition on for 5 minutes, then start the installation again: it sends only the missing files.", "Yükleme tamamlanmadı: üniteyle bağlantı koptu (SSH command timed out after 20s)."],

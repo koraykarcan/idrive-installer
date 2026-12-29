@@ -27,6 +27,13 @@ pub(crate) const LOGIN_TIMED_OUT: &str = "SSH login timed out. The head unit is 
 /// Start of the error when the SSH server answers, but does not run the command.
 pub(crate) const COMMAND_REFUSED: &str = "The head unit refused to run a command over SSH";
 
+/// Stands before every command. The SSH server that an unlock stick starts on an NBT can come without the
+/// folders of QNX, and then tools such as `head` are not found. They go to the end: what was found before
+/// is still found in the same place. Only QNX has `/proc/boot`, so nothing changes on an EntryNav2.
+const ADD_QNX_PATH: &str = "[ -d /proc/boot ] && PATH=${PATH:-/usr/bin:/bin:/usr/sbin:/sbin}:/proc/boot:/boot/bin:/opt/sys/bin && export PATH; ";
+/// The exit status of a shell that does not find a command.
+const NOT_FOUND: i32 = 127;
+
 static SSH_CONFIGS: OnceLock<[Arc<client::Config>; 3]> = OnceLock::new();
 
 #[derive(Clone)]
@@ -435,7 +442,7 @@ impl SshSession {
             })?;
             let (read, write) = channel.insert(opened.split());
             write
-                .exec(true, command)
+                .exec(true, format!("{ADD_QNX_PATH}{command}"))
                 .await
                 .map_err(|e| format!("SSH exec error: {e}"))?;
             let mut on_unit = Sent { unseen_ends: &self.unseen_ends.0, end_seen: false };
@@ -512,7 +519,8 @@ impl SshSession {
         })
     }
 
-    /// Uploads `data` to `remote_path` safely via `.tmp`, verifies with POSIX `cksum`, then atomically renames.
+    /// Uploads `data` to `remote_path` safely via `.tmp`, verifies with POSIX `cksum` (or, on a unit without
+    /// it, by reading the file back), then atomically renames.
     pub async fn upload_verified(
         &self,
         remote_path: &str,
@@ -587,11 +595,19 @@ impl SshSession {
         let chk = self
             .exec(&format!("cksum '{tmp_path}'"), Duration::from_secs(20))
             .await?;
-        if chk.exit_code != 0 {
-            return Err(format!("cksum failed on {tmp_path}: {}", chk.stderr));
-        }
         let parts: Vec<&str> = chk.stdout.split_whitespace().collect();
-        if parts.len() < 2
+        if chk.exit_code == NOT_FOUND {
+            // The unit cannot count, so the whole file comes back for the check.
+            let there = self.download_bytes(&tmp_path, UPLOAD_STREAM_TIMEOUT).await?;
+            if there != data {
+                return Err(format!(
+                    "The copy of {remote_path} on the head unit is not the same as the original ({} of {want_len} bytes).",
+                    there.len()
+                ));
+            }
+        } else if chk.exit_code != 0 {
+            return Err(format!("cksum failed on {tmp_path}: {}", chk.stderr));
+        } else if parts.len() < 2
             || parts[0].parse::<u32>().ok() != Some(want_crc)
             || parts[1].parse::<usize>().ok() != Some(want_len)
         {
@@ -808,7 +824,9 @@ pub(crate) mod fake {
         }
 
         async fn exec_request(&mut self, id: ChannelId, data: &[u8], session: &mut Session) -> Result<(), Self::Error> {
-            let command = String::from_utf8_lossy(data).into_owned();
+            let command = String::from_utf8_lossy(data);
+            // Every command gets it, so the replies need not know about it.
+            let command = command.strip_prefix(ADD_QNX_PATH).expect("a command without the QNX folders").to_string();
             self.seen.commands.lock().unwrap().push(command.clone());
             if command.contains("cat >") && !self.ends_uploads_early {
                 // Some servers end the output here already, because `cat > file` does not use it.
@@ -1088,6 +1106,81 @@ mod tests {
             let error = session.upload_verified("/tmp/x", b"hello", false).await.unwrap_err();
             assert!(error.contains("before the head unit reported"), "{error}");
         });
+    }
+
+    #[test]
+    fn a_unit_without_cksum_sends_the_file_back_for_the_check() {
+        let upload = |there: &'static str, read_code: u32| {
+            block_on(async {
+                let (session, seen) = connect(move |command| match command {
+                    c if c.starts_with("cksum") => done(127, ""),
+                    c if c.starts_with("cat '/tmp/x.tmp'") => done(read_code, there),
+                    _ => done(0, ""),
+                })
+                .await;
+                let result = session.upload_verified("/tmp/x", b"hello", false).await;
+                let moved = seen.commands.lock().unwrap().iter().any(|c| c.starts_with("mv "));
+                (result, moved)
+            })
+        };
+        assert_eq!(upload("hello", 0), (Ok(()), true));
+        for (there, read_code) in [("hellp", 0), ("hell", 0), ("", 0), ("hello", 1)] {
+            let (result, moved) = upload(there, read_code);
+            assert!(result.is_err() && !moved, "{there} {read_code}: {result:?}");
+        }
+        assert_eq!(
+            upload("hell", 0).0.unwrap_err(),
+            "The copy of /tmp/x on the head unit is not the same as the original (4 of 5 bytes)."
+        );
+    }
+
+    #[test]
+    fn a_failed_cksum_is_no_missing_cksum() {
+        block_on(async {
+            let (session, seen) =
+                connect(|c| if c.starts_with("cksum") { done(1, "") } else { done(0, "hello") }).await;
+            let error = session.upload_verified("/tmp/x", b"hello", false).await.unwrap_err();
+            assert!(error.starts_with("cksum failed on /tmp/x.tmp"), "{error}");
+            assert_eq!(seen.commands.lock().unwrap().len(), 2);
+        });
+    }
+
+    /// Runs the real start of every command in the shell of this computer, with a folder in place of
+    /// `/proc/boot`.
+    #[cfg(unix)]
+    #[test]
+    fn the_folders_of_qnx_come_last_and_only_on_qnx() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("idi-path-{}", std::process::id()));
+        let (first, boot) = (dir.join("first"), dir.join("boot"));
+        for (folder, tool) in [(&first, "both"), (&boot, "both"), (&boot, "head_of_qnx")] {
+            std::fs::create_dir_all(folder).unwrap();
+            let file = folder.join(tool);
+            std::fs::write(&file, format!("#!/bin/sh\necho {}\n", folder.file_name().unwrap().to_str().unwrap())).unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let run = |boot: &std::path::Path, path: Option<&std::path::Path>, command: &str| {
+            // Some shells fill in a missing PATH when they start.
+            let start = path.map_or("unset PATH; ".to_string(), |p| format!("PATH='{}'; ", p.display()));
+            let add = ADD_QNX_PATH.replace("/proc/boot", boot.to_str().unwrap());
+            let out = std::process::Command::new("/bin/sh").args(["-c", &format!("{start}{add}{command}")]).output().unwrap();
+            (out.status.code().unwrap(), String::from_utf8(out.stdout).unwrap().trim().to_string())
+        };
+        let not_there = dir.join("none");
+        assert_eq!(run(&boot, Some(&first), "both; head_of_qnx"), (0, "first\nboot".into()));
+        assert_eq!(
+            run(&boot, Some(&first), "/bin/sh -c 'echo $PATH'").1,
+            format!("{}:{}:/boot/bin:/opt/sys/bin", first.display(), boot.display())
+        );
+        // Without a PATH the usual folders stay, and never the current one.
+        assert_eq!(run(&boot, None, "echo $PATH").1, format!("/usr/bin:/bin:/usr/sbin:/sbin:{}:/boot/bin:/opt/sys/bin", boot.display()));
+        // Another system keeps what it had, and the status is that of the command.
+        assert_eq!(run(&not_there, Some(&first), "echo $PATH").1, first.display().to_string());
+        assert_eq!(run(&not_there, Some(&first), "head_of_qnx").0, NOT_FOUND);
+        for boot in [&boot, &not_there] {
+            assert_eq!(run(boot, Some(&first), "# A script can start like this.\nexit 3").0, 3);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { identifyFromText, MAP_FAMILIES } from "../src/unitFinder.ts";
+import { canBeHeadUnit, CONNECTION_HELP, identifyFromText, MAP_FAMILIES, PORT_TEXT } from "../src/unitFinder.ts";
 
 const cases = [
   ["Road Map EUROPE EAST Next 2022-1", "nbt"],
@@ -44,4 +45,22 @@ test("every map card is recognised as the unit it names", () => {
       assert.deepEqual(identifyFromText(`Road Map EUROPE ${word} 2022-1`), family.match);
     }
   }
+});
+
+test("every result of a search has its own text, in both languages", () => {
+  const i18n = readFileSync(new URL("../src/i18n.ts", import.meta.url), "utf8");
+  // The names that the Rust side sends: ConnectionState and PortState in core/net.rs.
+  assert.deepEqual(Object.keys(CONNECTION_HELP), ["no_adapter", "no_answer", "gateway_only", "ssh_closed", "ready"]);
+  assert.deepEqual(Object.keys(PORT_TEXT), ["ssh", "not_ssh", "refused", "no_answer"]);
+  assert.equal(CONNECTION_HELP.ready, null);
+  const keys = [...Object.values(CONNECTION_HELP), ...Object.values(PORT_TEXT)].filter(Boolean);
+  assert.equal(new Set(keys).size, 8);
+  for (const key of keys) assert.equal(i18n.match(new RegExp(`^ {4}${key}:`, "gm"))?.length, 2, key);
+});
+
+test("a gateway without SSH is not offered as the head unit", () => {
+  const found = (ip, ssh_ports_open) => ({ ip, gateway_ip: "169.254.30.1", ssh_ports_open });
+  assert.ok(!canBeHeadUnit(found("169.254.30.1", [])));
+  assert.ok(canBeHeadUnit(found("169.254.30.1", [22])));
+  assert.ok(canBeHeadUnit(found("169.254.199.99", [])));
 });

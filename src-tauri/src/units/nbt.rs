@@ -945,7 +945,8 @@ async fn write_nbt(
             Ok(OperationResult {
                 success: true,
                 message: format!(
-                    "NBT package {version} uploaded and verified. Reboot the head unit: it installs the package at its next start."
+                    "NBT package {version} uploaded and verified. Reboot the head unit: it installs the package at its next start. \
+                     After an update, plug the phone in, hold BACK and tick the phone once under OPTION > Settings > Connections."
                 ),
                 verified: true,
                 requires_reboot: true,

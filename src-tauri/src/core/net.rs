@@ -1,62 +1,194 @@
 use serde::{Deserialize, Serialize};
-use std::io::{ErrorKind, Read, Write};
+use std::collections::HashMap;
+use std::io::{Error, ErrorKind, Read, Result as IoResult, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream, UdpSocket};
 use std::process::Command;
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
+
+/// What an address does on a port. The later ones say more about it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PortState {
+    NoAnswer,
+    /// Something is there, and this port is closed.
+    Refused,
+    /// The port is open, but no SSH server answers on it.
+    NotSsh,
+    Ssh,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PortReport {
+    pub port: u16,
+    pub state: PortState,
+}
+
+/// How far the way to the head unit works.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConnectionState {
+    /// This computer has no link-local address, so no ENET cable that works.
+    NoAdapter,
+    /// There is an address, but nothing answers.
+    NoAnswer,
+    /// Only the gateway of the car answers.
+    GatewayOnly,
+    /// A device answers, but not with SSH. Nothing shows which device it is.
+    SshClosed,
+    /// SSH answers.
+    Ready,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Discovery {
+    pub state: ConnectionState,
+    pub units: Vec<DiscoveredUnit>,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DiscoveredUnit {
     pub ip: String,
     pub source: String,
     pub gateway_ip: Option<String>,
+    /// The ports on which SSH answers.
     pub ssh_ports_open: Vec<u16>,
+    pub ports: Vec<PortReport>,
     pub vin: Option<String>,
     pub svk_swfl: Vec<String>,
 }
 
-/// Lists all IPv4 link-local (169.254.x.x) addresses on this host.
-pub fn local_link_local_addrs() -> Vec<Ipv4Addr> {
-    let Ok(addrs) = if_addrs::get_if_addrs() else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for iface in addrs {
-        if let IpAddr::V4(v4) = iface.ip() {
-            if v4.octets()[0] == 169 && v4.octets()[1] == 254 {
-                if !out.contains(&v4) {
-                    out.push(v4);
-                }
+/// A network interface of this computer with one of its addresses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Adapter {
+    ip: Ipv4Addr,
+    name: String,
+    index: Option<u32>,
+}
+
+fn is_link_local(ip: Ipv4Addr) -> bool {
+    ip.octets()[..2] == [169, 254]
+}
+
+/// All IPv4 addresses of this computer.
+fn local_adapters() -> Vec<Adapter> {
+    let mut out: Vec<Adapter> = Vec::new();
+    for iface in if_addrs::get_if_addrs().unwrap_or_default() {
+        if let IpAddr::V4(ip) = iface.ip() {
+            if !out.iter().any(|a| a.ip == ip) {
+                out.push(Adapter { ip, name: iface.name, index: iface.index });
             }
         }
     }
     out
 }
 
-fn tcp_connect_car_with_locals(
-    addr: &SocketAddr,
-    timeout: Duration,
-    locals: &[Ipv4Addr],
-) -> std::io::Result<TcpStream> {
-    if let SocketAddr::V4(v4) = addr {
-        if v4.ip().octets()[..2] == [169, 254] && locals.len() == 1 {
-            let s = socket2::Socket::new(
-                socket2::Domain::IPV4,
-                socket2::Type::STREAM,
-                Some(socket2::Protocol::TCP),
-            )?;
-            s.bind(&SocketAddr::new(IpAddr::V4(locals[0]), 0).into())?;
-            s.connect_timeout(&(*addr).into(), timeout)?;
-            return Ok(s.into());
-        }
-    }
-    TcpStream::connect_timeout(addr, timeout)
+/// The interfaces that an ENET cable can be on: those with a link-local (169.254.x.x) address.
+fn cable_adapters() -> Vec<Adapter> {
+    local_adapters().into_iter().filter(|a| is_link_local(a.ip)).collect()
 }
 
-/// Connects to `addr`, binding to the link-local ENET interface when connecting to 169.254.x.x
-/// so multi-adapter laptops (Wi-Fi + ENET) route out the right interface.
-pub fn tcp_connect_car(addr: &SocketAddr, timeout: Duration) -> std::io::Result<TcpStream> {
-    let locals = local_link_local_addrs();
-    tcp_connect_car_with_locals(addr, timeout, &locals)
+/// Makes the socket use this adapter. The address alone does that on Windows. On Linux and macOS the
+/// interface has to be named too, because every one with a link-local address leads to the same network
+/// 169.254.0.0/16. If the system refuses that, the address still has to do.
+fn use_adapter(socket: &socket2::Socket, adapter: &Adapter) -> IoResult<()> {
+    #[cfg(target_os = "linux")]
+    let _ = socket.bind_device(Some(adapter.name.as_bytes()));
+    #[cfg(target_os = "macos")]
+    let _ = socket.bind_device_by_index_v4(adapter.index.and_then(std::num::NonZeroU32::new));
+    socket.bind(&SocketAddr::new(IpAddr::V4(adapter.ip), 0).into())
+}
+
+fn connect_from(adapter: Option<&Adapter>, addr: &SocketAddr, timeout: Duration) -> IoResult<TcpStream> {
+    let Some(adapter) = adapter else {
+        return TcpStream::connect_timeout(addr, timeout);
+    };
+    let s = socket2::Socket::new(
+        socket2::Domain::IPV4,
+        socket2::Type::STREAM,
+        Some(socket2::Protocol::TCP),
+    )?;
+    use_adapter(&s, adapter)?;
+    s.connect_timeout(&(*addr).into(), timeout)?;
+    Ok(s.into())
+}
+
+/// The adapter on which an address answered last. It only matters for computers with two or more.
+#[derive(Default)]
+struct Routes(Mutex<Option<HashMap<Ipv4Addr, Adapter>>>);
+
+static ROUTES: Routes = Routes(Mutex::new(None));
+
+impl Routes {
+    fn get(&self, ip: Ipv4Addr) -> Option<Adapter> {
+        self.0.lock().unwrap().as_ref()?.get(&ip).cloned()
+    }
+
+    fn set(&self, ip: Ipv4Addr, adapter: Option<Adapter>) {
+        let mut routes = self.0.lock().unwrap();
+        let routes = routes.get_or_insert_with(HashMap::new);
+        match adapter {
+            Some(adapter) => routes.insert(ip, adapter),
+            None => routes.remove(&ip),
+        };
+    }
+
+    /// Runs `connect` with the adapter on which `ip` answered. If that is not known, all are tried at the same
+    /// time and the first connection counts.
+    fn connect<T: Send + 'static>(
+        &self,
+        ip: Ipv4Addr,
+        adapters: Vec<Adapter>,
+        connect: impl Fn(Option<&Adapter>) -> IoResult<T> + Send + Sync + 'static,
+    ) -> IoResult<T> {
+        if adapters.len() < 2 {
+            return connect(adapters.first());
+        }
+        if let Some(known) = self.get(ip).filter(|known| adapters.contains(known)) {
+            let result = connect(Some(&known));
+            // The cable may be on another adapter now: the next attempt looks again.
+            if result.as_ref().is_err_and(|e| e.kind() != ErrorKind::ConnectionRefused) {
+                self.set(ip, None);
+            }
+            return result;
+        }
+        let (answers, first) = mpsc::channel();
+        let connect = Arc::new(connect);
+        for adapter in adapters {
+            let (answers, connect) = (answers.clone(), connect.clone());
+            // Nobody waits for the others: a connection that comes too late closes by itself.
+            std::thread::spawn(move || {
+                let result = connect(Some(&adapter));
+                let _ = answers.send((adapter, result));
+            });
+        }
+        drop(answers);
+        let mut why = Error::from(ErrorKind::TimedOut);
+        for (adapter, result) in first {
+            match result {
+                Ok(link) => {
+                    self.set(ip, Some(adapter));
+                    return Ok(link);
+                }
+                // A refusal says more than no answer.
+                Err(e) if why.kind() != ErrorKind::ConnectionRefused => why = e,
+                Err(_) => {}
+            }
+        }
+        Err(why)
+    }
+}
+
+/// Connects to `addr`. An address on the ENET cable (169.254.x.x) is reached through the adapter on which it
+/// answers, so that a laptop with Wi-Fi and other adapters does not look for it on the wrong one.
+pub fn tcp_connect_car(addr: &SocketAddr, timeout: Duration) -> IoResult<TcpStream> {
+    let addr = *addr;
+    match addr {
+        SocketAddr::V4(v4) if is_link_local(*v4.ip()) => {
+            ROUTES.connect(*v4.ip(), cable_adapters(), move |adapter| connect_from(adapter, &addr, timeout))
+        }
+        _ => connect_from(None, &addr, timeout),
+    }
 }
 
 pub fn hsfz_frame(ctrl: u16, payload: &[u8]) -> Vec<u8> {
@@ -67,31 +199,83 @@ pub fn hsfz_frame(ctrl: u16, payload: &[u8]) -> Vec<u8> {
     f
 }
 
-fn discover_gateway_udp_with_locals(locals: &[Ipv4Addr]) -> Option<Ipv4Addr> {
-    let mut binds = locals.to_vec();
-    if binds.is_empty() {
-        binds.push(Ipv4Addr::UNSPECIFIED);
-    }
-    let probe = hsfz_frame(0x0011, &[]);
-    for local in binds {
-        let Ok(sock) = UdpSocket::bind(SocketAddr::new(IpAddr::V4(local), 0)) else {
-            continue;
-        };
-        let _ = sock.set_broadcast(true);
-        let _ = sock.set_read_timeout(Some(Duration::from_millis(800)));
-        let _ = sock.send_to(&probe, SocketAddr::new(IpAddr::V4(Ipv4Addr::BROADCAST), 6811));
-        let mut buf = [0u8; 256];
-        if let Ok((_, SocketAddr::V4(src))) = sock.recv_from(&mut buf) {
-            return Some(*src.ip());
+/// How long the gateway may take to say that it is there.
+const GATEWAY_ANSWER: Duration = Duration::from_millis(1500);
+const VEHICLE_IDENTIFICATION: u16 = 0x0011;
+
+/// Whether a UDP message is the answer of a BMW gateway to the vehicle identification: an HSFZ frame with the
+/// same control word and a text like "DIAGADR10BMWMAC001122334455BMWVINWBA...". Other devices answer broadcasts
+/// too.
+fn is_vehicle_identification(message: &[u8]) -> bool {
+    let Some((header, text)) = message.split_first_chunk::<6>() else {
+        return false;
+    };
+    let length = u32::from_be_bytes([header[0], header[1], header[2], header[3]]) as usize;
+    let control = u16::from_be_bytes([header[4], header[5]]);
+    control == VEHICLE_IDENTIFICATION
+        && text.get(..length).is_some_and(|text| {
+            [&b"BMWMAC"[..], b"BMWVIN"].iter().any(|word| text.windows(word.len()).any(|w| w == *word))
+        })
+}
+
+/// Returns the first gateway that answers on one of the sockets until `deadline`. Everything else is ignored.
+fn wait_for_gateway<'a, T>(
+    sockets: &'a [(T, UdpSocket)],
+    own: &[Ipv4Addr],
+    deadline: Instant,
+) -> Option<(Ipv4Addr, &'a T)> {
+    let mut buf = [0u8; 512];
+    while !sockets.is_empty() && Instant::now() < deadline {
+        for (adapter, socket) in sockets {
+            // Windows reports a closed port at the other end as an error here. The next message can be good.
+            for _ in 0..64 {
+                match socket.recv_from(&mut buf) {
+                    Ok((n, SocketAddr::V4(from)))
+                        if !own.contains(from.ip()) && is_vehicle_identification(&buf[..n]) =>
+                    {
+                        return Some((*from.ip(), adapter));
+                    }
+                    Err(e) if e.kind() == ErrorKind::WouldBlock => break,
+                    _ => {}
+                }
+            }
         }
+        std::thread::sleep(Duration::from_millis(20));
     }
     None
 }
 
+/// A socket that has asked for the gateway through `adapter`, or in any way if there is no ENET adapter.
+fn ask_for_gateway(adapter: Option<&Adapter>) -> IoResult<UdpSocket> {
+    let s = socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::DGRAM, Some(socket2::Protocol::UDP))?;
+    match adapter {
+        Some(adapter) => use_adapter(&s, adapter)?,
+        None => s.bind(&SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0).into())?,
+    }
+    let socket = UdpSocket::from(s);
+    socket.set_broadcast(true)?;
+    socket.set_nonblocking(true)?;
+    let _ = socket.send_to(&hsfz_frame(VEHICLE_IDENTIFICATION, &[]), (Ipv4Addr::BROADCAST, 6811));
+    Ok(socket)
+}
+
+/// The gateway, and the ENET adapter on which it answered.
+fn find_gateway(adapters: &[Adapter], own: &[Ipv4Addr]) -> Option<(Ipv4Addr, Option<Adapter>)> {
+    let ways: Vec<Option<Adapter>> =
+        if adapters.is_empty() { vec![None] } else { adapters.iter().cloned().map(Some).collect() };
+    let sockets: Vec<(Option<Adapter>, UdpSocket)> =
+        ways.into_iter().filter_map(|way| ask_for_gateway(way.as_ref()).ok().map(|s| (way, s))).collect();
+    let (gateway, adapter) = wait_for_gateway(&sockets, own, Instant::now() + GATEWAY_ANSWER)?;
+    ROUTES.set(gateway, adapter.clone());
+    Some((gateway, adapter.clone()))
+}
+
 /// Broadcasts HSFZ vehicle identification (UDP 6811) on all link-local interfaces to find the BMW gateway.
 pub fn discover_gateway_udp() -> Option<Ipv4Addr> {
-    let locals = local_link_local_addrs();
-    discover_gateway_udp_with_locals(&locals)
+    let all = local_adapters();
+    let own: Vec<Ipv4Addr> = all.iter().map(|a| a.ip).collect();
+    let cable: Vec<Adapter> = all.into_iter().filter(|a| is_link_local(a.ip)).collect();
+    find_gateway(&cable, &own).map(|(gateway, _)| gateway)
 }
 
 /// Parses 169.254.x.x neighbor IPs from `arp -an` / `arp -a` output.
@@ -112,21 +296,12 @@ pub fn parse_arp_link_local(text: &str) -> Vec<Ipv4Addr> {
     ips
 }
 
-fn arp_candidates_with_locals(locals: &[Ipv4Addr]) -> Vec<Ipv4Addr> {
+fn arp_candidates() -> Vec<Ipv4Addr> {
     let args = if cfg!(windows) { ["-a"] } else { ["-an"] };
     let Ok(out) = Command::new("arp").args(args).output() else {
         return Vec::new();
     };
-    let text = String::from_utf8_lossy(&out.stdout);
-    parse_arp_link_local(&text)
-        .into_iter()
-        .filter(|ip| !locals.contains(ip))
-        .collect()
-}
-
-pub fn arp_candidates() -> Vec<Ipv4Addr> {
-    let locals = local_link_local_addrs();
-    arp_candidates_with_locals(&locals)
+    parse_arp_link_local(&String::from_utf8_lossy(&out.stdout))
 }
 
 /// How long the gateway may take for its next message.
@@ -135,7 +310,10 @@ const ANSWER: Duration = Duration::from_secs(6);
 /// its next message (P2* of ISO 14229-2), as often as it wants. A minute allows for at least ten of them.
 const RESET_LIMIT: Duration = Duration::from_secs(60);
 
-fn gateway_read_on_sock(sock: &mut TcpStream, ecu: u8, uds: &[u8]) -> Result<Vec<u8>, String> {
+/// How long a read may take in all.
+const READ_LIMIT: Duration = Duration::from_secs(60);
+
+fn gateway_read_on_sock(sock: &mut TcpStream, ecu: u8, uds: &[u8], end: Instant) -> Result<Vec<u8>, String> {
     let mut payload = Vec::with_capacity(2 + uds.len());
     payload.push(0xF4);
     payload.push(ecu);
@@ -143,7 +321,7 @@ fn gateway_read_on_sock(sock: &mut TcpStream, ecu: u8, uds: &[u8]) -> Result<Vec
     sock.write_all(&hsfz_frame(0x0001, &payload))
         .map_err(|e| format!("HSFZ write error: {e}"))?;
 
-    let mut deadline = Instant::now() + Duration::from_secs(6);
+    let mut deadline = end.min(Instant::now() + ANSWER);
     loop {
         let hdr = read_exact_deadline(sock, 6, deadline)?;
         let len = u32::from_be_bytes([hdr[0], hdr[1], hdr[2], hdr[3]]) as usize;
@@ -154,12 +332,12 @@ fn gateway_read_on_sock(sock: &mut TcpStream, ecu: u8, uds: &[u8]) -> Result<Vec
         let body = read_exact_deadline(sock, len, deadline)?;
         match ctrl {
             0x0012 => {
-                let _ = sock.write_all(&hsfz_frame(0x0013, &[0xF4]));
+                let _ = write_all_deadline(sock, &hsfz_frame(0x0013, &[0xF4]), deadline);
             }
             0x0001 if body.len() >= 3 && body[0] == ecu => {
                 let r = body[2..].to_vec();
                 if r.len() >= 3 && r[0] == 0x7F && r[2] == 0x78 {
-                    deadline = Instant::now() + Duration::from_secs(6);
+                    deadline = end.min(Instant::now() + ANSWER);
                     continue;
                 }
                 return Ok(r);
@@ -174,7 +352,7 @@ pub fn gateway_read(gw: IpAddr, ecu: u8, uds: &[u8]) -> Result<Vec<u8>, String> 
     let addr = SocketAddr::new(gw, 6801);
     let mut sock = tcp_connect_car(&addr, Duration::from_secs(5))
         .map_err(|e| format!("Cannot reach HSFZ gateway {gw}:6801 ({e})"))?;
-    gateway_read_on_sock(&mut sock, ecu, uds)
+    gateway_read_on_sock(&mut sock, ecu, uds, Instant::now() + READ_LIMIT)
 }
 
 /// Sends UDS ECU Hard Reset (0x11 0x01) to head unit (ECU 0x63) via HSFZ gateway.
@@ -301,91 +479,196 @@ pub fn verify_evo_007_family(swfl: &[(u8, u8, u8)]) -> Result<(), String> {
     Ok(())
 }
 
-/// Discovers candidate BMW head unit IPs on ENET (HSFZ UDP + ARP + the known default addresses).
-pub fn discover_head_units() -> Vec<DiscoveredUnit> {
-    let locals = local_link_local_addrs();
-    let gw = discover_gateway_udp_with_locals(&locals);
-    let mut candidates: Vec<(Ipv4Addr, &'static str)> = Vec::new();
-    if let Some(g) = gw {
-        candidates.push((g, "HSFZ Gateway"));
-    }
-    for ip in arp_candidates_with_locals(&locals) {
-        if !candidates.iter().any(|(c, _)| *c == ip) {
-            candidates.push((ip, "ARP Neighbor"));
+/// Windows tries a refused connection two more times and says so only after about 2.1 seconds. With less time
+/// a closed port looks like no answer.
+const PORT_ANSWER: Duration = Duration::from_secs(3);
+/// How long an SSH server may take for its first line.
+const GREETING: Duration = Duration::from_secs(3);
+/// The search asks the gateway for the car's data while it looks at the ports, and stops both after this time.
+const CAR_DATA_LIMIT: Duration = Duration::from_secs(6);
+const SSH_PORTS: [u16; 2] = [22, 31];
+const GATEWAY: &str = "HSFZ Gateway";
+
+/// Whether the server introduces itself as SSH. It may send other lines before that (RFC 4253, 4.2).
+fn greets_with_ssh(link: &mut TcpStream, limit: Duration) -> bool {
+    let end = Instant::now() + limit;
+    let mut text = Vec::new();
+    while text.len() < 4096 {
+        match read_exact_deadline(link, 1, end) {
+            Ok(byte) => text.extend(byte),
+            Err(_) => return false,
+        }
+        if text.ends_with(b"SSH-") && matches!(text.len().checked_sub(5).map(|i| text[i]), None | Some(b'\n')) {
+            return true;
         }
     }
-    for default_ip in [
+    false
+}
+
+fn port_state(connected: IoResult<TcpStream>) -> PortState {
+    match connected {
+        Ok(mut link) => match greets_with_ssh(&mut link, GREETING) {
+            true => PortState::Ssh,
+            false => PortState::NotSsh,
+        },
+        Err(e) if e.kind() == ErrorKind::ConnectionRefused => PortState::Refused,
+        Err(_) => PortState::NoAnswer,
+    }
+}
+
+/// What one address does on the SSH ports, seen from one adapter.
+type Seen = Vec<PortReport>;
+
+fn best(ports: &[PortReport]) -> PortState {
+    ports.iter().map(|p| p.state).max().unwrap_or(PortState::NoAnswer)
+}
+
+/// Asks every address on both ports through every adapter, all at the same time. Returns for each address what
+/// was seen on the adapter where it answered best. Between equal ones the first adapter counts.
+fn look_at_ports(
+    addresses: &[Ipv4Addr],
+    adapters: &[Option<Adapter>],
+    look: impl Fn(Option<&Adapter>, SocketAddr) -> PortState + Sync,
+) -> Vec<(Option<Adapter>, Seen)> {
+    let look = &look;
+    std::thread::scope(|s| {
+        let asked: Vec<Vec<_>> = addresses
+            .iter()
+            .map(|&ip| {
+                adapters
+                    .iter()
+                    .map(|adapter| {
+                        let ports = SSH_PORTS
+                            .map(|port| (port, s.spawn(move || look(adapter.as_ref(), SocketAddr::from((ip, port))))));
+                        (adapter, ports)
+                    })
+                    .collect()
+            })
+            .collect();
+        asked
+            .into_iter()
+            .map(|ways| {
+                let mut found: (Option<Adapter>, Seen) = (None, Vec::new());
+                for (adapter, ports) in ways {
+                    let seen: Seen = ports
+                        .into_iter()
+                        .map(|(port, state)| PortReport { port, state: state.join().unwrap_or(PortState::NoAnswer) })
+                        .collect();
+                    if found.1.is_empty() || best(&seen) > best(&found.1) {
+                        found = (adapter.clone(), seen);
+                    }
+                }
+                found
+            })
+            .collect()
+    })
+}
+
+/// What the search has shown. `ports` are the best answers of each address with its source.
+fn connection_state(has_adapter: bool, ports: &[(&str, PortState)]) -> ConnectionState {
+    let ready = ports.iter().any(|(_, state)| *state == PortState::Ssh);
+    // Without an ENET adapter, a router or a VPN can be what refuses a link-local address. A gateway that
+    // refuses is only itself.
+    let device = has_adapter && ports.iter().any(|(source, state)| *source != GATEWAY && *state != PortState::NoAnswer);
+    let gateway = ports.iter().any(|(source, _)| *source == GATEWAY);
+    match () {
+        _ if ready => ConnectionState::Ready,
+        _ if device => ConnectionState::SshClosed,
+        _ if gateway => ConnectionState::GatewayOnly,
+        _ if has_adapter => ConnectionState::NoAnswer,
+        _ => ConnectionState::NoAdapter,
+    }
+}
+
+/// The addresses to look at, with where they come from. This computer is none of them.
+fn candidates(gateway: Option<Ipv4Addr>, neighbours: Vec<Ipv4Addr>, own: &[Ipv4Addr]) -> Vec<(Ipv4Addr, &'static str)> {
+    let defaults = [
         Ipv4Addr::new(169, 254, 1, 0), // EntryNav2 (vbr0)
         Ipv4Addr::new(169, 254, 199, 99),
         Ipv4Addr::new(169, 254, 199, 119),
-    ] {
-        if !candidates.iter().any(|(c, _)| *c == default_ip) {
-            candidates.push((default_ip, "Default ENET"));
+    ];
+    let mut out: Vec<(Ipv4Addr, &'static str)> = Vec::new();
+    let all = gateway.into_iter().map(|ip| (ip, GATEWAY));
+    let all = all.chain(neighbours.into_iter().map(|ip| (ip, "ARP Neighbor")));
+    for (ip, source) in all.chain(defaults.map(|ip| (ip, "Default ENET"))) {
+        if !own.contains(&ip) && !out.iter().any(|(c, _)| *c == ip) {
+            out.push((ip, source));
         }
     }
+    out
+}
 
-    let (vin, svk_swfl) = if let Some(g) = gw {
-        let addr = SocketAddr::new(IpAddr::V4(g), 6801);
-        if let Ok(mut sock) = tcp_connect_car_with_locals(&addr, Duration::from_secs(5), &locals) {
-            let v = gateway_read_on_sock(&mut sock, 0x63, &[0x22, 0xF1, 0x90])
-                .ok()
-                .filter(|r| r.len() >= 20 && r[..3] == [0x62, 0xF1, 0x90])
-                .map(|r| String::from_utf8_lossy(&r[3..20]).trim().to_string());
-            let s = gateway_read_on_sock(&mut sock, 0x63, &[0x22, 0xF1, 0x01])
-                .ok()
-                .filter(|r| r.len() > 6 && r[..3] == [0x62, 0xF1, 0x01])
-                .and_then(|r| parse_svk_swfl(&r[3..]).ok())
-                .unwrap_or_default()
-                .into_iter()
-                .map(|(a, b, c)| format!("{a:03}.{b:03}.{c:03}"))
-                .collect();
-            (v, s)
-        } else {
-            (None, Vec::new())
-        }
-    } else {
-        (None, Vec::new())
+/// The VIN and the software numbers of the head unit, as far as the gateway gives them in time.
+fn read_car_data(gateway: Ipv4Addr) -> (Option<String>, Vec<String>) {
+    let end = Instant::now() + CAR_DATA_LIMIT;
+    let Ok(mut sock) = tcp_connect_car(&SocketAddr::from((gateway, 6801)), PORT_ANSWER) else {
+        return (None, Vec::new());
     };
+    let vin = gateway_read_on_sock(&mut sock, 0x63, &[0x22, 0xF1, 0x90], end)
+        .ok()
+        .filter(|r| r.len() >= 20 && r[..3] == [0x62, 0xF1, 0x90])
+        .map(|r| String::from_utf8_lossy(&r[3..20]).trim().to_string());
+    let swfl = gateway_read_on_sock(&mut sock, 0x63, &[0x22, 0xF1, 0x01], end)
+        .ok()
+        .filter(|r| r.len() > 6 && r[..3] == [0x62, 0xF1, 0x01])
+        .and_then(|r| parse_svk_swfl(&r[3..]).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(a, b, c)| format!("{a:03}.{b:03}.{c:03}"))
+        .collect();
+    (vin, swfl)
+}
 
-    let probe_results: Vec<Vec<u16>> = std::thread::scope(|s| {
-        let mut handles = Vec::with_capacity(candidates.len() * 2);
-        for (idx, &(ip, _)) in candidates.iter().enumerate() {
-            for port in [22u16, 31u16] {
-                let locals_ref = &locals;
-                handles.push((
-                    idx,
-                    port,
-                    s.spawn(move || {
-                        let sa = SocketAddr::new(IpAddr::V4(ip), port);
-                        tcp_connect_car_with_locals(&sa, Duration::from_millis(350), locals_ref)
-                            .is_ok()
-                    }),
-                ));
-            }
-        }
-        let mut per_candidate = vec![Vec::new(); candidates.len()];
-        for (idx, port, handle) in handles {
-            if handle.join().unwrap_or(false) {
-                per_candidate[idx].push(port);
-            }
-        }
-        per_candidate
+/// Looks for the head unit on ENET: at the gateway, the ARP neighbours and the known default addresses. Every
+/// address where something answers is in the result, also with SSH closed. Takes at most about 8 seconds.
+pub fn discover_head_units() -> Discovery {
+    let all = local_adapters();
+    let own: Vec<Ipv4Addr> = all.iter().map(|a| a.ip).collect();
+    let mut cable: Vec<Adapter> = all.into_iter().filter(|a| is_link_local(a.ip)).collect();
+    let gateway = find_gateway(&cable, &own);
+    if let Some((_, Some(adapter))) = &gateway {
+        // The car is on this one, so it counts first.
+        cable.sort_by_key(|a| a != adapter);
+    }
+    let gateway = gateway.map(|(ip, _)| ip);
+    let candidates = candidates(gateway, arp_candidates(), &own);
+    let addresses: Vec<Ipv4Addr> = candidates.iter().map(|(ip, _)| *ip).collect();
+    let ways: Vec<Option<Adapter>> =
+        if cable.is_empty() { vec![None] } else { cable.iter().cloned().map(Some).collect() };
+
+    let ((vin, svk_swfl), seen) = std::thread::scope(|s| {
+        let car_data = s.spawn(move || gateway.map(read_car_data).unwrap_or_default());
+        let seen = look_at_ports(&addresses, &ways, |adapter, addr| {
+            // An address outside of 169.254.0.0/16 is not on the cable.
+            let adapter = adapter.filter(|_| matches!(addr.ip(), IpAddr::V4(ip) if is_link_local(ip)));
+            port_state(connect_from(adapter, &addr, PORT_ANSWER))
+        });
+        (car_data.join().unwrap_or_default(), seen)
     });
 
+    let answers: Vec<(&str, PortState)> =
+        candidates.iter().zip(&seen).map(|((_, source), (_, ports))| (*source, best(ports))).collect();
+    let state = connection_state(!cable.is_empty(), &answers);
     let mut units = Vec::new();
-    for ((ip, source), ports) in candidates.into_iter().zip(probe_results) {
-        if !ports.is_empty() || source == "HSFZ Gateway" {
+    for ((ip, source), (adapter, ports)) in candidates.into_iter().zip(seen) {
+        let answer = best(&ports);
+        if answer != PortState::NoAnswer && is_link_local(ip) {
+            ROUTES.set(ip, adapter);
+        }
+        let counts = answer == PortState::Ssh || (answer != PortState::NoAnswer && !cable.is_empty());
+        if counts || source == GATEWAY {
             units.push(DiscoveredUnit {
                 ip: ip.to_string(),
                 source: source.to_string(),
-                gateway_ip: gw.map(|g| g.to_string()),
-                ssh_ports_open: ports,
+                gateway_ip: gateway.map(|g| g.to_string()),
+                ssh_ports_open: ports.iter().filter(|p| p.state == PortState::Ssh).map(|p| p.port).collect(),
+                ports,
                 vin: vin.clone(),
                 svk_swfl: svk_swfl.clone(),
             });
         }
     }
-    units
+    Discovery { state, units }
 }
 
 #[cfg(test)]
@@ -484,6 +767,215 @@ mod tests {
             assert!(error.starts_with("Timed out waiting") || error.starts_with("HSFZ read failed"), "{n}: {error}");
             assert!(time < Duration::from_secs(5), "{n}: {time:?}");
         }
+    }
+
+    #[test]
+    fn a_silent_gateway_cannot_hold_a_read() {
+        let gateway = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut sock = TcpStream::connect(gateway.local_addr().unwrap()).unwrap();
+        let start = Instant::now();
+        let end = start + Duration::from_millis(300);
+        assert!(gateway_read_on_sock(&mut sock, 0x63, &[0x22, 0xF1, 0x90], end).is_err());
+        assert!(start.elapsed() < Duration::from_secs(3), "{:?}", start.elapsed());
+    }
+
+    /// Port on this computer where a server says `text`, and then waits.
+    fn server(text: &'static [u8]) -> SocketAddr {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let mut link = listener.accept().unwrap().0;
+            let _ = link.write_all(text);
+            let _ = link.read(&mut [0]);
+        });
+        addr
+    }
+
+    fn state_of(addr: SocketAddr) -> PortState {
+        port_state(connect_from(None, &addr, PORT_ANSWER))
+    }
+
+    #[test]
+    fn a_port_is_ssh_only_with_an_ssh_greeting() {
+        assert_eq!(state_of(server(b"SSH-2.0-OpenSSH_6.6\r\n")), PortState::Ssh);
+        assert_eq!(state_of(server(b"Welcome\r\nSSH-2.0-dropbear\r\n")), PortState::Ssh);
+        assert_eq!(state_of(server(b"HTTP/1.1 400 no SSH-2.0 here\r\n")), PortState::NotSsh);
+        assert_eq!(state_of(server(b"")), PortState::NotSsh);
+    }
+
+    /// On Windows this takes about 2 seconds. A shorter limit would call the port silent.
+    #[test]
+    fn a_closed_port_is_not_the_same_as_no_answer() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        drop(listener);
+        assert_eq!(state_of(addr), PortState::Refused);
+        assert_eq!(port_state(Err(ErrorKind::TimedOut.into())), PortState::NoAnswer);
+        assert_eq!(port_state(Err(ErrorKind::HostUnreachable.into())), PortState::NoAnswer);
+    }
+
+    fn identification(text: &[u8]) -> Vec<u8> {
+        hsfz_frame(VEHICLE_IDENTIFICATION, text)
+    }
+
+    const CAR: &[u8] = b"DIAGADR10BMWMAC001122334455BMWVINWBA00000000000000";
+
+    #[test]
+    fn only_a_vehicle_identification_is_a_gateway() {
+        let good = identification(CAR);
+        assert!(is_vehicle_identification(&good));
+        // The app's own question, a part of an answer, another message, another device.
+        assert!(!is_vehicle_identification(&identification(&[])));
+        assert!(!is_vehicle_identification(&good[..good.len() - 1]));
+        assert!(!is_vehicle_identification(&hsfz_frame(0x0001, CAR)));
+        assert!(!is_vehicle_identification(&identification(b"PRINTER")));
+        assert!(!is_vehicle_identification(b"HTTP/1.1 200 OK BMWVIN"));
+        assert!(!is_vehicle_identification(&[0, 0, 0]));
+        assert!(!is_vehicle_identification(&[0xFF; 40]));
+    }
+
+    fn listening() -> (UdpSocket, SocketAddr) {
+        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        socket.set_nonblocking(true).unwrap();
+        let addr = socket.local_addr().unwrap();
+        (socket, addr)
+    }
+
+    #[test]
+    fn the_search_goes_on_after_a_wrong_answer_until_the_gateway_speaks() {
+        let (first, first_addr) = listening();
+        let (second, second_addr) = listening();
+        let sockets = [("wifi", first), ("cable", second)];
+        std::thread::spawn(move || {
+            let device = UdpSocket::bind("127.0.0.1:0").unwrap();
+            device.send_to(b"HTTP/1.1 200 OK", first_addr).unwrap();
+            device.send_to(&identification(&[]), second_addr).unwrap();
+            std::thread::sleep(Duration::from_millis(200));
+            device.send_to(&identification(CAR), second_addr).unwrap();
+        });
+        let found = wait_for_gateway(&sockets, &[], Instant::now() + Duration::from_secs(5));
+        assert_eq!(found, Some((Ipv4Addr::LOCALHOST, &"cable")));
+    }
+
+    #[test]
+    fn wrong_answers_do_not_make_a_gateway() {
+        let (socket, addr) = listening();
+        let device = UdpSocket::bind("127.0.0.1:0").unwrap();
+        device.send_to(b"HTTP/1.1 200 OK", addr).unwrap();
+        // This computer can hear itself.
+        device.send_to(&identification(CAR), addr).unwrap();
+        let start = Instant::now();
+        let limit = Duration::from_millis(300);
+        assert_eq!(wait_for_gateway(&[((), socket)], &[Ipv4Addr::LOCALHOST], start + limit), None);
+        assert!(start.elapsed() >= limit);
+    }
+
+    const UNIT: Ipv4Addr = Ipv4Addr::new(169, 254, 199, 99);
+
+    fn adapter(last: u8) -> Adapter {
+        Adapter { ip: Ipv4Addr::new(169, 254, 7, last), name: format!("en{last}"), index: Some(last.into()) }
+    }
+
+    #[test]
+    fn a_connection_takes_the_adapter_on_which_the_unit_answers() {
+        let routes = Routes::default();
+        let cable = vec![adapter(1), adapter(2)];
+        // Only the second adapter leads to the unit.
+        let car = |adapter: Option<&Adapter>| match adapter.unwrap().ip.octets()[3] {
+            2 => Ok(2),
+            _ => Err(ErrorKind::TimedOut.into()),
+        };
+        assert_eq!(routes.connect(UNIT, cable.clone(), car).unwrap(), 2);
+        assert_eq!(routes.get(UNIT), Some(adapter(2)));
+
+        // From then on only that one is asked.
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let log = asked.clone();
+        let refuses = move |adapter: Option<&Adapter>| -> IoResult<()> {
+            log.lock().unwrap().push(adapter.unwrap().ip.octets()[3]);
+            Err(ErrorKind::ConnectionRefused.into())
+        };
+        assert!(routes.connect(UNIT, cable.clone(), refuses).is_err());
+        assert_eq!(*asked.lock().unwrap(), [2]);
+        // It answered, so it stays the right one. Without an answer the next attempt looks again.
+        assert_eq!(routes.get(UNIT), Some(adapter(2)));
+        let silent = |_: Option<&Adapter>| -> IoResult<()> { Err(ErrorKind::TimedOut.into()) };
+        assert!(routes.connect(UNIT, cable, silent).is_err());
+        assert_eq!(routes.get(UNIT), None);
+    }
+
+    #[test]
+    fn a_known_adapter_that_is_gone_is_not_used() {
+        let routes = Routes::default();
+        routes.set(UNIT, Some(adapter(3)));
+        let which = |adapter: Option<&Adapter>| Ok(adapter.map(|a| a.ip.octets()[3]));
+        assert!(matches!(routes.connect(UNIT, vec![adapter(1), adapter(2)], which), Ok(Some(1 | 2))));
+        assert_eq!(routes.connect(UNIT, vec![adapter(1)], which).unwrap(), Some(1));
+        assert_eq!(routes.connect(UNIT, vec![], which).unwrap(), None);
+    }
+
+    #[test]
+    fn a_refusal_counts_more_than_silence_of_another_adapter() {
+        for refusing in [1, 2] {
+            let connect = move |adapter: Option<&Adapter>| -> IoResult<()> {
+                Err(match adapter.unwrap().ip.octets()[3] == refusing {
+                    true => ErrorKind::ConnectionRefused.into(),
+                    false => ErrorKind::TimedOut.into(),
+                })
+            };
+            let error = Routes::default().connect(UNIT, vec![adapter(1), adapter(2)], connect).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::ConnectionRefused);
+        }
+    }
+
+    #[test]
+    fn every_port_is_asked_at_the_same_time_and_on_every_adapter() {
+        let other = Ipv4Addr::new(169, 254, 1, 0);
+        let start = Instant::now();
+        let seen = look_at_ports(&[UNIT, other], &[Some(adapter(1)), Some(adapter(2))], |adapter, addr| {
+            std::thread::sleep(Duration::from_millis(300));
+            match (adapter.unwrap().ip.octets()[3], addr.ip() == UNIT, addr.port()) {
+                (2, true, 22) => PortState::Refused,
+                (2, true, 31) => PortState::Ssh,
+                _ => PortState::NoAnswer,
+            }
+        });
+        // One after the other would be 2.4 seconds.
+        assert!(start.elapsed() < Duration::from_millis(1500), "{:?}", start.elapsed());
+        let report = |a, b| vec![PortReport { port: 22, state: a }, PortReport { port: 31, state: b }];
+        assert_eq!(seen[0], (Some(adapter(2)), report(PortState::Refused, PortState::Ssh)));
+        assert_eq!(seen[1].1, report(PortState::NoAnswer, PortState::NoAnswer));
+    }
+
+    #[test]
+    fn the_search_tells_where_the_way_to_the_unit_ends() {
+        use ConnectionState::*;
+        let device = "Default ENET";
+        let silent = (device, PortState::NoAnswer);
+        assert_eq!(connection_state(false, &[silent]), NoAdapter);
+        assert_eq!(connection_state(true, &[silent]), NoAnswer);
+        assert_eq!(connection_state(true, &[(GATEWAY, PortState::NoAnswer), silent]), GatewayOnly);
+        // The gateway itself has no SSH: it is no unit with SSH closed.
+        assert_eq!(connection_state(true, &[(GATEWAY, PortState::Refused), silent]), GatewayOnly);
+        assert_eq!(connection_state(true, &[(device, PortState::Refused)]), SshClosed);
+        assert_eq!(connection_state(true, &[(GATEWAY, PortState::Refused), (device, PortState::NotSsh)]), SshClosed);
+        assert_eq!(connection_state(true, &[(device, PortState::Refused), (device, PortState::Ssh)]), Ready);
+        // Without an ENET adapter, a router can refuse for an address that is not there.
+        assert_eq!(connection_state(false, &[(device, PortState::Refused)]), NoAdapter);
+        assert_eq!(connection_state(false, &[(device, PortState::Ssh)]), Ready);
+    }
+
+    #[test]
+    fn this_computer_is_no_candidate() {
+        let own = Ipv4Addr::new(169, 254, 199, 119);
+        let gateway = Ipv4Addr::new(169, 254, 30, 1);
+        let found = candidates(Some(gateway), vec![own, UNIT, gateway], &[own]);
+        let expected = [
+            (gateway, GATEWAY),
+            (UNIT, "ARP Neighbor"),
+            (Ipv4Addr::new(169, 254, 1, 0), "Default ENET"),
+        ];
+        assert_eq!(found, expected);
     }
 
     #[test]

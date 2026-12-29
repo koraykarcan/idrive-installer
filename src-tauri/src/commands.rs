@@ -1,6 +1,6 @@
 use crate::core::logger::{LogEntry, Logger};
 use crate::core::privacy::{write_shared_file, Redactor};
-use crate::core::net::{discover_head_units, discover_gateway_udp, gateway_reboot_hu, DiscoveredUnit};
+use crate::core::net::{discover_head_units, discover_gateway_udp, gateway_reboot_hu, Discovery, PortState};
 use crate::core::ssh::{SshAuth, SshSession};
 use crate::core::usb::{eject_drive, list_removable_drives, validate_removable_mount, UsbDrive};
 use crate::releases::catalog::{PackageCatalogItem, UnitFamily, CATALOG};
@@ -94,13 +94,29 @@ fn save_session_log(path: String, logger: &Logger) -> Result<String, String> {
 }
 
 #[tauri::command]
-pub async fn discover_units_cmd(state: State<'_, AppState>) -> Result<Vec<DiscoveredUnit>, String> {
+pub async fn discover_units_cmd(state: State<'_, AppState>) -> Result<Discovery, String> {
     state.logger.info("net", "Scanning ENET / HSFZ / ARP for BMW head units...");
-    let units = tokio::task::spawn_blocking(discover_head_units)
+    let found = tokio::task::spawn_blocking(discover_head_units)
         .await
         .map_err(|e| format!("Discovery task failed: {e}"))?;
-    state.logger.info("net", format!("Discovery finished: {} candidate(s) found.", units.len()));
-    Ok(units)
+    for unit in &found.units {
+        let ports: Vec<String> = unit
+            .ports
+            .iter()
+            .map(|p| {
+                let says = match p.state {
+                    PortState::Ssh => "SSH answers",
+                    PortState::NotSsh => "open, but not SSH",
+                    PortState::Refused => "closed",
+                    PortState::NoAnswer => "no answer",
+                };
+                format!("port {} {says}", p.port)
+            })
+            .collect();
+        state.logger.info("net", format!("{} ({}): {}", unit.ip, unit.source, ports.join(", ")));
+    }
+    state.logger.info("net", format!("Discovery finished: {:?}, {} address(es) answered.", found.state, found.units.len()));
+    Ok(found)
 }
 
 #[tauri::command]
@@ -156,11 +172,20 @@ pub async fn fetch_releases_cmd(
     Ok(ReleaseListResponse { releases, offline })
 }
 
+#[derive(Debug, Serialize)]
+pub struct DownloadedRelease {
+    pub path: String,
+    /// Whether the file was compared with a digest that its project published.
+    pub verified: bool,
+}
+
+const NOT_VERIFIED: &str = "not verified: no SHA-256 of its project is known for this file";
+
 #[tauri::command]
 pub async fn download_release_cmd(
     release: ReleaseInfo,
     state: State<'_, AppState>,
-) -> Result<String, String> {
+) -> Result<DownloadedRelease, String> {
     state.logger.info(
         "releases",
         format!("Downloading {} ({})...", release.asset.name, release.tag_name),
@@ -170,10 +195,20 @@ pub async fn download_release_cmd(
     match (from_cache, digest_verified) {
         (true, true) => state.logger.success("releases", format!("Verified cached package (SHA-256: {sha}).")),
         (false, true) => state.logger.success("releases", format!("Downloaded & verified package (SHA-256: {sha}).")),
-        (true, false) => state.logger.warn("releases", format!("Using cached package (no upstream SHA-256 published; local SHA-256: {sha}).")),
-        (false, false) => state.logger.warn("releases", format!("Downloaded package (no upstream SHA-256 published; local SHA-256: {sha}).")),
+        (true, false) => state.logger.warn("releases", format!("Using cached package ({NOT_VERIFIED}; local SHA-256: {sha}).")),
+        (false, false) => state.logger.warn("releases", format!("Downloaded package ({NOT_VERIFIED}; local SHA-256: {sha}).")),
     }
-    Ok(path.to_string_lossy().into_owned())
+    Ok(DownloadedRelease { path: path.to_string_lossy().into_owned(), verified: digest_verified })
+}
+
+/// The package for a USB stick. The log says if nothing is known to compare it with.
+async fn package_for_usb(release: &ReleaseInfo, state: &AppState) -> Result<PathBuf, String> {
+    let (path, sha, _, digest_verified) =
+        ensure_release_cached_with_client(&state.http_client, &state.cache_dir, release).await?;
+    if !digest_verified {
+        state.logger.warn("usb", format!("{} is {NOT_VERIFIED} (local SHA-256: {sha}).", release.asset.name));
+    }
+    Ok(path)
 }
 
 #[tauri::command]
@@ -289,7 +324,7 @@ async fn install_ssh_package(
     let operation = Operation::start(unit)?;
     let (archive_path, sha, _, digest_verified) =
         ensure_release_cached_with_client(&state.http_client, &state.cache_dir, &release).await?;
-    let status = if digest_verified { "SHA-256 verified" } else { "no upstream SHA-256" };
+    let status = if digest_verified { "SHA-256 verified" } else { NOT_VERIFIED };
     state.logger.info(
         "install",
         format!("Starting install of {package_id} {} ({status}: {sha})...", release.tag_name),
@@ -429,7 +464,7 @@ async fn reboot_unit(
             .await
             .map_err(|e| e.to_string())?
             .map(IpAddr::V4)
-            .ok_or_else(|| "No HSFZ gateway found. Hold the head unit power button for ~30 seconds to restart manually.".to_string())?,
+            .ok_or_else(|| "No HSFZ gateway found. Hold the head unit power button for ~30 seconds to restart manually. If the button does nothing, lock the car, keep the key away for 10 to 30 minutes, then switch the ignition on.".to_string())?,
     };
     tokio::task::spawn_blocking(move || restarting.over_gateway(|| gateway_reboot_hu(gw)))
         .await
@@ -451,8 +486,7 @@ pub async fn prepare_nbt_usb_cmd(
     usb_mount: String,
     state: State<'_, AppState>,
 ) -> Result<OperationResult, String> {
-    let (archive_path, _, _, _) =
-        ensure_release_cached_with_client(&state.http_client, &state.cache_dir, &release).await?;
+    let archive_path = package_for_usb(&release, &state).await?;
     let logger = state.logger.clone();
     tokio::task::spawn_blocking(move || {
         let mount = std::path::Path::new(&usb_mount);
@@ -477,8 +511,7 @@ pub async fn prepare_cic_usb_cmd(
     if let Some(asset) = release.uninstall_asset.take().filter(|_| mode == CicStickMode::Uninstall) {
         release.asset = asset;
     }
-    let (archive_path, _, _, _) =
-        ensure_release_cached_with_client(&state.http_client, &state.cache_dir, &release).await?;
+    let archive_path = package_for_usb(&release, &state).await?;
     let logger = state.logger.clone();
     tokio::task::spawn_blocking(move || {
         let mount = std::path::Path::new(&usb_mount);

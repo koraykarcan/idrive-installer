@@ -55,7 +55,7 @@ const CREDITS: CreditItem[] = [
   {
     name: "Oğuz Karcan (oguzkarcan)",
     project: "oguzkarcan/EntryNav2-CarPlay — EntryNav2 Apple CarPlay",
-    license: "GPL-3.0 / Upstream",
+    license: "GPL-3.0-or-later, parts PolyForm Noncommercial 1.0.0",
     url: "https://github.com/oguzkarcan/EntryNav2-CarPlay",
   },
   {
@@ -67,7 +67,7 @@ const CREDITS: CreditItem[] = [
   {
     name: "st1ng",
     project: "st1ng/nbtevo-carplay-advanced — NBT EVO CarPlay Advanced Settings",
-    license: "MIT / Upstream",
+    license: "PolyForm Noncommercial 1.0.0",
     url: "https://github.com/st1ng/nbtevo-carplay-advanced",
   },
   {
@@ -79,31 +79,31 @@ const CREDITS: CreditItem[] = [
   {
     name: "josemalm32",
     project: "josemalm32/bmw-cic-androidauto — CIC HIGH AAPlugin",
-    license: "Upstream License",
+    license: "PolyForm Noncommercial 1.0.0",
     url: "https://github.com/josemalm32/bmw-cic-androidauto",
   },
   {
     name: "bmw-cic-mmi contributors",
     project: "wdijahah/bmw-cic-mmi — CIC HIGH CPPlugin",
-    license: "Upstream License",
+    license: "No license for the whole project; parts GPL-3.0 and PolyForm Noncommercial 1.0.0",
     url: "https://github.com/wdijahah/bmw-cic-mmi",
   },
   {
     name: "kdrcoding",
     project: "Community research & tooling contributions",
-    license: "Community Notice",
+    license: "GPL-3.0",
     url: "https://github.com/kdrcoding",
   },
   {
     name: "Bavarian SSH Client",
     project: "Temporary NBT EVO SSH unlock client (SHA-256 verified)",
-    license: "Upstream License",
+    license: "Freeware, non-commercial",
     url: "https://github.com/BavarianCoding",
   },
   {
     name: "Xayanix",
     project: "NBT-Evo SSH Unlocker (007.xxx SVK-gated permanent + revert)",
-    license: "Upstream License",
+    license: "No license stated",
     url: "https://github.com/Xayanix",
   },
 ];
@@ -328,7 +328,7 @@ export function renderAboutView(
     const card = el("div", { className: "credit-card" }, [
       el("div", { className: "credit-name", text: item.name }),
       el("div", { className: "credit-role", text: item.project }),
-      el("div", { className: "list-row-meta", text: item.license }),
+      el("div", { className: "list-row-meta", text: backendText(item.license) }),
     ]);
     const linkBtn = el("button", {
       className: "btn btn-sm",

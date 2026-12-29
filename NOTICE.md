@@ -7,7 +7,7 @@ and [`oguzkarcan/EntryNav2-CarPlay`](https://github.com/oguzkarcan/EntryNav2-Car
 
 This application does **not** bundle the third-party head unit packages below; it downloads
 official releases directly from their upstream GitHub repositories on demand and verifies
-their SHA-256 digests before installation. Each package remains under its own license.
+their SHA-256 digests before installation if upstream publishes them. Each package remains under its own license.
 
 ## Supported Head Unit Projects
 
@@ -19,19 +19,25 @@ their SHA-256 digests before installation. Each package remains under its own li
     <https://github.com/JayJay3071/nbt-android-auto> and <https://github.com/valinet/nbt-aacp>.
 - **EntryNav2 Apple CarPlay**: Oğuz Karcan (`oguzkarcan`) —
   <https://github.com/oguzkarcan/EntryNav2-CarPlay>
+  - Licensed under GPL-3.0 or later; some files are under PolyForm Noncommercial License 1.0.0.
 - **EntryNav2 Android Auto**: Jiraiya43 —
   <https://github.com/Jiraiya43/EntryNav2-Android-Auto>
   - Licensed under PolyForm Noncommercial License 1.0.0, © 2026 Jiraiya43.
 - **NBT EVO CarPlay Advanced Settings**: st1ng —
   <https://github.com/st1ng/nbtevo-carplay-advanced>
+  - Licensed under PolyForm Noncommercial License 1.0.0.
 - **NBT EVO Android Auto (NBT-AAD)**: nanaisu / Sq00ky —
   <https://github.com/Sq00ky/Supra-iDrive6-Android-Auto>
   - Required Notice: `Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)`
   - Licensed under PolyForm Noncommercial License 1.0.0.
 - **CIC HIGH Android Auto (AAPlugin)**: josemalm32 —
   <https://github.com/josemalm32/bmw-cic-androidauto>
+  - Licensed under PolyForm Noncommercial License 1.0.0.
 - **CIC HIGH Apple CarPlay (CPPlugin)**: bmw-cic-mmi contributors —
   <https://github.com/wdijahah/bmw-cic-mmi>
+  - The repository has no license for the whole project. CPPlugin (`cpl/`) is under GPL-3.0; parts of it
+    and the Android Auto code (`aa/`) are under PolyForm Noncommercial License 1.0.0. The Realtek firmware
+    has its own license.
 
 ## Bundled Scripts
 
@@ -82,7 +88,7 @@ changed in December 2026. The list of the kinds of data follows
 ## External SSH Unlock Tools (Downloaded on Demand, Not Bundled)
 
 - **Bavarian SSH Client**: <https://ssh.bavarian-aa.uk/> (Freeware, non-commercial; opens temporary SSH on NBT EVO until reboot).
-- **NBT-Evo SSH Unlocker**: Xayanix — <https://github.com/Xayanix/nbt-evo-ssh-unlocker> (NBT EVO `007.xxx` software family only).
+- **NBT-Evo SSH Unlocker**: Xayanix — <https://github.com/Xayanix/nbt-evo-ssh-unlocker> (NBT EVO `007.xxx` software family only). Its repository states no license.
 - **HU Tool NBT-SSH (`NBT_SSH.BIN`)**: Not bundled. Users who have obtained `NBT_SSH.BIN` from HU Tool may select their local file to write it to a FAT32 USB stick.
 
 ## Trademarks

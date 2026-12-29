@@ -257,6 +257,27 @@ fn unit_warning(text: &str, expected: Option<UnitFamily>, detected: Option<UnitF
     ))
 }
 
+/// The packages on the unit, from the folders that the probe lists. NBT-AAD on an NBT EVO uses `/opt/aa` too,
+/// so that name says something only together with the unit.
+fn existing_install(text: &str, detected: Option<UnitFamily>) -> Option<&'static str> {
+    let has = |folder: &str| text.lines().any(|l| l.trim() == folder);
+    if detected == Some(UnitFamily::Entrynav2) {
+        return match (has("/opt/carplay"), has("/opt/aa")) {
+            (true, true) => Some("EntryNav2 Apple CarPlay and Android Auto detected"),
+            (true, false) => Some("EntryNav2 Apple CarPlay detected"),
+            (false, true) => Some("EntryNav2 Android Auto detected"),
+            (false, false) => None,
+        };
+    }
+    if text.contains("NbtAndroidAutoRT") {
+        Some("NBT CarPlay/AA detected")
+    } else if text.contains("NbtAad") || (detected == Some(UnitFamily::Nbtevo) && has("/opt/aa")) {
+        Some("NBT-AAD detected")
+    } else {
+        None
+    }
+}
+
 async fn probe_unit(
     session: &SshSession,
     expected: Option<UnitFamily>,
@@ -304,15 +325,7 @@ async fn probe_unit(
         }
     }
 
-    let existing_install = if text.contains("NbtAndroidAutoRT") {
-        Some("NBT CarPlay/AA detected".into())
-    } else if text.contains("NbtAad") {
-        Some("NBT-AAD detected".into())
-    } else if text.contains("/opt/carplay") || text.contains("entrynav2") {
-        Some("EntryNav2 package files detected".into())
-    } else {
-        None
-    };
+    let existing_install = existing_install(&text, detected).map(String::from);
 
     Ok(UnitProbeResult {
         detected_unit: detected,
@@ -429,6 +442,35 @@ mod tests {
         for (family, unit) in [(UnitFamily::Nbt, NBT), (UnitFamily::Nbtevo, EVO)] {
             assert_eq!(probe(family, unit, "/dev/hd0t177 2048000 1024000 40960 97% /"), (Some(40), vec![]));
             assert_eq!(probe(family, unit, "/dev/hd0t177 2048000 1024000 0 100% /"), low(0));
+        }
+    }
+
+    #[test]
+    fn the_probe_names_the_packages_of_the_unit_that_answered() {
+        const EN2: &str = "Linux xse-entrynav2 3.12.25 armv7l GNU/Linux\n---MARKER---\nHAS_EN2\n";
+        const NBT: &str = "QNX hu-intel 6.5.0 x86pc x86\n---MARKER---\nHAS_NBT_RW\n";
+        const EVO: &str = "QNX hu-omap 6.5.0 OMAP armle\n---MARKER---\nHAS_ID5\n";
+        const NBT_FOLDER: &str = "/var/opt/hmi/data/rw/NbtAndroidAutoRT\n";
+        const AAD_FOLDER: &str = "/opt/hmi/ID5/data/ro/Plugins/NbtAad\n";
+        for (unit, folders, says) in [
+            (EN2, "", None),
+            (EN2, "/opt/aa\n", Some("EntryNav2 Android Auto detected")),
+            (EN2, "/opt/carplay\n", Some("EntryNav2 Apple CarPlay detected")),
+            (EN2, "/opt/aa\n/opt/carplay\n", Some("EntryNav2 Apple CarPlay and Android Auto detected")),
+            (NBT, "", None),
+            (NBT, NBT_FOLDER, Some("NBT CarPlay/AA detected")),
+            (NBT, "/opt/aa\n", None),
+            (EVO, "", None),
+            (EVO, AAD_FOLDER, Some("NBT-AAD detected")),
+            (EVO, "/opt/aa\n", Some("NBT-AAD detected")),
+            ("Linux laptop 6.8.0 x86_64 GNU/Linux\n---MARKER---\n", "/opt/aa\n", None),
+        ] {
+            let answer = format!("{unit}{folders}---DF---\n/dev/aa 9 1 8 1% /opt/aa\nIDI_ANSWER_END\n");
+            let probe = block_on(async {
+                let (session, _) = connect(move |_| done(0, &answer)).await;
+                identify_ssh_unit(&session).await.unwrap()
+            });
+            assert_eq!(probe.existing_install.as_deref(), says, "{unit}{folders}");
         }
     }
 

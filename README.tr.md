@@ -97,7 +97,7 @@ SSH kapalıysa NBT ve NBT EVO için **SSH Aç** sayfasına bakın.
 - **Sürüm seçimi:** her projenin normal, beta ve deneme sürümlerini listeler.
 - **Kısa kesintide sürdürür (NBT, valinet):** dosyalar gönderilirken bağlantı koparsa program bekler ve yalnızca eksik olanları gönderir.
 - **İnternetsiz çalışır:** indirilen paketler araçta kullanılmak üzere bilgisayarınızda kalır.
-- **Doğrulanmış indirme:** proje yayımladığında SHA-256 değerini denetler.
+- **Doğrulanmış indirme:** proje yayımladığında SHA-256 değerini denetler, sonra internet olmadan da. Denetlenemeyen dosyanın yanında **Doğrulanmadı** yazar.
 - **SSH yardımcıları:** NBT için kendi `NBT_SSH.BIN` dosyanızı USB belleğe yazar. NBT EVO için `bavarian-ssh-client` veya `Xayanix/nbt-evo-ssh-unlocker` aracını başlatır. İkincisi yalnızca `007.xxx` yazılımda açılır.
 - **Kayıtlar:** her adımı gösterir ve dosyaya kaydeder. NBT, NBT EVO ve EntryNav2 ünitelerinin kayıtlarını da zip dosyası olarak kaydeder. Program tanıdığı kişisel verileri çıkarır ve hiç kimseye bir şey göndermez.
 - **Kontrol (NBT):** neyin çalıştığını, neyin çalışmadığını ve ne yapmanız gerektiğini gösterir. Ünitede hiçbir şeyi değiştirmez.

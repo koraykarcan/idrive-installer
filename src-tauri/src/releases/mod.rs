@@ -181,6 +181,34 @@ pub fn cache_path_for(
     Ok(cache_root.join(pkg.id).join(safe_tag).join(safe_name))
 }
 
+/// Where the digest is kept that the project published for a downloaded file: in a folder next to it, so that
+/// it goes together with the folder of the release and no list of packages, also of an older version of this
+/// app, takes it for a package.
+///
+/// It finds a file that was damaged on this computer after the download. It does not protect against somebody
+/// who can write to the cache: they can change both files. With internet the digest comes from GitHub instead.
+fn digest_path(package: &Path) -> Option<PathBuf> {
+    Some(package.parent()?.join(".digests").join(package.file_name()?))
+}
+
+/// The stored digest. `None` for files from versions of this app that kept none, or if it cannot be read.
+fn stored_digest(package: &Path) -> Option<String> {
+    let text = fs::read_to_string(digest_path(package)?).ok()?;
+    let digest = text.trim().to_ascii_lowercase();
+    (digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit())).then_some(digest)
+}
+
+/// Keeps `digest` for the file. Without one, or on an error, none stays: then the file counts as not verified.
+fn store_digest(package: &Path, digest: Option<&str>) {
+    let Some(path) = digest_path(package) else { return };
+    let written = digest.is_some_and(|digest| {
+        path.parent().is_some_and(|dir| fs::create_dir_all(dir).is_ok()) && fs::write(&path, digest).is_ok()
+    });
+    if !written {
+        let _ = fs::remove_file(&path);
+    }
+}
+
 fn filter_gh_releases(
     gh_releases: &[GhRelease],
     pkg: &PackageCatalogItem,
@@ -533,12 +561,12 @@ fn scan_offline_cache(cache_root: &Path, pkg: &PackageCatalogItem) -> Vec<Releas
                 continue;
             }
             let size = f.metadata().map(|m| m.len()).unwrap_or(0);
-            let sha = sha256_file(&p).ok();
             let asset = ReleaseAssetInfo {
                 name: fname,
                 download_url: String::new(),
                 size,
-                sha256: sha,
+                // Not the digest of the file as it is now: that one would match any damaged file.
+                sha256: stored_digest(&p),
             };
             if is_uninstall_asset(pkg, &asset.name) {
                 uninstall_asset = Some(asset);
@@ -572,7 +600,15 @@ fn scan_offline_cache(cache_root: &Path, pkg: &PackageCatalogItem) -> Vec<Releas
     found
 }
 
-/// Ensures a release asset is downloaded and SHA-256 verified in the local cache using a shared client.
+async fn hash_of(path: &Path) -> Result<String, String> {
+    let path = path.to_path_buf();
+    tokio::task::spawn_blocking(move || sha256_file(&path))
+        .await
+        .map_err(|e| format!("SHA-256 verification task failed: {e}"))?
+}
+
+/// Ensures a release asset is in the local cache using a shared client. It is compared with the digest that
+/// the project published, now or at the time of the download, if there is one.
 /// Returns `(path, actual_sha256, from_cache, digest_verified)`.
 pub async fn ensure_release_cached_with_client(
     client: &reqwest::Client,
@@ -582,19 +618,22 @@ pub async fn ensure_release_cached_with_client(
     let pkg = find_package(&release.package_id)
         .ok_or_else(|| format!("Unknown package id: {}", release.package_id))?;
     let dest = cache_path_for(cache_root, &release.package_id, &release.tag_name, &release.asset.name)?;
+    let is_cached = tokio::fs::metadata(&dest).await.is_ok_and(|m| m.is_file());
+    // What the window sends is not used here: only the file says what was known at the time of the download.
+    let stored = stored_digest(&dest);
     if release.asset.download_url.is_empty() {
-        if tokio::fs::metadata(&dest)
-            .await
-            .map(|m| m.is_file())
-            .unwrap_or(false)
-        {
-            let dest_clone = dest.clone();
-            let hash = tokio::task::spawn_blocking(move || sha256_file(&dest_clone))
-                .await
-                .map_err(|e| format!("SHA-256 verification task failed: {e}"))??;
-            return Ok((dest, hash, true, release.asset.sha256.is_some()));
+        if !is_cached {
+            return Err("Offline mode: package is not cached locally.".into());
         }
-        return Err("Offline mode: package is not cached locally.".into());
+        let hash = hash_of(&dest).await?;
+        if stored.as_ref().is_some_and(|want| *want != hash) {
+            return Err(format!(
+                "The downloaded file {} is damaged: its SHA-256 is not the one from the download. It was not used. \
+                 Connect to the internet, refresh the releases and download it again.",
+                release.asset.name
+            ));
+        }
+        return Ok((dest, hash, true, stored.is_some()));
     }
     let allowed_prefix = format!("https://github.com/{}/releases/download/", pkg.repo);
     if !release.asset.download_url.starts_with(&allowed_prefix) {
@@ -603,18 +642,32 @@ pub async fn ensure_release_cached_with_client(
             release.asset.download_url, allowed_prefix
         ));
     }
-    let has_expected_digest = release.asset.sha256.is_some();
-    let (path, sha, from_cache) = download_verified_with_client(
-        client,
-        &release.asset.download_url,
-        &dest,
-        release.asset.sha256.as_deref(),
-    )
-    .await?;
-    Ok((path, sha, from_cache, has_expected_digest))
+    let published = release.asset.sha256.as_deref();
+    if published.is_none() && is_cached {
+        if let Some(want) = stored.as_ref() {
+            let hash = hash_of(&dest).await?;
+            if *want == hash {
+                return Ok((dest, hash, true, true));
+            }
+            tokio::fs::remove_file(&dest)
+                .await
+                .map_err(|e| format!("Cannot remove the damaged file {}: {e}", dest.display()))?;
+        }
+    }
+    // An old digest must not stay for a new file, also if this ends in the middle.
+    if stored.as_deref() != published {
+        store_digest(&dest, None);
+    }
+    let (path, sha, from_cache) =
+        download_verified_with_client(client, &release.asset.download_url, &dest, published).await?;
+    if published.is_some() {
+        // The file is the published one now.
+        store_digest(&path, Some(&sha));
+    }
+    Ok((path, sha, from_cache, published.is_some()))
 }
 
-/// Ensures a release asset is downloaded and SHA-256 verified in the local cache.
+/// Like `ensure_release_cached_with_client`, with a client of its own.
 /// Returns `(path, actual_sha256, from_cache, digest_verified)`.
 pub async fn ensure_release_cached(
     cache_root: &Path,
@@ -720,6 +773,123 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].asset.name, "AAPlugin-1.1.3.zip");
         assert_eq!(found[0].uninstall_asset.as_ref().unwrap().name, "AAPlugin-Uninstaller-1.1.3.zip");
+    }
+
+    /// A client that reaches nothing.
+    fn no_internet() -> reqwest::Client {
+        reqwest::Client::builder().proxy(reqwest::Proxy::all("http://127.0.0.1:1").unwrap()).build().unwrap()
+    }
+
+    /// A cache folder with one downloaded file, and what the app asks for with and without internet.
+    struct Cached {
+        root: PathBuf,
+        file: PathBuf,
+    }
+
+    impl Cached {
+        fn new(name: &str) -> Self {
+            let root = std::env::temp_dir().join(format!("idrive-digest-{name}-{}", std::process::id()));
+            let file = cache_path_for(&root, "cic_aa", "1.1.3", "AAPlugin-1.1.3.zip").unwrap();
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(&file, b"good").unwrap();
+            Self { root, file }
+        }
+
+        fn listed(&self) -> Vec<ReleaseInfo> {
+            scan_offline_cache(&self.root, find_package("cic_aa").unwrap())
+        }
+
+        fn use_it(&self, release: &ReleaseInfo) -> Result<(String, bool), String> {
+            let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+            let got = runtime.block_on(ensure_release_cached_with_client(&no_internet(), &self.root, release));
+            got.map(|(_, sha, from_cache, verified)| {
+                assert!(from_cache);
+                (sha, verified)
+            })
+        }
+
+        fn offline(&self) -> Result<(String, bool), String> {
+            self.use_it(&self.listed()[0])
+        }
+
+        /// The release as GitHub lists it, with or without a digest.
+        fn online(&self, published: Option<&[u8]>) -> Result<(String, bool), String> {
+            let mut release = self.listed()[0].clone();
+            release.asset.download_url =
+                "https://github.com/josemalm32/bmw-cic-androidauto/releases/download/1.1.3/AAPlugin-1.1.3.zip".into();
+            release.asset.sha256 = published.map(crate::core::http::sha256_hex);
+            self.use_it(&release)
+        }
+    }
+
+    impl Drop for Cached {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+
+    #[test]
+    fn a_file_damaged_after_the_download_is_refused_without_internet() {
+        let cache = Cached::new("damaged");
+        assert!(cache.online(Some(b"good")).unwrap().1);
+        assert_eq!(cache.offline(), Ok((crate::core::http::sha256_hex(b"good"), true)));
+
+        fs::write(&cache.file, b"goof").unwrap();
+        let error = cache.offline().unwrap_err();
+        assert!(error.starts_with("The downloaded file AAPlugin-1.1.3.zip is damaged"), "{error}");
+        // With internet it is not used either, but downloaded again.
+        let error = cache.online(Some(b"good")).unwrap_err();
+        assert!(error.starts_with("Download failed for "), "{error}");
+        assert!(cache.listed().is_empty());
+    }
+
+    #[test]
+    fn a_file_without_a_published_digest_is_used_but_never_called_verified() {
+        // As from an older version of this app.
+        let cache = Cached::new("legacy");
+        assert_eq!(cache.listed()[0].asset.sha256, None);
+        assert!(!cache.offline().unwrap().1);
+        assert!(!cache.online(None).unwrap().1);
+        assert!(!cache.offline().unwrap().1);
+        // The window cannot make it verified.
+        let mut release = cache.listed()[0].clone();
+        release.asset.sha256 = Some(crate::core::http::sha256_hex(b"good"));
+        assert!(!cache.use_it(&release).unwrap().1);
+        // The next look with internet does.
+        assert!(cache.online(Some(b"good")).unwrap().1);
+        assert!(cache.offline().unwrap().1);
+        // A digest that cannot be read says nothing.
+        for broken in ["", "abc", "\u{fffd}"] {
+            fs::write(digest_path(&cache.file).unwrap(), broken).unwrap();
+            assert!(!cache.offline().unwrap().1, "{broken}");
+        }
+    }
+
+    #[test]
+    fn a_stored_digest_is_no_package_and_does_not_stay_for_another_file() {
+        let cache = Cached::new("stale");
+        let removal = cache.file.with_file_name("AAPlugin-Uninstaller-1.1.3.zip");
+        fs::write(&removal, b"remove").unwrap();
+        store_digest(&removal, Some(&crate::core::http::sha256_hex(b"remove")));
+        cache.online(Some(b"good")).unwrap();
+        let listed = cache.listed();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].asset.name, "AAPlugin-1.1.3.zip");
+        assert_eq!(listed[0].uninstall_asset.as_ref().unwrap().sha256, Some(crate::core::http::sha256_hex(b"remove")));
+
+        // The project no longer publishes a digest: the one from the download still counts.
+        assert!(cache.online(None).unwrap().1);
+        fs::write(&cache.file, b"goof").unwrap();
+        assert!(cache.online(None).is_err());
+        assert!(!cache.file.exists() && !digest_path(&cache.file).unwrap().exists());
+
+        // The project replaced the file of this release.
+        fs::write(&cache.file, b"new").unwrap();
+        store_digest(&cache.file, Some(&crate::core::http::sha256_hex(b"good")));
+        assert!(cache.online(Some(b"new")).unwrap().1);
+        assert!(cache.offline().unwrap().1);
+        store_digest(&cache.file, None);
+        assert!(!cache.offline().unwrap().1);
     }
 
     #[test]

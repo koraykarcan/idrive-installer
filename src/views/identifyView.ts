@@ -5,14 +5,17 @@ import {
   formatError,
   identifyUnit,
   type DiscoveredUnit,
+  type Discovery,
   type UnitFamily,
   type UnitProbeResult,
 } from "../api";
 import { backendText } from "../backendText";
 import { t } from "../i18n";
 import {
+  CONNECTION_HELP,
   identifyFromText,
   MAP_FAMILIES,
+  PORT_TEXT,
   type FinderResult,
   type UnsupportedUnit,
 } from "../unitFinder";
@@ -37,8 +40,8 @@ export interface IdentifyViewState {
   password: string;
   gatewayIp: string | null;
   busy: "scan" | "identify" | null;
-  scanned: boolean;
-  candidates: DiscoveredUnit[];
+  /** What the last scan has shown. */
+  discovery: Discovery | null;
   error: string | null;
   connection: UnitConnection | null;
   probe: UnitProbeResult | null;
@@ -61,12 +64,21 @@ export function createIdentifyViewState(): IdentifyViewState {
     password: "",
     gatewayIp: null,
     busy: null,
-    scanned: false,
-    candidates: [],
+    discovery: null,
     error: null,
     connection: null,
     probe: null,
   };
+}
+
+/** The found addresses on which SSH answers. */
+function withSsh(discovery: Discovery | null): DiscoveredUnit[] {
+  return discovery?.units.filter((u) => u.ssh_ports_open.length > 0) ?? [];
+}
+
+/** What each SSH port of a found address does. */
+export function portsText(unit: DiscoveredUnit): string {
+  return unit.ports.map((p) => `Port ${p.port}: ${t(PORT_TEXT[p.state])}`).join(" • ");
 }
 
 export function unitDisplayName(unit: UnitFamily): string {
@@ -315,17 +327,17 @@ function renderCableCard(
     state.error = null;
     state.probe = null;
     state.connection = null;
+    state.discovery = null;
     rerender();
     try {
-      state.candidates = await discoverUnits();
-      state.scanned = true;
+      state.discovery = await discoverUnits();
     } catch (err) {
       state.error = formatError(err);
     } finally {
       state.busy = null;
     }
     // Only with a single candidate is it clear which device should be sent the password.
-    const reachable = state.candidates.filter((c) => c.ssh_ports_open.length > 0);
+    const reachable = withSsh(state.discovery);
     if (!state.error && reachable.length === 1) {
       state.gatewayIp = reachable[0].gateway_ip;
       await identify(reachable[0].ip, reachable[0].ssh_ports_open[0]);
@@ -418,14 +430,17 @@ function renderCableCard(
     ])
   );
 
-  const reachable = state.candidates.filter((c) => c.ssh_ports_open.length > 0);
+  const reachable = withSsh(state.discovery);
+  const help = state.discovery && CONNECTION_HELP[state.discovery.state];
 
-  if (state.scanned && state.busy === null && reachable.length === 0 && !state.probe) {
-    const carAnswered = state.candidates.length > 0;
+  if (state.discovery && help && state.busy === null && !state.probe) {
+    const { units } = state.discovery;
     card.appendChild(
       el("div", { className: "banner banner-warn" }, [
-        el("div", { text: carAnswered ? t("identifySshClosed") : t("identifyNothingFound") }),
-        carAnswered
+        el("div", { text: t(help) }),
+        ...units.map((u) => el("div", { className: "mono", text: `${u.ip} (${u.source}) • ${portsText(u)}` })),
+        el("div", { text: t("identifyUseMapName") }),
+        units.length > 0
           ? el("div", { className: "btn-row banner-actions" }, [
               button(t("sshOpenTitle"), "btn btn-sm", props.onOpenSshHelp),
             ])
