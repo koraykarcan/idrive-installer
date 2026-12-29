@@ -79,18 +79,27 @@ pub fn clear_logs(state: State<'_, AppState>) {
 }
 
 #[tauri::command]
-pub fn save_logs_to_file(path: String, state: State<'_, AppState>) -> Result<String, String> {
-    save_session_log(path, &state.logger)
+pub async fn save_logs_to_file(path: String, state: State<'_, AppState>) -> Result<String, String> {
+    save_session_log(path, state.logger.clone()).await
 }
 
-/// Users attach this file to public reports, so it goes out without personal data.
-fn save_session_log(path: String, logger: &Logger) -> Result<String, String> {
-    let text = logger.export_text();
-    let mut redactor = Redactor::new();
-    redactor.learn(&text);
-    write_shared_file(std::path::Path::new(&path), redactor.clean(&text).as_bytes())?;
-    logger.info("logs", format!("Saved session logs to {path}"));
-    Ok(path)
+/// Users attach this file to public reports, so it goes out without personal data. That takes a moment for a long
+/// log, and the window must not wait for it.
+async fn save_session_log(path: String, logger: Logger) -> Result<String, String> {
+    /// Two at the same time could write into the same file.
+    static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _one = ONE_AT_A_TIME.lock().await;
+    let shown = path.clone();
+    tokio::task::spawn_blocking(move || {
+        let text = logger.export_text();
+        let mut redactor = Redactor::new();
+        redactor.learn(&text);
+        write_shared_file(std::path::Path::new(&path), redactor.clean(&text).as_bytes())?;
+        logger.info("logs", format!("Saved session logs to {path}"));
+        Ok(path)
+    })
+    .await
+    .map_err(|e| format!("Failed to save logs to {shown}: {e}"))?
 }
 
 #[tauri::command]
@@ -678,7 +687,8 @@ mod tests {
         logger.info("cic", "\u{1b}[1mpassword\u{1b}[0m: \u{1b}[33mSwordfish9\u{1b}[0m, 12:34:\u{1b}[31m56:ab:cd:ef\u{1b}[0m");
         let path = dir.join("saved.log");
         std::fs::write(&path, "an older and much longer file ".repeat(100)).unwrap();
-        save_session_log(path.to_string_lossy().into_owned(), &logger).unwrap();
+        let save = |path: std::path::PathBuf| block_on(save_session_log(path.to_string_lossy().into_owned(), logger.clone()));
+        save(path.clone()).unwrap();
         let saved = std::fs::read_to_string(&path).unwrap();
         for private in ["123456", "Kermit", "ab:cd", "Swordfish9", "[33m"] {
             assert!(!saved.contains(private), "{private} is in {saved}");
@@ -686,17 +696,44 @@ mod tests {
         assert!(saved.contains("[WARN] [cic] <name> is gone, <address removed> too\n"), "{saved}");
         assert_eq!(saved.lines().count(), 3);
 
-        assert!(save_session_log(dir.join("missing/saved.log").to_string_lossy().into_owned(), &logger)
-            .unwrap_err()
-            .starts_with("Failed to save logs to "));
+        assert!(save(dir.join("missing/saved.log")).unwrap_err().starts_with("Failed to save logs to "));
         #[cfg(unix)]
         {
             let link = dir.join("link.log");
             std::os::unix::fs::symlink(&path, &link).unwrap();
-            let refused = save_session_log(link.to_string_lossy().into_owned(), &logger).unwrap_err();
+            let refused = save(link).unwrap_err();
             assert!(refused.starts_with("Refused saving logs through symlink: "), "{refused}");
             assert_eq!(std::fs::read_to_string(&path).unwrap(), saved);
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// One thread, like that of the window: it goes on with its work while the log is cleaned and written.
+    #[test]
+    fn saving_a_long_session_log_does_not_stop_the_window() {
+        let dir = std::env::temp_dir().join(format!("idi-save-long-{}", std::process::id()));
+        let logger = Logger::new(dir.clone());
+        for n in 0..3000 {
+            logger.info("nbt", format!("usb: a transfer ended, {n} bytes moved, ssid=Froschteich{n} ch=6"));
+        }
+        let path = dir.join("saved.log");
+        let save = || save_session_log(path.to_string_lossy().into_owned(), logger.clone());
+        let window = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        window.block_on(async {
+            // The first one also prepares the rules.
+            save().await.unwrap();
+            let (start, mut last, mut longest) = (Instant::now(), Instant::now(), Duration::ZERO);
+            let saving = tokio::spawn(save());
+            while !saving.is_finished() {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+                longest = longest.max(last.elapsed());
+                last = Instant::now();
+            }
+            saving.await.unwrap().unwrap();
+            assert!(longest < start.elapsed() / 2, "it stood still for {longest:?} of {:?}", start.elapsed());
+        });
+        // The log and the line about the first saving.
+        assert_eq!(std::fs::read_to_string(&path).unwrap().lines().count(), 3001);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

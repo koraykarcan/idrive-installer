@@ -200,6 +200,7 @@ export function renderLogsView(
         saveBtn.addEventListener("click", async () => {
           state.statusMessage = null;
           state.statusError = null;
+          saveBtn.disabled = true;
           try {
             const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
             const path = await pickSaveLogPath(`idrive-installer-${stamp}.log`);
@@ -208,6 +209,8 @@ export function renderLogsView(
             state.statusMessage = `${t("logsSavedMsg")} ${saved}`;
           } catch (err) {
             state.statusError = formatError(err);
+          } finally {
+            saveBtn.disabled = false;
           }
           rerender();
         });

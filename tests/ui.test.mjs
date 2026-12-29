@@ -215,8 +215,11 @@ test("head unit messages reach Turkish users in Turkish", () => {
 test("an error of saving the logs reaches Turkish users in Turkish", async () => {
   const logs = await vite.ssrLoadModule("/src/views/logsView.ts");
   const invoke = window.__TAURI_INTERNALS__.invoke;
+  let button;
   window.__TAURI_INTERNALS__.invoke = async (command) => {
     if (command === "plugin:dialog|save") return "/tmp/x.log";
+    // It takes a moment, and a second click must not start it again.
+    assert.ok(button.disabled);
     throw "Failed to save logs to /tmp/x.log: No space left on device (os error 28)";
   };
   try {
@@ -226,8 +229,10 @@ test("an error of saving the logs reaches Turkish users in Turkish", async () =>
     await new Promise((done) => {
       const render = () => logs.renderLogsView(page, [], state, () => {}, done);
       render();
-      page.all().find((e) => e.className === "btn btn-primary").dispatchEvent(new Event("click"));
+      button = page.all().find((e) => e.className === "btn btn-primary");
+      button.dispatchEvent(new Event("click"));
     });
+    assert.ok(!button.disabled);
     logs.renderLogsView(page, [], state, () => {}, () => {});
     const banner = page.all().find((e) => e.className === "banner banner-danger");
     assert.match(banner.textContent, /^Kayıtlar kaydedilemedi \(\/tmp\/x\.log\): /);
