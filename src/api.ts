@@ -78,6 +78,8 @@ export interface ReleaseInfo {
   asset: ReleaseAssetInfo;
   uninstall_asset?: ReleaseAssetInfo | null;
   cached_locally: boolean;
+  /** The release to preselect: stable, or the first one that is safe. */
+  recommended: boolean;
   cached_path: string | null;
 }
 

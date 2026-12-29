@@ -26,7 +26,7 @@ Her paket tek bir üniteye uyar. Ünitenizi öğrenmenin en kısa yolu, araçtak
 | Harita adı | Ünite | Yıllar (yaklaşık) | Destek |
 |---|---|---|---|
 | **Next** | NBT (iDrive 4) | 2012–2018 | Var |
-| **Evo** | NBT EVO (iDrive 4 / 5 / 6) | 2014 ve sonrası | Var |
+| **Evo** | NBT EVO (iDrive 5 / 6) | 2014 ve sonrası | Var, iDrive 4 yazılımı hariç |
 | **Way** | EntryNav2 (Entry Evo) | 2016 ve sonrası | Var |
 | **Premium** | CIC HIGH (iDrive 3) | 2008–2016 | Var |
 | **Route** | EntryNav, ilk nesil | 2013–2017 | Yok |
