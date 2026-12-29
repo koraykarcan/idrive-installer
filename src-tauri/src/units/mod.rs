@@ -94,6 +94,23 @@ pub(crate) fn parse_df_avail_kb(output: &str) -> Option<u64> {
     None
 }
 
+/// The unused space on `/` of a Linux unit, from `df -k`: size minus used. ext4 keeps blocks for root that
+/// `Available` leaves out: it says 0 on units with more than 200 MB left. None if the numbers make no sense.
+pub(crate) fn parse_df_root_kb(output: &str) -> Option<u64> {
+    // BusyBox puts a long device name on its own line, but the numbers and the folder stay together.
+    let row = output.lines().rfind(|l| l.split_whitespace().last() == Some("/"))?;
+    let columns: Vec<&str> = row.split_whitespace().collect();
+    let [.., size, used, available, percent, _] = columns[..] else {
+        return None;
+    };
+    let (size, used, available) =
+        (size.parse::<u64>().ok()?, used.parse::<u64>().ok()?, available.parse::<u64>().ok()?);
+    if available > size || !percent.ends_with('%') {
+        return None;
+    }
+    size.checked_sub(used)
+}
+
 /// Printed last by the scripts that identify a unit.
 pub(crate) const ANSWER_END: &str = "IDI_ANSWER_END";
 
@@ -274,7 +291,10 @@ async fn probe_unit(
     let free_space_mb = text
         .split("---DF---")
         .nth(1)
-        .and_then(parse_df_avail_kb)
+        .and_then(|df| match detected {
+            Some(UnitFamily::Entrynav2) => parse_df_root_kb(df),
+            _ => parse_df_avail_kb(df),
+        })
         .map(|kb| kb / 1024);
     if let Some(mb) = free_space_mb {
         if mb < 40 {
@@ -342,6 +362,72 @@ mod tests {
 
         let without_df = "QNX hu 6.5.0 x86pc x86\n---MARKER---\nHAS_NBT_RW\n---DF---\nIDI_ANSWER_END\n";
         assert_eq!(probe_answer(0, without_df).unwrap().free_space_mb, None);
+    }
+
+    #[test]
+    fn reads_the_available_space() {
+        let df = |row: &str| parse_df_avail_kb(&format!("Filesystem 1K-blocks Used Available Use% Mounted on\n{row}\n"));
+        assert_eq!(df("/dev/mmcblk0p2 512000 300000 212000 59% /"), Some(212_000));
+        assert_eq!(df("/dev/mapper/very-long-root-device\n 512000 300000 65536 87% /"), Some(65_536));
+    }
+
+    /// `df` of real units, from EntryNav2-CarPlay issue 90.
+    #[test]
+    fn space_reserved_for_root_is_free() {
+        const DF: &str = "Filesystem           1K-blocks      Used Available Use% Mounted on\n";
+        let free = |row: &str| parse_df_root_kb(&format!("{DF}{row}\n"));
+        assert_eq!(free("/dev/root              4932636   4664236         0 100% /"), Some(268_400));
+        assert_eq!(free("/dev/root             4932636   4871600         0 100% /"), Some(61_036));
+        assert_eq!(free("/dev/mapper/a-long-name\n                        500000    500000         0 100% /"), Some(0));
+        assert_eq!(free("/dev/mapper/a-long-name\n                        500000    400000     75000  84% /"), Some(100_000));
+        // The last file system is the one that counts, and nothing comes from the others.
+        let other = "/dev/sda1 900000 100000 800000 11% /fs/sda0\n";
+        assert_eq!(free(&format!("{other}/dev/mapper/a-long-name\n 500000 400000 75000 84% /")), Some(100_000));
+        for nonsense in [
+            "overlay 267582456 18010569053857272 3632435694 0% /",
+            "/dev/x 500000 500001 0 100% /",
+            "/dev/x 500000 400000 500001 84% /",
+            "/dev/x - - 7000 50% /",
+            "/dev/x 500000 400000 - 84% /",
+            "/dev/x 400000 75000 84% /",
+            "/dev/mapper/a-long-name\n 400000 75000 84% /",
+            "/dev/mapper/a-long-name\n /",
+            "/dev/x 500000 400000 75000 84%",
+            "df: /: can't find mount point",
+            "",
+        ] {
+            assert_eq!(free(nonsense), None, "{nonsense}");
+            assert_eq!(free(&format!("{other}{nonsense}")), None, "{nonsense}");
+        }
+    }
+
+    #[test]
+    fn the_probe_counts_the_reserve_only_on_entrynav2() {
+        const EN2: &str = "Linux xse-j6-apn-entryevo 3.12.25-FR21.0 #1 SMP PREEMPT armv7l GNU/Linux\n---MARKER---\nHAS_EN2";
+        const NBT: &str = "QNX hu-intel 6.5.0 x86pc x86\n---MARKER---\nHAS_NBT_RW";
+        const EVO: &str = "QNX hu-omap 6.5.0 OMAP armle\n---MARKER---\nHAS_ID5";
+        let probe = |family: UnitFamily, unit: &str, rows: &str| {
+            let answer = format!("{unit}\n---DF---\n{rows}\nIDI_ANSWER_END\n");
+            block_on(async {
+                let (session, _) = connect(move |_| done(0, &answer)).await;
+                let probe = probe_ssh_unit(&session, family).await.unwrap();
+                assert!(probe.matches_expected);
+                (probe.free_space_mb, probe.warnings)
+            })
+        };
+        let low = |mb: u64| (Some(mb), vec![format!("Low free space on head unit: {mb} MB available.")]);
+        let en2 = |rows: &str| probe(UnitFamily::Entrynav2, EN2, rows);
+        assert_eq!(en2("/dev/root 4932636 4664236 0 100% /"), (Some(262), vec![]));
+        assert_eq!(en2("/dev/root 4932636 4871600 0 100% /"), (Some(59), vec![]));
+        assert_eq!(en2("/dev/x 900000 100000 800000 11% /var/opt\n/dev/root\n 4932636 4891676 0 100% /"), (Some(40), vec![]));
+        assert_eq!(en2("/dev/root 4932636 4891677 0 100% /"), low(39));
+        assert_eq!(en2("/dev/root 4932636 4916252 0 100% /"), low(16));
+        assert_eq!(en2("/dev/x 900000 100000 800000 11% /var/opt\n/dev/root - - - 100% /"), (None, vec![]));
+
+        for (family, unit) in [(UnitFamily::Nbt, NBT), (UnitFamily::Nbtevo, EVO)] {
+            assert_eq!(probe(family, unit, "/dev/hd0t177 2048000 1024000 40960 97% /"), (Some(40), vec![]));
+            assert_eq!(probe(family, unit, "/dev/hd0t177 2048000 1024000 0 100% /"), low(0));
+        }
     }
 
     /// Runs the read-only script on this computer, where none of its tests is true.

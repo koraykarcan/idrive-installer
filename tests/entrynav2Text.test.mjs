@@ -25,6 +25,11 @@ const unclear =
 const cases = [
   [`Nothing was changed on the head unit. ${lost}`, "hiçbir şey değiştirilmedi", lost],
   ["The head unit did not say what is installed. Nothing was changed.", "Hiçbir şey değiştirilmedi"],
+  [
+    "Could not determine free space on /. Nothing was written.",
+    "boş alan (/) okunamadı",
+    "Üniteye hiçbir şey yazılmadı",
+  ],
   ["The installation could not be started: cp: x Nothing was changed on the head unit.", "başlatılamadı: cp: x"],
   ["The installation could not be started:  Nothing was changed on the head unit.", "başlatılamadı"],
   [

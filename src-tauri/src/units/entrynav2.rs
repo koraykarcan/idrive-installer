@@ -18,8 +18,8 @@ use crate::units::entrynav2_job::{
 };
 use crate::units::own_work::Operation;
 use crate::units::{
-    complete_answer, parse_df_avail_kb, probe_ssh_unit, safe_segment, OperationResult, SshConnectionParams,
-    ANSWER_END,
+    complete_answer, parse_df_avail_kb, parse_df_root_kb, probe_ssh_unit, safe_segment, OperationResult,
+    SshConnectionParams, ANSWER_END,
 };
 use std::collections::HashMap;
 use std::path::Path;
@@ -30,16 +30,21 @@ const LOG_SOURCE: &str = "entrynav2";
 /// Head unit library search path used by both EntryNav2 upstream projects.
 const ENTRYNAV2_LIBS: &str = "/usr/local/lib:/opt/hmi/lib:/usr/lib:/lib";
 
+/// The unused space that `/` must have for every package.
+const ROOT_MIN_KB: u64 = 32 * 1024;
+/// ext4 keeps up to 4096 blocks of 4 KB for itself (Linux 3.10 and later). They count as unused, but not
+/// even root can fill them: a completely full `/` still shows these 16 MB.
+const EXT4_RESERVE_KB: u64 = 16 * 1024;
+const ROOT_MARGIN_KB: u64 = 1024;
+
 // EntryNav2-CarPlay (oguzkarcan/EntryNav2-CarPlay) remote paths & limits
 const CARPLAY_BACKUP: &str = "/var/local/data/CarPlay/.install-backup";
 const CARPLAY_PLUGIN: &str = "/opt/hmi/data/ro/Plugins/EntryCarPlay";
-const CARPLAY_MIN_FREE_KB: u64 = 8 * 1024;
 
 // EntryNav2-Android-Auto (Jiraiya43/EntryNav2-Android-Auto) remote paths & limits
 const AA_DIR: &str = "/opt/aa";
 const AA_PLUGIN: &str = "/opt/hmi/data/ro/Plugins/EntryAad";
 const AA_DATA: &str = "/var/local/data/AA";
-const AA_MIN_FREE_KB: u64 = 16 * 1024;
 const AA_REQUIRED_BINARIES: [&str; 3] = [
     "opt/aa/entry-aad",
     "opt/aa/aa-supervisor",
@@ -241,9 +246,15 @@ async fn install_carplay(
     })
 }
 
+/// The unused space that `/` must have to write `files_kb` of files.
+fn root_need_kb(files_kb: u64) -> u64 {
+    ROOT_MIN_KB.max(files_kb + EXT4_RESERVE_KB + ROOT_MARGIN_KB)
+}
+
 /// Reads the output of `stage.sh`. /tmp holds the package and a copy of the installed version for the way
 /// back. iDrive can keep the old plugin open, so removing it may free nothing on /: the space that is free
-/// now must hold the new version, and after a failure the old one in its place.
+/// now must hold the new version, and after a failure the old one in its place. The space reserved for root
+/// counts only on /: the services of the unit write to the others.
 fn check_carplay_space(out: &str, unpacked_kb: u64) -> Result<(), String> {
     let section = |name: &str| {
         out.split("@@")
@@ -257,12 +268,12 @@ fn check_carplay_space(out: &str, unpacked_kb: u64) -> Result<(), String> {
             .sum()
     };
     let (used_kb, backup_kb) = (sum_kb("used"), sum_kb("backup"));
-    for (name, path, need_kb) in [
-        ("tmp", "/tmp", unpacked_kb + used_kb + backup_kb + 2048),
-        ("root", "/", CARPLAY_MIN_FREE_KB.max(unpacked_kb.max(used_kb) + 1024)),
-        ("data", "/var/local/data", backup_kb + 1024),
+    for (path, free_kb, need_kb) in [
+        ("/tmp", parse_df_avail_kb(section("tmp")), unpacked_kb + used_kb + backup_kb + 2048),
+        ("/", parse_df_root_kb(section("root")), root_need_kb(unpacked_kb.max(used_kb))),
+        ("/var/local/data", parse_df_avail_kb(section("data")), backup_kb + 1024),
     ] {
-        match parse_df_avail_kb(section(name)) {
+        match free_kb {
             Some(kb) if kb < need_kb => {
                 return Err(format!(
                     "Not enough free space on {path}: {} MB available, {} MB required. Nothing was written.",
@@ -270,7 +281,7 @@ fn check_carplay_space(out: &str, unpacked_kb: u64) -> Result<(), String> {
                     need_kb.div_ceil(1024)
                 ))
             }
-            None if name == "root" => {
+            None if path == "/" => {
                 return Err("Could not determine free space on /. Nothing was written.".into())
             }
             _ => {}
@@ -496,10 +507,12 @@ async fn install_aa(
         );
     }
 
-    let free_kb = check_root_free_space_kb(&session, AA_MIN_FREE_KB).await?;
+    let unpacked: usize = validated.files.iter().map(|(_, data)| data.len()).sum();
+    let need_kb = root_need_kb(unpacked as u64 / 1024 + 1);
+    let free_kb = check_root_free_space_kb(&session, need_kb).await?;
     logger.info(
         LOG_SOURCE,
-        format!("Free space on /: {} MB (minimum {} MB)", free_kb / 1024, AA_MIN_FREE_KB / 1024),
+        format!("Free space on /: {} MB (minimum {} MB)", free_kb / 1024, need_kb.div_ceil(1024)),
     );
 
     let stage = new_stage(operation, &session).await?;
@@ -778,23 +791,13 @@ async fn connect_and_probe_entrynav2(
     Ok((session, fp))
 }
 
-/// Size minus used, as the Android Auto project counts it: root may also use the reserved blocks, which
-/// `Available` leaves out.
-fn parse_df_unused_kb(out: &str) -> Option<u64> {
-    let fields: Vec<&str> = out.lines().skip(1).flat_map(str::split_whitespace).collect();
-    let percent = fields.iter().position(|f| f.ends_with('%') && f.len() > 1)?;
-    let size: u64 = fields.get(percent.checked_sub(3)?)?.parse().ok()?;
-    let used: u64 = fields.get(percent - 2)?.parse().ok()?;
-    size.checked_sub(used)
-}
-
 async fn check_root_free_space_kb(session: &SshSession, min_kb: u64) -> Result<u64, String> {
     let df = session.exec("df -k /", Duration::from_secs(15)).await?;
-    match parse_df_unused_kb(&df.stdout) {
+    match parse_df_root_kb(&df.stdout) {
         Some(kb) if kb < min_kb => Err(format!(
             "Not enough free space on /: {} MB available, {} MB required. Nothing was written.",
             kb / 1024,
-            min_kb / 1024
+            min_kb.div_ceil(1024)
         )),
         Some(kb) => Ok(kb),
         None => Err("Could not determine free space on /. Nothing was written.".into()),
@@ -1578,34 +1581,101 @@ pub(crate) mod tests {
 
     #[test]
     fn carplay_needs_space_for_the_way_back() {
-        let df = |kb: u64| format!("Filesystem 1K-blocks Used Available Use% Mounted on\n/dev/x\n 500000 1 {kb} 1% /\n");
+        // Elsewhere only `Available` counts, although more is unused. On / it is the other way round.
+        let df = |kb: u64, path: &str| format!("Filesystem 1K-blocks Used Available Use% Mounted on\n/dev/x\n 500000 1 {kb} 1% {path}\n");
         let out = |tmp: u64, root: u64| {
-            format!("@@tmp\n{}@@root\n{}@@data\n{}@@used\n6000\t/opt/carplay\n1500\t/x\n@@backup\n500\t/b\n@@end\n", df(tmp), df(root), df(1524))
+            format!(
+                "@@tmp\n{}@@root\n{}@@data\n{}@@used\n20000\t/opt/carplay\n1500\t/x\n@@backup\n500\t/b\n@@end\n",
+                df(tmp, "/tmp"), root_df(root), df(1524, "/var/local/data")
+            )
         };
-        assert!(check_carplay_space(&out(20048, 11024), 10000).is_ok());
-        assert!(check_carplay_space(&out(20047, 11024), 10000).unwrap_err().contains("on /tmp:"));
-        assert!(check_carplay_space(&out(20048, 11023), 10000).unwrap_err().contains("on /:"));
-        let small = out(90000, 5000).replace("6000\t", "60\t");
-        assert!(check_carplay_space(&small, 100).unwrap_err().contains("8 MB required"));
+        assert!(check_carplay_space(&out(56048, 49408), 32000).is_ok());
+        assert!(check_carplay_space(&out(56047, 49408), 32000).unwrap_err().contains("on /tmp:"));
+        let error = check_carplay_space(&out(56048, 49407), 32000).unwrap_err();
+        assert_eq!(error, "Not enough free space on /: 48 MB available, 49 MB required. Nothing was written.");
         // The old version is larger than the new one, and its copy goes back to where it came from.
-        assert!(check_carplay_space(&out(90000, 8524), 100).is_ok());
-        assert!(check_carplay_space(&out(90000, 8523), 100).unwrap_err().contains("on /:"));
+        assert!(check_carplay_space(&out(90000, 38908), 100).is_ok());
+        assert!(check_carplay_space(&out(90000, 38907), 100).unwrap_err().contains("on /:"));
         let full = out(90000, 90000).replace("500\t/b", "501\t/b");
         assert!(check_carplay_space(&full, 100).unwrap_err().contains("on /var/local/data:"));
         assert!(check_carplay_space("", 100).is_err());
     }
 
+    /// `df` of `/` on a real unit, where `Available` says 0.
+    fn root_df(unused_kb: u64) -> String {
+        format!("Filesystem 1K-blocks Used Available Use% Mounted on\n/dev/root 4932636 {} 0 100% /\n", 4932636 - unused_kb)
+    }
+
+    /// Two real units (issue 90 of EntryNav2-CarPlay), one at the limit, one just below it, a full one, and
+    /// one whose numbers make no sense.
+    fn root_cases() -> [(String, Result<(), &'static str>); 6] {
+        [
+            (root_df(268_400), Ok(())),
+            (root_df(61_036), Ok(())),
+            (root_df(32_768), Ok(())),
+            (root_df(32_767), Err("Not enough free space on /: 31 MB available, 32 MB required. Nothing was written.")),
+            (root_df(16_384), Err("Not enough free space on /: 16 MB available, 32 MB required. Nothing was written.")),
+            ("/dev/root 4932636 4932637 90000 98% /\n".into(), Err("Could not determine free space on /. Nothing was written.")),
+        ]
+    }
+
     #[test]
-    fn parses_df_output() {
-        let normal = "Filesystem           1K-blocks      Used Available Use% Mounted on\n/dev/mmcblk0p2          512000    300000    212000  59% /\n";
-        assert_eq!(parse_df_avail_kb(normal), Some(212000));
+    fn carplay_is_refused_on_a_full_unit() {
+        for (df, expected) in root_cases() {
+            let out = format!("@@root\n{df}@@used\n3000\t/opt/carplay\n@@end\n");
+            assert_eq!(check_carplay_space(&out, 3000), expected.map_err(String::from), "{df}");
+        }
+    }
 
-        let wrapped = "Filesystem           1K-blocks      Used Available Use% Mounted on\n/dev/mapper/very-long-root-device\n                        512000    300000     65536  87% /\n";
-        assert_eq!(parse_df_avail_kb(wrapped), Some(65536));
+    #[test]
+    fn android_auto_is_refused_on_a_full_unit() {
+        let dir = std::env::temp_dir().join(format!("idi-aa-full-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let logger = Logger::new(dir.join("logs"));
+        let install = |data: Vec<u8>, df: String| {
+            let archive = dir.join("entrynav2-android-auto-1.1.0-armhf.tar");
+            std::fs::write(&archive, data).unwrap();
+            with_own_work(OwnWork::NONE, || block_on(async {
+                let (port, _) = listen(move |command| match command {
+                    c if c.starts_with("uname -a") => {
+                        done(0, "Linux entrynav 3.12.25 armv7l GNU/Linux\n---MARKER---\nHAS_EN2\nIDI_ANSWER_END\n")
+                    }
+                    "df -k /" => done(0, &df),
+                    c if c.starts_with("pidof ") => done(0, "IDI_ANSWER_END\n"),
+                    // The first step after the check of the space.
+                    c if c.contains("mkdir \"$STAGE\"") => done(1, ""),
+                    _ => done(0, "@@end\n"),
+                })
+                .await;
+                let params = SshConnectionParams {
+                    host: "127.0.0.1".into(),
+                    port,
+                    user: "root".into(),
+                    password: String::new(),
+                    expected_host_key: None,
+                };
+                let operation = Operation::start(UnitFamily::Entrynav2).unwrap();
+                install_aa(&operation, &params, &archive, &logger).await.unwrap_err()
+            }))
+        };
+        const WENT_ON: &str = "Failed to prepare staging directory";
+        for (df, expected) in root_cases() {
+            let error = install(small_package().2, df.clone());
+            assert!(error.starts_with(expected.err().unwrap_or(WENT_ON)), "{df}{error}");
+        }
 
-        // 5% reserved blocks count as free.
-        let reserved = "Filesystem 1K-blocks Used Available Use% Mounted on\n/dev/x\n 512000 300000 186400 62% /\n";
-        assert_eq!(parse_df_unused_kb(reserved), Some(212000));
-        assert_eq!(parse_df_unused_kb("df: /: not found"), None);
+        // A large package needs more: 20000 KB of files, 1 KB for the others, the reserve and the margin.
+        let mut files: Vec<(String, Vec<u8>)> =
+            build_aa_entries("", &[]).into_iter().map(|e| (e.path, e.data)).collect();
+        let data = vec![0; 20_000 * 1024];
+        let sum = format!("{:x}  opt/aa/large\n", md5::compute(&data));
+        files.iter_mut().find(|(path, _)| path == "MD5SUMS").unwrap().1.extend(sum.bytes());
+        files.push(("opt/aa/large".into(), data));
+        let files: Vec<(&str, &[u8])> = files.iter().map(|(p, d)| (p.as_str(), d.as_slice())).collect();
+        let large = make_tar_bytes(&files);
+        assert!(install(large.clone(), root_df(37_409)).starts_with(WENT_ON));
+        let error = install(large, root_df(37_408));
+        assert_eq!(error, "Not enough free space on /: 36 MB available, 37 MB required. Nothing was written.");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
