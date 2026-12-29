@@ -601,6 +601,7 @@ mod tests {
         folders_at_the_names_of_files_do_not_stop_a_removal
         a_folder_that_cannot_be_made_again_is_refused
         wrong_kinds_at_the_names_of_the_installer_are_refused
+        package_folders_that_are_links_are_refused
         folders_on_the_way_may_be_links
         only_one_of_many_starters_gets_the_lock
         old_locks_do_not_block
@@ -622,6 +623,7 @@ mod tests {
         staging_folder_is_not_made_through_a_link
         damaged_job_does_not_start
         unexpected_end_leaves_no_private_copies
+        android_auto_folders_that_are_links_are_refused
         wrong_kinds_at_the_names_of_android_auto_are_refused
         android_auto
         an_android_auto_data_folder_that_is_a_link_is_refused

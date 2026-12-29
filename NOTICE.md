@@ -56,7 +56,8 @@ Changes:
 - `job.sh`: takes the lock itself and runs only with the staging folder of its own operation; also
   copies and removes Android Auto; removes every changed file before it puts the old version back;
   leaves no private copies after an unexpected end; does not follow links among the settings, and refuses
-  links, pipes and devices as data folder (CarPlay and Android Auto), as backup folder and in it;
+  links, pipes and devices as data folder or package folder (CarPlay and Android Auto), as backup folder
+  and in it;
   installs CarPlay only if `carplay.conf` is a file or missing; refuses to install if a link or a folder has
   the name of a file of the package or a file the name of a folder; accepts a release or head unit without
   the systemd unit or the udev rule; no `mount` or `udevadm` in tests.

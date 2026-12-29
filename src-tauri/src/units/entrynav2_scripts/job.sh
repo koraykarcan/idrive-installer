@@ -322,8 +322,10 @@ check_names() {
 # prepare ACTION
 prepare() {
     step backup running
-    check_plain "$DATA"
-    check_plain "$BACKUP"
+    # The copy for the way back would hold only such a link, and not the files behind it.
+    for p in "$DATA" "$BACKUP" "$R/$OPT_REL" "$R/$PLUGIN_REL"; do
+        check_plain "$p"
+    done
     # install.sh of every release makes only plain files and folders in there. It writes to all of the names
     # again if the manifest is missing. They differ, so look at each one: there are about 20.
     if [ -d "$BACKUP" ]; then
@@ -409,10 +411,13 @@ aa_root_rw() {
 
 do_aa_install() {
     step install running
-    check_plain "$R/var/local/data/AA"
+    # rm, cp and touch below go through a link.
     for p in "$AA_PLUGIN" "$AA_DIR" "$R/var/local/data/AA"; do
+        check_plain "$p"
         check_folder "$p"
     done
+    check_plain "$AA_PLUGIN/.installed-by-entryaad"
+    check_plain "$AA_DIR/.installed-by-entryaad"
     # rm would stop at a folder.
     for p in "$AA_PLUGIN"/* "$AA_DIR"/* "$R/var/local/data/AA/update-pending"; do
         [ ! -d "$p" ] || refuse "$p is a folder"

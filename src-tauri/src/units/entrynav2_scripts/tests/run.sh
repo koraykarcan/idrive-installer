@@ -773,6 +773,44 @@ END
     done
 }
 
+# links_away PATH: moves what is there to another place, with a link to it in place.
+links_away() {
+    rm -rf "${T:?}/elsewhere"
+    if [ -d "$R/$1" ]; then mv "$R/$1" "$T/elsewhere"; else mkdir "$T/elsewhere"; fi
+    echo keep > "$T/elsewhere/keep"
+    ln -s "$T/elsewhere" "$R/$1"
+    (R=$T/elsewhere; tree) > "$T/before-there"
+}
+
+nothing_changed_there() {
+    (R=$T/elsewhere; tree) > "$T/after-there"
+    check diff "$T/before-there" "$T/after-there"
+}
+
+# The rollback copy would hold only the link, so nothing could bring back what is behind it.
+test_package_folders_that_are_links_are_refused() {
+    for _state in new installed; do
+        [ "$_state" = new ] || { upload 1; job install 1 "0 installed"; }
+        for _folder in opt/carplay opt/hmi/data/ro/Plugins/EntryCarPlay; do
+            links_away "$_folder"
+            refused_install "$R/$_folder" 'is a link'
+            for _keep in 0 1; do
+                upload 2
+                job uninstall "$_keep" "1 unchanged"
+                check grep -q "^ERROR: refused, nothing was changed: $R/$_folder is a link\$" "$JOB/log"
+            done
+            tree > "$T/after"
+            check diff "$T/before" "$T/after"
+            nothing_changed_there
+            rm "$R/$_folder" "$T/elsewhere/keep"
+            [ "$_state" = new ] || mv "$T/elsewhere" "$R/$_folder"
+        done
+    done
+    upload 2
+    job uninstall 0 "0 removed"
+    check_not [ -e "$R/opt/carplay" ]
+}
+
 test_folders_on_the_way_may_be_links() {
     for _path in opt etc/udev; do
         mkdir -p "$R/usr/$_path"
@@ -1249,6 +1287,28 @@ test_an_android_auto_data_folder_that_is_a_link_is_refused() {
     done
 }
 
+test_android_auto_folders_that_are_links_are_refused() {
+    for _state in new installed; do
+        for _folder in opt/aa opt/hmi/data/ro/Plugins/EntryAad; do
+            [ "$_state" = new ] || { upload_aa 1; job aa-install 0 "0 installed"; }
+            links_away "$_folder"
+            tree > "$T/before"
+            upload_aa 2
+            send_job 'root_rw() {' '    : > "$R/writable"'
+            job aa-install 0 "1 unchanged"
+            check grep -q "^ERROR: refused, nothing was changed: $R/$_folder is a link\$" "$JOB/log"
+            tree > "$T/after"
+            check diff "$T/before" "$T/after"
+            nothing_changed_there
+            # The removal takes the link away, and only that.
+            upload_aa 2
+            job aa-uninstall 0 "0 removed"
+            check_not [ -L "$R/$_folder" ]
+            nothing_changed_there
+        done
+    done
+}
+
 test_wrong_kinds_at_the_names_of_android_auto_are_refused() {
     upload_aa 1
     job aa-install 0 "0 installed"
@@ -1264,6 +1324,7 @@ test_wrong_kinds_at_the_names_of_android_auto_are_refused() {
         check grep -q "^ERROR: refused, nothing was changed: $R/$_path $_what\$" "$JOB/log"
         tree > "$T/after"
         check diff "$T/before" "$T/after"
+        check_not [ -e "$T/nowhere" ]
         # It can be removed.
         upload_aa 2
         job aa-uninstall 0 "0 removed"
@@ -1278,6 +1339,8 @@ folder opt/aa/entry-aad
 folder opt/aa/other
 file opt/hmi/data/ro/Plugins/EntryAad
 folder opt/hmi/data/ro/Plugins/EntryAad/libEntryAad.so
+link opt/aa/.installed-by-entryaad
+nowhere opt/hmi/data/ro/Plugins/EntryAad/.installed-by-entryaad
 END
 }
 
