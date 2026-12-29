@@ -195,6 +195,7 @@ const translations = {
     probeRequiredHint: "Kurulum için önce Adım 2'de uyumluluk kontrolünü tamamlayın.",
     releaseRequiredHint: "Devam etmek için Adım 3'te bir sürüm seçin.",
     riskCheckRequiredHint: "Devam etmek için yukarıdaki risk onay kutusunu işaretleyin.",
+    busyElsewhereHint: "Başka bir ünite sayfasında kurulum veya kaldırma sürüyor. Bitmesini bekleyin.",
 
     // USB Picker
     usbTitle: "USB Bellek Seçimi",
@@ -253,7 +254,7 @@ const translations = {
 
     sshEvoOptBTitle: "Seçenek B: NBT-Evo SSH Unlocker — Xayanix (Kalıcı + Geri Alınabilir)",
     sshEvoOptBDesc:
-      "Kalıcı SSH erişimi açar veya geri alır. Güvenlik nedeniyle yalnızca 007.xxx SVK sürümlerinde çalışacak şekilde kısıtlıdır.",
+      "Kalıcı SSH erişimi açar veya geri alır. Güvenlik nedeniyle yalnızca 007.xxx SVK sürümlerinde çalışacak şekilde kısıtlıdır. İşi bitince penceresini kapatın: açık kaldıkça kurulum ve kaldırma başlatılmaz.",
     gatewayIpLabel: "Ağ Geçidi (Gateway) IP Adresi (İsteğe bağlı)",
     gatewayIpPlaceholder: "Boş bırakılırsa otomatik bulunur (örn. 169.254.199.99)",
     launchXayanixBtn: "Xayanix EVO SSH Unlocker'ı Başlat",
@@ -490,6 +491,7 @@ const translations = {
     probeRequiredHint: "Complete the compatibility check in Step 2 before installing.",
     releaseRequiredHint: "Select a release in Step 3 to continue.",
     riskCheckRequiredHint: "Tick the risk acknowledgement checkbox above to continue.",
+    busyElsewhereHint: "An installation or removal is running on the page of another head unit. Wait until it ends.",
 
     // USB Picker
     usbTitle: "USB Drive Selection",
@@ -548,7 +550,7 @@ const translations = {
 
     sshEvoOptBTitle: "Option B: NBT-Evo SSH Unlocker — Xayanix (Permanent + Revert)",
     sshEvoOptBDesc:
-      "Permanently unlocks or reverts SSH access. Strictly gated to 007.xxx SVK firmware versions for safety.",
+      "Permanently unlocks or reverts SSH access. Strictly gated to 007.xxx SVK firmware versions for safety. Close its window when it has finished: no installation or removal starts while it is open.",
     gatewayIpLabel: "Gateway IP Address (Optional)",
     gatewayIpPlaceholder: "Leave empty for auto-discovery (e.g. 169.254.199.99)",
     launchXayanixBtn: "Launch Xayanix EVO SSH Unlocker",

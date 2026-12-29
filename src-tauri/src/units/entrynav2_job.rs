@@ -8,7 +8,7 @@
 
 use crate::core::logger::Logger;
 use crate::core::ssh::{posix_cksum, ExecOutput, SshAuth, SshSession};
-use crate::units::own_work::{may_start_a_job, Following};
+use crate::units::own_work::{may_start_a_job, Following, Operation};
 use std::future::Future;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -69,6 +69,11 @@ pub fn remote(script: &str, vars: &[(&str, String)]) -> String {
     format!("{}{vars}{}", unix(COMMON), unix(script))
 }
 
+/// What `launch.sh` starts on the unit.
+pub(crate) fn job_script() -> String {
+    unix(COMMON) + &unix(JOB)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Installed {
     /// A job of an earlier attempt still runs. Its files in /tmp must not be touched.
@@ -106,7 +111,7 @@ pub struct Stage {
 pub const BUSY: &str = "An installation is still running on the head unit. Wait a few minutes, then try again.";
 
 /// Makes an empty staging folder.
-pub async fn new_stage(session: &SshSession) -> Result<Stage, String> {
+pub async fn new_stage(_: &Operation, session: &SshSession) -> Result<Stage, String> {
     // Said again in `Following::start`, which counts. Here it saves the upload.
     may_start_a_job()?;
     let id = format!(
@@ -219,7 +224,7 @@ async fn follow_job(
     let Some(session) = link.as_ref() else {
         return Err("The connection to the head unit is lost.".into());
     };
-    let job = unix(COMMON) + &unix(JOB);
+    let job = job_script();
     session
         .upload_verified(&format!("{STAGE}/job.sh"), job.as_bytes(), false)
         .await
@@ -343,6 +348,7 @@ async fn ask(link: &mut Option<SshSession>, auth: &SshAuth, poll: &str) -> Resul
 mod tests {
     use super::*;
     use crate::core::ssh::fake::{block_on, connect, done, Seen, Step};
+    use crate::releases::catalog::UnitFamily;
     use crate::units::own_work::{own_job_may_run, with_own_work, OwnWork, UNIT_RESTARTS};
     use std::sync::Mutex;
 
@@ -404,7 +410,7 @@ mod tests {
             block_on(async {
                 let sum = std::sync::Arc::new(Mutex::new(Vec::new()));
                 let known = sum.clone();
-                let script = unix(COMMON) + &unix(JOB);
+                let script = job_script();
                 let cksum = format!("{} {} x", posix_cksum(script.as_bytes()), script.len());
                 let (session, seen) = connect(move |command| match command {
                     c if c.starts_with("cksum") => done(0, &cksum),
@@ -477,7 +483,8 @@ mod tests {
             with_own_work(own, || {
                 block_on(async {
                     let (session, seen) = connect(|_| done(0, "@@end\n")).await;
-                    assert_eq!(new_stage(&session).await.map(|_| ()), Err(UNIT_RESTARTS.into()));
+                    let operation = Operation::start(UnitFamily::Entrynav2).unwrap();
+                    assert_eq!(new_stage(&operation, &session).await.map(|_| ()), Err(UNIT_RESTARTS.into()));
                     assert!(seen.commands.lock().unwrap().is_empty());
                 })
             });
@@ -599,6 +606,7 @@ mod tests {
         folders_at_the_names_of_files_do_not_stop_a_removal
         a_folder_that_cannot_be_made_again_is_refused
         wrong_kinds_at_the_names_of_the_installer_are_refused
+        package_folders_that_are_links_are_refused
         folders_on_the_way_may_be_links
         only_one_of_many_starters_gets_the_lock
         old_locks_do_not_block
@@ -620,6 +628,7 @@ mod tests {
         staging_folder_is_not_made_through_a_link
         damaged_job_does_not_start
         unexpected_end_leaves_no_private_copies
+        android_auto_folders_that_are_links_are_refused
         wrong_kinds_at_the_names_of_android_auto_are_refused
         android_auto
         an_android_auto_data_folder_that_is_a_link_is_refused

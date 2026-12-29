@@ -50,6 +50,7 @@ import {
 import {
   applyConnection,
   createUnitViewState,
+  isBusyElsewhere,
   renderUnitView,
   type SshUnitFamily,
   type UnitViewState,
@@ -255,6 +256,7 @@ async function bootstrap(): Promise<void> {
             onOpenUnit: openUnit,
             onIdentify: () => selectTab("identify"),
             onOpenGuide: () => openGuide(unit),
+            busyElsewhere: isBusyElsewhere(unit, Object.values(state.unitStates)),
           },
           renderMainOnly
         );

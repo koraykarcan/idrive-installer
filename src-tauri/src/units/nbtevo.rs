@@ -14,7 +14,7 @@ use crate::core::logger::Logger;
 use crate::core::ssh::{posix_cksum, SshAuth, SshSession};
 use crate::releases::catalog::{UnitFamily, CPA_FIRST_GUARDED_HUD};
 use crate::releases::parse_version;
-use crate::units::own_work::Changing;
+use crate::units::own_work::{Changing, Operation};
 use crate::units::{
     probe_ssh_unit, safe_segment, still_starting, NoTarget, OperationResult, SshConnectionParams,
     EVO_NEEDS_ID5,
@@ -609,6 +609,17 @@ async fn unstage_dir(session: &SshSession, omap: &OmapTarget, dir: &str) {
         .await;
 }
 
+/// Ends work whose script did not run: the staging folder goes. Returns the error for the user.
+async fn give_up(session: &SshSession, omap: &OmapTarget, dir: &str, work: &Changing<'_>, error: String) -> String {
+    unstage_dir(session, omap, dir).await;
+    work.explain(error)
+}
+
+/// For a script that never ran, see `Changing::lost`. `what`: the installation or the removal.
+fn never_started(what: &str, error: &str) -> String {
+    format!("The {what} could not be started: {}. Nothing was changed on the head unit.", error.trim_end_matches('.'))
+}
+
 /// The `VERSION=` line of upstream's script.
 fn script_version(script: &[u8]) -> Option<semver::Version> {
     String::from_utf8_lossy(script)
@@ -679,6 +690,7 @@ fn uninstaller_too_old(script: &[u8], state: &CpaState) -> bool {
 }
 
 async fn install_carplay_adv(
+    operation: &Operation,
     session: &SshSession,
     omap: &OmapTarget,
     rel: &CarPlayAdvRelease,
@@ -827,13 +839,14 @@ async fn install_carplay_adv(
     ));
 
     // 3. Stage installer script and plugin files using verified uploads
-    let work = Changing::start(session)?;
+    let work = Changing::start(operation, session)?;
     let prep = session
         .exec(
             &omap.ksh_cmd(&format!("rm -rf {CPA_STAGE}; mkdir -p {CPA_STAGE}/CarPlayMenu")),
             Duration::from_secs(20),
         )
-        .await?;
+        .await
+        .map_err(|e| work.explain(e))?;
     if prep.exit_code != 0 {
         return Err(
             "Could not create upload folder on head unit (storage full or read-only?). Nothing was installed."
@@ -871,8 +884,8 @@ async fn install_carplay_adv(
     .await;
 
     if let Err(e) = stage_result {
-        unstage_dir(session, omap, CPA_STAGE).await;
-        return Err(format!("Upload failed: {e}. Nothing was installed."));
+        let error = format!("Upload failed: {e}. Nothing was installed.");
+        return Err(give_up(session, omap, CPA_STAGE, &work, error).await);
     }
 
     // 4. Execute upstream installer script on hu-omap
@@ -887,13 +900,14 @@ async fn install_carplay_adv(
 
     let exec_out = match run_res {
         Ok(out) => out,
-        Err(e) => {
-            // Do not delete staging folder if link dropped mid-install; the unit script may still be running.
+        // Do not delete staging folder if link dropped mid-install; the unit script may still be running.
+        Err(e) if work.lost() => {
             return Err(format!(
                 "The link dropped while the installer ran on the head unit ({e}). \
-                 It finishes or rolls back by itself: wait 2 minutes, then check the unit."
+                 It finishes or rolls back by itself: keep the ignition on for 5 minutes, then check the unit."
             ));
         }
+        Err(e) => return Err(give_up(session, omap, CPA_STAGE, &work, never_started("installation", &e)).await),
     };
 
     unstage_dir(session, omap, CPA_STAGE).await;
@@ -1055,6 +1069,7 @@ fn last_script_error(out: &str) -> String {
 }
 
 async fn install_aa(
+    operation: &Operation,
     session: &SshSession,
     omap: &OmapTarget,
     rel: &AaRelease,
@@ -1113,13 +1128,14 @@ async fn install_aa(
     }
 
     // Stage script and payload files using verified uploads
-    let work = Changing::start(session)?;
+    let work = Changing::start(operation, session)?;
     let prep = session
         .exec(
             &omap.ksh_cmd(&format!("rm -rf {AA_UPLOAD}; mkdir -p {AA_UPLOAD}/plugin")),
             Duration::from_secs(20),
         )
-        .await?;
+        .await
+        .map_err(|e| work.explain(e))?;
     if prep.exit_code != 0 {
         return Err(
             "Could not create upload folder on head unit (storage full or read-only?). Nothing was installed."
@@ -1167,8 +1183,8 @@ async fn install_aa(
     .await;
 
     if let Err(e) = stage_res {
-        unstage_dir(session, omap, AA_UPLOAD).await;
-        return Err(format!("Upload failed: {e}. Nothing was installed."));
+        let error = format!("Upload failed: {e}. Nothing was installed.");
+        return Err(give_up(session, omap, AA_UPLOAD, &work, error).await);
     }
 
     logger.info(LOG_SRC, "Running NBT-AAD installer on head unit...");
@@ -1177,12 +1193,14 @@ async fn install_aa(
     ));
     let exec_out = match session.exec(&run_cmd, Duration::from_secs(600)).await {
         Ok(out) => out,
-        Err(e) => {
+        // Keep the staging folder: the script may still be running on the unit.
+        Err(e) if work.lost() => {
             return Err(format!(
                 "The link dropped while the head unit was installing ({e}). \
-                 It finishes by itself: wait 2 minutes, then check the unit."
+                 It finishes by itself: keep the ignition on for 5 minutes, then check the unit."
             ));
         }
+        Err(e) => return Err(give_up(session, omap, AA_UPLOAD, &work, never_started("installation", &e)).await),
     };
 
     unstage_dir(session, omap, AA_UPLOAD).await;
@@ -1239,6 +1257,7 @@ async fn install_aa(
 
 /// Installs an NBT EVO package (`nbtevo_carplay_adv` or `nbtevo_aa`).
 pub async fn install_nbtevo(
+    operation: &Operation,
     params: &SshConnectionParams,
     package_id: &str,
     archive_path: &Path,
@@ -1261,8 +1280,8 @@ pub async fn install_nbtevo(
     let (session, omap) = connect_and_probe_nbtevo(params, logger).await?;
 
     match validated {
-        ValidatedArchive::CarPlayAdv(rel) => install_carplay_adv(&session, &omap, &rel, logger).await,
-        ValidatedArchive::Aa(rel) => install_aa(&session, &omap, &rel, logger).await,
+        ValidatedArchive::CarPlayAdv(rel) => install_carplay_adv(operation, &session, &omap, &rel, logger).await,
+        ValidatedArchive::Aa(rel) => install_aa(operation, &session, &omap, &rel, logger).await,
     }
 }
 
@@ -1271,6 +1290,7 @@ pub async fn install_nbtevo(
 /// `nbtevo_carplay_adv` needs its release archive: only upstream's own script knows every file, link
 /// and boot line it has put on the head unit.
 pub async fn uninstall_nbtevo(
+    operation: &Operation,
     params: &SshConnectionParams,
     package_id: &str,
     archive_path: Option<&Path>,
@@ -1291,24 +1311,26 @@ pub async fn uninstall_nbtevo(
     let (session, omap) = connect_and_probe_nbtevo(params, logger).await?;
 
     match cpa_release {
-        Some(rel) => uninstall_carplay_adv(&session, &omap, &rel, logger).await,
-        None => uninstall_aa(&session, &omap, logger).await,
+        Some(rel) => uninstall_carplay_adv(operation, &session, &omap, &rel, logger).await,
+        None => uninstall_aa(operation, &session, &omap, logger).await,
     }
 }
 
 async fn uninstall_aa(
+    operation: &Operation,
     session: &SshSession,
     omap: &OmapTarget,
     logger: &Logger,
 ) -> Result<OperationResult, String> {
     let mut details = Vec::new();
-    let work = Changing::start(session)?;
+    let work = Changing::start(operation, session)?;
     let prep = session
         .exec(
             &omap.ksh_cmd(&format!("rm -rf {AA_UPLOAD}; mkdir -p {AA_UPLOAD}")),
             Duration::from_secs(20),
         )
-        .await?;
+        .await
+        .map_err(|e| work.explain(e))?;
     if prep.exit_code != 0 {
         return Err("Could not create temporary staging folder on head unit.".into());
     }
@@ -1322,8 +1344,8 @@ async fn uninstall_aa(
         )
         .await
     {
-        unstage_dir(session, omap, AA_UPLOAD).await;
-        return Err(format!("Failed to upload uninstall script: {e}"));
+        let error = format!("Failed to upload uninstall script: {e}");
+        return Err(give_up(session, omap, AA_UPLOAD, &work, error).await);
     }
 
     logger.info(LOG_SRC, "Running NBT-AAD uninstaller on head unit...");
@@ -1333,12 +1355,13 @@ async fn uninstall_aa(
     let exec_out = match session.exec(&run_cmd, Duration::from_secs(300)).await {
         Ok(out) => out,
         // Keep the staging folder: the script may still be running on the unit.
-        Err(e) => {
+        Err(e) if work.lost() => {
             return Err(format!(
                 "The link dropped while the head unit was removing Android Auto ({e}). \
-                 It finishes by itself: wait 2 minutes, then check the unit."
+                 It finishes by itself: keep the ignition on for 5 minutes, then check the unit."
             ));
         }
+        Err(e) => return Err(give_up(session, omap, AA_UPLOAD, &work, never_started("removal", &e)).await),
     };
 
     unstage_dir(session, omap, AA_UPLOAD).await;
@@ -1412,6 +1435,7 @@ fn cpa_uninstall_outcome(exit_code: i32, stdout: &str) -> CpaUninstall {
 }
 
 async fn uninstall_carplay_adv(
+    operation: &Operation,
     session: &SshSession,
     omap: &OmapTarget,
     rel: &CarPlayAdvRelease,
@@ -1429,13 +1453,14 @@ async fn uninstall_carplay_adv(
         );
     }
 
-    let work = Changing::start(session)?;
+    let work = Changing::start(operation, session)?;
     let prep = session
         .exec(
             &omap.ksh_cmd(&format!("rm -rf {CPA_STAGE}; mkdir -p {CPA_STAGE}")),
             Duration::from_secs(20),
         )
-        .await?;
+        .await
+        .map_err(|e| work.explain(e))?;
     if prep.exit_code != 0 {
         return Err("Could not create temporary staging folder on head unit.".into());
     }
@@ -1448,8 +1473,8 @@ async fn uninstall_carplay_adv(
         )
         .await
     {
-        unstage_dir(session, omap, CPA_STAGE).await;
-        return Err(format!("Failed to upload uninstall script: {e}"));
+        let error = format!("Failed to upload uninstall script: {e}");
+        return Err(give_up(session, omap, CPA_STAGE, &work, error).await);
     }
 
     logger.info(LOG_SRC, "Running CarPlay Advanced Settings' own uninstaller on head unit...");
@@ -1462,12 +1487,13 @@ async fn uninstall_carplay_adv(
     {
         Ok(out) => out,
         // Keep the staging folder: the script may still be running on the unit.
-        Err(e) => {
+        Err(e) if work.lost() => {
             return Err(format!(
                 "The link dropped while the uninstaller ran on the head unit ({e}). \
-                 It finishes or rolls back by itself: wait 2 minutes, then check the unit."
+                 It finishes or rolls back by itself: keep the ignition on for 5 minutes, then check the unit."
             ));
         }
+        Err(e) => return Err(give_up(session, omap, CPA_STAGE, &work, never_started("removal", &e)).await),
     };
     unstage_dir(session, omap, CPA_STAGE).await;
     // From here on it only reads.
@@ -1513,7 +1539,7 @@ async fn uninstall_carplay_adv(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::core::archive::{extract_archive_by_name, extract_zip_bytes};
     use crate::core::ssh::fake;
@@ -1630,18 +1656,24 @@ mod tests {
         assert!(extract_entries_from_bytes("nbtevo-carplay-advanced.zip", b"not a zip").is_err());
     }
 
+    const AA_FILES: [&str; 7] = [
+        "payload/nbt-aad",
+        "payload/kombi-player",
+        "payload/plugin/NbtAad.manifest",
+        "payload/plugin/NbtAad.xml",
+        "payload/plugin/NbtAad_ALL_Images.zip",
+        "payload/plugin/NbtAad_ALL_Texts.zip",
+        "payload/plugin/libNbtAad.so",
+    ];
+
+    /// The id, file name and content of a small package that passes the check.
+    pub(crate) fn small_package() -> (&'static str, &'static str, Vec<u8>) {
+        ("nbtevo_aa", "aa.nbtpkg", build_aa_nbtpkg(&AA_FILES.map(|n| (n, n.as_bytes())), None))
+    }
+
     #[test]
     fn validates_nbtevo_aa_archive() {
-        let names = [
-            "payload/nbt-aad",
-            "payload/kombi-player",
-            "payload/plugin/NbtAad.manifest",
-            "payload/plugin/NbtAad.xml",
-            "payload/plugin/NbtAad_ALL_Images.zip",
-            "payload/plugin/NbtAad_ALL_Texts.zip",
-            "payload/plugin/libNbtAad.so",
-        ];
-        let files: Vec<(&str, &[u8])> = names.iter().map(|n| (*n, n.as_bytes())).collect();
+        let files = AA_FILES.map(|n| (n, n.as_bytes()));
 
         // Valid .nbtpkg
         let valid_pkg = build_aa_nbtpkg(&files, None);
@@ -1796,7 +1828,7 @@ mod tests {
     #[test]
     fn an_unreadable_carplay_library_is_not_taken_for_an_unlisted_build() {
         let logs = std::env::temp_dir().join(format!("idi-cpa-library-{}", std::process::id()));
-        let (result, commands) = fake::block_on(async {
+        let (result, commands) = with_own_work(OwnWork::NONE, || fake::block_on(async {
             let (session, seen) = fake::connect(|command| match command {
                 c if c == format!("cat '{CONN_LIB}'") => vec![fake::Step::Eof, fake::Step::Close],
                 c if c.starts_with("cat ") => fake::done(0, "hmi"),
@@ -1806,10 +1838,11 @@ mod tests {
             .await;
             let omap = OmapTarget { on_prefix: String::new(), fs_prefix: String::new() };
             let rel = CarPlayAdvRelease { script: b"VERSION=1.5.3\n".to_vec(), plugin: Vec::new() };
-            let result = install_carplay_adv(&session, &omap, &rel, &Logger::new(logs.clone())).await;
+            let operation = Operation::start(UnitFamily::Nbtevo).unwrap();
+            let result = install_carplay_adv(&operation, &session, &omap, &rel, &Logger::new(logs.clone())).await;
             let commands = seen.commands.lock().unwrap().clone();
             (result, commands)
-        });
+        }));
         let _ = std::fs::remove_dir_all(&logs);
         let error = result.unwrap_err();
         assert!(error.starts_with("Could not read the head unit's CarPlay library"), "{error}");
@@ -1829,7 +1862,8 @@ mod tests {
             })
             .await;
             let omap = OmapTarget { on_prefix: String::new(), fs_prefix: String::new() };
-            let result = uninstall_aa(&session, &omap, &Logger::new(logs.clone())).await;
+            let operation = Operation::start(UnitFamily::Nbtevo).unwrap();
+            let result = uninstall_aa(&operation, &session, &omap, &Logger::new(logs.clone())).await;
             let commands = seen.commands.lock().unwrap().clone();
             (result, commands)
         }));
@@ -1878,11 +1912,12 @@ mod tests {
             })
             .await;
             let omap = OmapTarget { on_prefix: String::new(), fs_prefix: String::new() };
+            let operation = Operation::start(UnitFamily::Nbtevo).unwrap();
             let result = match (package, install) {
-                ("aa", true) => install_aa(&session, &omap, &aa, &logger).await,
-                ("aa", false) => uninstall_aa(&session, &omap, &logger).await,
-                (_, true) => install_carplay_adv(&session, &omap, &cpa, &logger).await,
-                (_, false) => uninstall_carplay_adv(&session, &omap, &cpa, &logger).await,
+                ("aa", true) => install_aa(&operation, &session, &omap, &aa, &logger).await,
+                ("aa", false) => uninstall_aa(&operation, &session, &omap, &logger).await,
+                (_, true) => install_carplay_adv(&operation, &session, &omap, &cpa, &logger).await,
+                (_, false) => uninstall_carplay_adv(&operation, &session, &omap, &cpa, &logger).await,
             };
             let commands = seen.commands.lock().unwrap().clone();
             (result, commands)
@@ -1933,20 +1968,37 @@ mod tests {
             let (_, commands) = with_own_work(OwnWork::NONE, || run_on_unit(package, install, |_, _| None));
             let changes = changes(&commands);
             for (n, command) in commands.iter().enumerate() {
-                let lost = |answer: fn() -> Vec<fake::Step>| {
+                let case = format!("{package} {install}: {command}");
+                let runs_script = command.contains("/run.log");
+                let run = |answer: fn() -> Vec<fake::Step>| {
                     with_own_work(OwnWork::NONE, || {
-                        let (result, _) = run_on_unit(package, install, move |at, _| (at == n).then(answer));
-                        if command.contains("/run.log") {
-                            result.unwrap_err();
-                        }
-                        own_job_may_run(false)
+                        let (result, commands) = run_on_unit(package, install, move |at, _| (at == n).then(answer));
+                        (own_job_may_run(false), result.err().unwrap_or_default(), commands)
                     })
                 };
-                let expected = changes.contains(&n);
-                assert_eq!(lost(|| vec![fake::Step::Disconnect]), expected, "{package} {install}: {command}");
+                let (lost, error, seen) = run(|| vec![fake::Step::Disconnect]);
+                assert_eq!(lost, changes.contains(&n), "{case}");
+                // The script ends by itself, and needs its folder until then.
+                assert_eq!(error.starts_with("The link dropped while the "), runs_script, "{case}: {error}");
+                assert!(!runs_script || seen.last() == Some(command), "{case}: {seen:#?}");
+                // The next one has to wait. After the script nothing is left that could.
+                assert!(!lost || n == *changes.end() || error.contains("5 minutes"), "{case}: {error}");
+                assert!(lost || !error.contains("5 minutes"), "{case}: {error}");
+
                 // It ended, or never began.
-                assert!(!lost(|| fake::done(1, "ERROR: x\n")), "{package} {install}: {command}");
-                assert!(!lost(|| vec![fake::Step::Refuse]), "{package} {install}: {command}");
+                let (lost, error, _) = run(|| fake::done(1, "ERROR: x\n"));
+                assert!(!lost && !error.contains("5 minutes"), "{case}: {error}");
+                assert!(!runs_script || !error.is_empty(), "{case}");
+                let (lost, error, seen) = run(|| vec![fake::Step::Refuse]);
+                assert!(!lost && !error.contains("5 minutes"), "{case}: {error}");
+                if runs_script {
+                    let what = if install { "installation" } else { "removal" };
+                    assert_eq!(
+                        error,
+                        format!("The {what} could not be started: The head unit refused to run a command over SSH. Nothing was changed on the head unit."),
+                    );
+                    assert!(seen.last().unwrap().contains("rm -rf "), "{case}: {seen:#?}");
+                }
             }
         }
     }

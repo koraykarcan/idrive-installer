@@ -418,8 +418,9 @@ fn find_named_executable(written: &[PathBuf], name: &str) -> Option<PathBuf> {
         .cloned()
 }
 
-/// Opens an unlocker that writes to the head unit when its user says so. A reset in the middle can leave a
-/// unit that does not start. Its process does all the work, so nothing goes on after it has ended.
+/// Opens an unlocker that writes to the head unit when its user says so, and restarts it before and after
+/// that. A reset in the middle can leave a unit that does not start. Its process does all the work, so nothing
+/// goes on after it has ended.
 fn open_unlocker(mut command: Command, name: &str) -> Result<(), String> {
     let open = Unlocker::start()?;
     let mut child = command.spawn().map_err(|e| format!("Failed to launch {name}: {e}"))?;
@@ -439,6 +440,9 @@ pub async fn launch_xayanix_evo_ssh_unlocker(
     gateway_override: Option<&str>,
     logger: &Logger,
 ) -> Result<OperationResult, String> {
+    // Said again in `Unlocker::start`, which counts. Here it leaves the gateway alone and saves the download.
+    Unlocker::may_start()?;
+
     // 1. Resolve gateway and perform read-only UDS 22 F1 01 SVK check BEFORE any download
     let gw_ip: IpAddr = match gateway_override.map(str::trim).filter(|s| !s.is_empty()) {
         Some(s) => s
@@ -558,8 +562,9 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn no_restart_while_the_unlocker_is_open() {
-        use crate::units::own_work::{with_own_work, OwnWork, Restarting};
+    fn nothing_else_is_started_while_the_unlocker_is_open() {
+        use crate::releases::catalog::UnitFamily;
+        use crate::units::own_work::{with_own_work, Operation, OwnWork, Restarting};
         let open = std::env::temp_dir().join(format!("idi-unlocker-{}", std::process::id()));
         fs::write(&open, "").unwrap();
         with_own_work(OwnWork::NONE, || {
@@ -575,8 +580,8 @@ mod tests {
             open_unlocker(window, "x").unwrap();
             std::thread::sleep(std::time::Duration::from_millis(300));
             assert!(Restarting::start().err().unwrap().contains("close its window"));
-            // CarPlay can be installed while the window stays open.
-            assert!(crate::units::own_work::may_start_a_job().is_ok());
+            assert!(Operation::start(UnitFamily::Nbtevo).err().unwrap().contains("close its window"));
+            assert!(open_unlocker(Command::new("true"), "x").unwrap_err().contains("close its window"));
 
             fs::remove_file(&open).unwrap();
             let closed = std::time::Instant::now();
@@ -585,8 +590,29 @@ mod tests {
                 std::thread::sleep(std::time::Duration::from_millis(50));
             }
             assert!(open_unlocker(Command::new("/no/such/program"), "x").unwrap_err().starts_with("Failed to launch x: "));
-            assert!(Restarting::start().is_ok());
+            assert!(Restarting::start().is_ok() && Operation::start(UnitFamily::Nbtevo).is_ok());
         });
+    }
+
+    #[test]
+    fn the_gateway_is_left_alone_while_an_operation_runs() {
+        use crate::releases::catalog::UnitFamily;
+        use crate::units::own_work::{with_own_work, Operation, OwnWork};
+        let dir = std::env::temp_dir().join(format!("idi-unlocker-refused-{}", std::process::id()));
+        let logger = Logger::new(dir.join("logs"));
+        with_own_work(OwnWork::NONE, || {
+            crate::core::ssh::fake::block_on(async {
+                let launch = || async {
+                    let client = reqwest::Client::new();
+                    launch_xayanix_evo_ssh_unlocker(&client, &dir, Some("no address"), &logger).await.unwrap_err()
+                };
+                let operation = Operation::start(UnitFamily::Nbtevo).unwrap();
+                assert!(launch().await.starts_with("Not started: another installation or removal"));
+                drop(operation);
+                assert!(launch().await.starts_with("Invalid gateway IP 'no address'"));
+            })
+        });
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

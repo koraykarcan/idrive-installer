@@ -1,8 +1,10 @@
-//! Keeps what this app changes on a head unit and its restarts apart, on all pages. The gateway resets
-//! whatever head unit is connected, also one that does not answer over SSH, and then nobody else can tell
-//! whether something runs there.
+//! Keeps what this app does to a head unit apart, on all pages: one installation or removal at a time, no SSH
+//! unlocker during it, and no restart from its first change on. The gateway resets whatever head unit is
+//! connected, also one that does not answer over SSH, and then nobody else can tell whether something runs
+//! there.
 
 use crate::core::ssh::SshSession;
+use crate::releases::catalog::UnitFamily;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -15,10 +17,14 @@ const GOING_DOWN: Duration = Duration::from_secs(3 * 60);
 pub(crate) const UNIT_RESTARTS: &str = "Not started: this app is restarting the head unit. Nothing was changed on it. Wait 3 minutes, then try again.";
 pub const OWN_JOB_MAY_RUN: &str = "Not restarted: what this app started on the head unit may still be running. Keep the ignition on for 5 minutes, then connect again and check.";
 const UNLOCKER_IS_OPEN: &str = "Not restarted: the SSH unlocker that this app opened is still open and may be writing to the head unit. Let it finish and close its window, then try again.";
+const OPERATION_RUNS: &str = "Not started: another installation or removal of this app is still running. Wait until it has ended, then try again.";
+const UNLOCKER_CAN_RESTART: &str = "Not started: the SSH unlocker that this app opened is still open and can restart the head unit at any time. Let it finish and close its window, then try again.";
 
 /// Two calls from the window can overlap, so everything is counted.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct OwnWork {
+    /// An installation or removal, from the click to its result.
+    pub operation: bool,
     /// Work from the moment before its first change until this app saw its end or lost it.
     pub jobs: usize,
     /// A lost job may run on an EntryNav2 until then.
@@ -35,6 +41,7 @@ pub(crate) struct OwnWork {
 
 impl OwnWork {
     pub const NONE: Self = Self {
+        operation: false,
         jobs: 0,
         lost_until: None,
         lost_command_until: None,
@@ -46,6 +53,35 @@ impl OwnWork {
     fn allows_a_job(&self) -> Result<(), String> {
         if self.restarts > 0 || is_ahead(self.going_down_until) {
             return Err(UNIT_RESTARTS.into());
+        }
+        Ok(())
+    }
+
+    fn allows_an_operation(&self, unit: UnitFamily) -> Result<(), String> {
+        // An EntryNav2 says itself whether a lost job still runs there, and no other unit passes for one.
+        self.allows_after_a_loss(self.lost_command_until.filter(|_| unit != UnitFamily::Entrynav2))
+    }
+
+    fn allows_the_unlocker(&self) -> Result<(), String> {
+        self.allows_a_job()?;
+        // The gateway restarts whatever head unit is connected and asks none of them.
+        self.allows_after_a_loss(self.lost_command_until.max(self.lost_until))
+    }
+
+    /// Nothing else runs, and what was lost before has ended. `lost_until`: it may still run until then.
+    fn allows_after_a_loss(&self, lost_until: Option<Instant>) -> Result<(), String> {
+        if self.operation {
+            return Err(OPERATION_RUNS.into());
+        }
+        if self.unlockers > 0 {
+            return Err(UNLOCKER_CAN_RESTART.into());
+        }
+        let left = lost_until.map_or(Duration::ZERO, |until| until.saturating_duration_since(Instant::now()));
+        if !left.is_zero() {
+            return Err(format!(
+                "Not started: this app lost contact with the head unit during an earlier installation or removal, which may still be running there. Keep the ignition on and try again in {} min.",
+                left.as_nanos().div_ceil(Duration::from_secs(60).as_nanos())
+            ));
         }
         Ok(())
     }
@@ -80,6 +116,27 @@ pub fn own_job_may_run(unit_says_no: bool) -> bool {
     own.jobs > 0 || is_ahead(own.lost_command_until) || (!unit_says_no && is_ahead(own.lost_until))
 }
 
+/// An installation or removal, from the click to its result. One at a time on all pages: it decides by what
+/// it reads first, so another one must not change that in between. This holds for head units at different
+/// addresses too, because one unit can have several. Nothing changes a head unit without this value.
+pub struct Operation(());
+
+impl Operation {
+    /// Does not ask for a restart: the head unit can be up again when the first change comes.
+    pub fn start(unit: UnitFamily) -> Result<Self, String> {
+        let mut own = own_work();
+        own.allows_an_operation(unit)?;
+        own.operation = true;
+        Ok(Self(()))
+    }
+}
+
+impl Drop for Operation {
+    fn drop(&mut self) {
+        own_work().operation = false;
+    }
+}
+
 /// A job on an EntryNav2, which goes on by itself: `entrynav2_job.rs`. If nobody sees its end, it counts as
 /// lost.
 pub(crate) struct Following {
@@ -112,17 +169,32 @@ impl Drop for Following {
 }
 
 /// Work on an NBT or NBT EVO from the moment before its first change, command by command. The session knows
-/// whether each of them ended, so no change can be forgotten here. Nothing on these units keeps two such
-/// works apart: the end of one says nothing about another.
+/// whether each of them ended, so no change can be forgotten here. Nothing on these units says whether an
+/// earlier one still runs.
 pub(crate) struct Changing<'a> {
     session: &'a SshSession,
     unseen_before: usize,
 }
 
 impl<'a> Changing<'a> {
-    pub fn start(session: &'a SshSession) -> Result<Self, String> {
+    pub fn start(_: &'a Operation, session: &'a SshSession) -> Result<Self, String> {
         own_work().start_a_job()?;
         Ok(Self { session, unseen_before: session.unseen_ends() })
+    }
+
+    /// Whether something of this work may still run on the head unit, because nobody saw its end. A command
+    /// that never started there does not count.
+    pub fn lost(&self) -> bool {
+        self.session.unseen_ends() != self.unseen_before
+    }
+
+    /// The error of this work for the user. After a loss the next installation or removal has to wait, which
+    /// the text of the connection does not say.
+    pub fn explain(&self, error: String) -> String {
+        if !self.lost() {
+            return error;
+        }
+        format!("This app lost contact with the head unit while changing it ({error}). The last step may still be running there: keep the ignition on for 5 minutes, then check the unit and try again.")
     }
 }
 
@@ -130,20 +202,24 @@ impl Drop for Changing<'_> {
     fn drop(&mut self) {
         let mut own = own_work();
         own.jobs -= 1;
-        if self.session.unseen_ends() != self.unseen_before {
+        if self.lost() {
             own.lost_command_until = Some(Instant::now() + LOST_JOB);
         }
     }
 }
 
-/// An open window of the unlocker that writes to the head unit through the gateway. It works by itself, and
-/// this app only sees when it is closed.
+/// An open window of the unlocker that writes to an NBT EVO through the gateway and restarts it. It works by
+/// itself, and this app only sees when it is closed.
 pub(crate) struct Unlocker(());
 
 impl Unlocker {
+    pub fn may_start() -> Result<(), String> {
+        own_work().allows_the_unlocker()
+    }
+
     pub fn start() -> Result<Self, String> {
         let mut own = own_work();
-        own.allows_a_job()?;
+        own.allows_the_unlocker()?;
         own.unlockers += 1;
         Ok(Self(()))
     }
@@ -216,6 +292,116 @@ pub(crate) fn with_own_work<T>(own: OwnWork, test: impl FnOnce() -> T) -> T {
 mod tests {
     use super::*;
     use crate::core::ssh::fake::{block_on, connect, done, Step};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    const SSH_FAMILIES: [UnitFamily; 3] = [UnitFamily::Entrynav2, UnitFamily::Nbt, UnitFamily::Nbtevo];
+
+    /// Whatever was lost.
+    fn operation() -> Operation {
+        Operation::start(UnitFamily::Entrynav2).unwrap()
+    }
+
+    fn refusal<T>(started: Result<T, String>) -> String {
+        started.err().unwrap_or_default()
+    }
+
+    #[test]
+    fn one_installation_or_removal_at_a_time() {
+        with_own_work(OwnWork::NONE, || {
+            for first in SSH_FAMILIES {
+                for second in SSH_FAMILIES {
+                    let operation = Operation::start(first).unwrap();
+                    assert_eq!(refusal(Operation::start(second)), OPERATION_RUNS, "{first:?}, {second:?}");
+                    // The refused one does not end the other.
+                    assert_eq!(refusal(Unlocker::start()), OPERATION_RUNS);
+                    drop(operation);
+                    assert!(Operation::start(second).is_ok(), "{first:?}, {second:?}");
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn the_open_unlocker_keeps_everything_else_away() {
+        with_own_work(OwnWork::NONE, || {
+            let unlocker = Unlocker::start().unwrap();
+            for unit in SSH_FAMILIES {
+                assert_eq!(refusal(Operation::start(unit)), UNLOCKER_CAN_RESTART, "{unit:?}");
+            }
+            assert_eq!(refusal(Unlocker::start()), UNLOCKER_CAN_RESTART);
+            drop(unlocker);
+            assert!(Operation::start(UnitFamily::Nbtevo).is_ok());
+        });
+    }
+
+    /// Starts something again and again and says how often it could.
+    fn compete<T>(start: impl Fn() -> Result<T, String>, held: &AtomicUsize) -> usize {
+        let one_round = |_: &usize| {
+            let Ok(started) = start() else { return false };
+            assert_eq!(held.fetch_add(1, Ordering::SeqCst), 0, "two at once");
+            std::thread::yield_now();
+            held.fetch_sub(1, Ordering::SeqCst);
+            drop(started);
+            true
+        };
+        (0..20_000).filter(one_round).count()
+    }
+
+    #[test]
+    fn calls_at_the_same_moment_never_both_pass() {
+        with_own_work(OwnWork::NONE, || {
+            let held = AtomicUsize::new(0);
+            std::thread::scope(|threads| {
+                let all = [
+                    threads.spawn(|| compete(|| Operation::start(UnitFamily::Nbtevo), &held)),
+                    threads.spawn(|| compete(|| Operation::start(UnitFamily::Entrynav2), &held)),
+                    threads.spawn(|| compete(Unlocker::start, &held)),
+                    threads.spawn(|| compete(Unlocker::start, &held)),
+                ];
+                assert!(all.into_iter().map(|thread| thread.join().unwrap()).sum::<usize>() > 0);
+            });
+        });
+    }
+
+    #[test]
+    fn after_a_lost_command_the_next_operation_waits_and_then_starts() {
+        // Tests wait for each other before they look at the clock.
+        let lost = |ago| own_work().lost_command_until = Some(Instant::now() + LOST_JOB - ago);
+        for (ago, minutes) in [(5, 5), (50, 5), (70, 4), (230, 2), (250, 1), (290, 1)] {
+            with_own_work(OwnWork::NONE, || {
+                lost(Duration::from_secs(ago));
+                let wait = format!(" in {minutes} min.");
+                for unit in [UnitFamily::Nbt, UnitFamily::Nbtevo] {
+                    let refused = refusal(Operation::start(unit));
+                    assert!(refused.contains("lost contact") && refused.ends_with(&wait), "{ago}: {refused}");
+                }
+                assert!(refusal(Unlocker::start()).ends_with(&wait));
+                // It can be asked, and it is not the unit that was lost.
+                assert!(Operation::start(UnitFamily::Entrynav2).is_ok());
+            });
+        }
+        with_own_work(OwnWork::NONE, || {
+            lost(LOST_JOB);
+            assert!(SSH_FAMILIES.iter().all(|unit| Operation::start(*unit).is_ok()) && Unlocker::start().is_ok());
+        });
+        // A lost job on an EntryNav2: a new attempt repairs it, but the unlocker would restart that unit too.
+        with_own_work(OwnWork::NONE, || {
+            let lost_job = |ago| own_work().lost_until = Some(Instant::now() + LOST_JOB - ago);
+            lost_job(Duration::from_secs(70));
+            assert!(SSH_FAMILIES.iter().all(|unit| Operation::start(*unit).is_ok()));
+            for refused in [refusal(Unlocker::may_start()), refusal(Unlocker::start())] {
+                assert!(refused.contains("lost contact") && refused.ends_with(" in 4 min."), "{refused}");
+            }
+            // It waits for whatever ends last.
+            lost(Duration::from_secs(130));
+            assert!(refusal(Unlocker::start()).ends_with(" in 4 min."));
+            lost(Duration::from_secs(10));
+            assert!(refusal(Unlocker::start()).ends_with(" in 5 min."));
+            lost(LOST_JOB);
+            lost_job(LOST_JOB);
+            assert!(Unlocker::start().is_ok());
+        });
+    }
 
     #[test]
     fn a_restart_and_a_job_shut_each_other_out() {
@@ -234,11 +420,14 @@ mod tests {
             assert!(may_start());
 
             let session = block_on(async { connect(|_| vec![]).await.0 });
-            let work = Changing::start(&session).unwrap();
+            let operation = operation();
+            let work = Changing::start(&operation, &session).unwrap();
             assert!(Restarting::start().is_err());
             drop(work);
             let restart = Restarting::start().unwrap();
-            assert!(Changing::start(&session).is_err() && Unlocker::start().is_err());
+            assert_eq!(refusal(Changing::start(&operation, &session)), UNIT_RESTARTS);
+            drop(operation);
+            assert_eq!(refusal(Unlocker::start()), UNIT_RESTARTS);
             drop(restart);
         });
     }
@@ -288,7 +477,8 @@ mod tests {
                 block_on(async {
                     let (session, _) = connect(move |c| if c == "before" { before() } else { reply() }).await;
                     let _ = session.exec("before", timeout).await;
-                    let work = Changing::start(&session).unwrap();
+                    let operation = operation();
+                    let work = Changing::start(&operation, &session).unwrap();
                     let _ = session.exec("change", timeout).await;
                     // What comes later does not hide it.
                     let _ = session.exec("change", timeout).await;
@@ -315,7 +505,8 @@ mod tests {
             with_own_work(OwnWork::NONE, || {
                 block_on(async {
                     let (session, _) = connect(move |_| reply()).await;
-                    let _work = Changing::start(&session).unwrap();
+                    let operation = operation();
+                    let _work = Changing::start(&operation, &session).unwrap();
                     session.upload_verified("/x", b"hello", false).await.unwrap_err();
                 });
                 own_job_may_run(true)
@@ -339,7 +530,8 @@ mod tests {
                 })
                 .await;
                 let work = async {
-                    let _work = Changing::start(&session).unwrap();
+                    let operation = operation();
+                    let _work = Changing::start(&operation, &session).unwrap();
                     session.exec("change", LONG).await
                 };
                 tokio::select! {
@@ -347,12 +539,15 @@ mod tests {
                     _ = asked.notified() => {}
                 }
                 assert!(own_job_may_run(true));
+                // The operation is over, but not on the head unit.
+                assert!(refusal(Operation::start(UnitFamily::Nbt)).ends_with(" in 5 min."));
+                assert!(Operation::start(UnitFamily::Entrynav2).is_ok());
             });
         });
         with_own_work(OwnWork::NONE, || {
             let session = block_on(async { connect(|_| vec![]).await.0 });
-            drop(Changing::start(&session).unwrap());
-            assert!(!own_job_may_run(false));
+            drop(Changing::start(&operation(), &session).unwrap());
+            assert!(!own_job_may_run(false) && Operation::start(UnitFamily::Nbt).is_ok());
         });
     }
 
@@ -378,7 +573,8 @@ mod tests {
                     };
                     let work = async {
                         asked.notified().await;
-                        let _work = Changing::start(&session).unwrap();
+                        let operation = operation();
+                        let _work = Changing::start(&operation, &session).unwrap();
                         let _ = session.exec("change", LONG).await;
                         answered.notified().await;
                     };
@@ -396,11 +592,11 @@ mod tests {
         let in_an_hour = Some(Instant::now() + LONG * 60);
         let session = block_on(async { connect(|_| vec![]).await.0 });
         with_own_work(OwnWork { lost_until: in_an_hour, ..OwnWork::NONE }, || {
-            drop(Changing::start(&session).unwrap());
+            drop(Changing::start(&operation(), &session).unwrap());
             assert!(own_job_may_run(false) && !own_job_may_run(true));
         });
         with_own_work(OwnWork { lost_command_until: in_an_hour, ..OwnWork::NONE }, || {
-            drop(Changing::start(&session).unwrap());
+            drop(Changing::start(&operation(), &session).unwrap());
             Following::start().unwrap().ended = true;
             // Also when the EntryNav2 says that no job runs.
             assert!(own_job_may_run(true));

@@ -57,8 +57,8 @@ const PROBLEM_NOT_FOUND: GuideText = ["Ünite bulunamıyor", "The head unit is n
 const PROBLEM_CONNECTION_LOST = {
   problem: ["Kurulum sırasında bağlantı koptu", "The connection dropped during the installation"],
   answer: [
-    "Kurulum yarım kalmış olabilir, üniteyi yeniden başlatmayın. Kabloyu düzeltip 2 dakika bekleyin, \"{probeBtn}\" düğmesine basın ve paketi yeniden kurun. Hata sürerse üniteyi yeniden başlatmadan projenin sayfasında sorun.",
-    "The installation may be half done, so do not restart the head unit. Fix the cable, wait 2 minutes, press \"{probeBtn}\" and install again. If it still fails, ask on the project's page before you restart.",
+    "Kurulum yarım kalmış olabilir, üniteyi yeniden başlatmayın. Kabloyu düzeltip 5 dakika bekleyin, \"{probeBtn}\" düğmesine basın ve paketi yeniden kurun. Hata sürerse üniteyi yeniden başlatmadan projenin sayfasında sorun.",
+    "The installation may be half done, so do not restart the head unit. Fix the cable, wait 5 minutes, press \"{probeBtn}\" and install again. If it still fails, ask on the project's page before you restart.",
   ],
 } as const;
 /** On EntryNav2 the job runs on the head unit by itself, for CarPlay and for Android Auto. */

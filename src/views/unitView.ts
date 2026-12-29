@@ -97,6 +97,21 @@ export interface UnitViewNav {
   onOpenUnit: (unit: UnitFamily, connection: UnitConnection) => void;
   onIdentify: () => void;
   onOpenGuide: () => void;
+  /**
+   * An installation or removal runs on another unit page. This is only a hint: the Rust side refuses a
+   * second one and says why. If a command crashes there, its page stays busy although nothing runs any more.
+   */
+  busyElsewhere: boolean;
+}
+
+/** Whether an installation or removal runs on the page of another unit than `unit`. */
+export function isBusyElsewhere(
+  unit: UnitFamily,
+  pages: Pick<UnitViewState, "unit" | "busyAction">[]
+): boolean {
+  return pages.some(
+    (page) => page.unit !== unit && (page.busyAction === "install" || page.busyAction === "uninstall")
+  );
 }
 
 export function createUnitViewState(
@@ -948,6 +963,9 @@ export function renderUnitView(
     syncStep4SshControls();
     syncProbeListeners.push(syncStep4SshControls);
 
+    if (nav.busyElsewhere) {
+      step4.appendChild(el("div", { className: "field-hint", text: t("busyElsewhereHint") }));
+    }
     step4.appendChild(hintEl);
     step4.appendChild(
       el("div", { className: "btn-row" }, [installBtn, uninstallBtn, rebootBtn])

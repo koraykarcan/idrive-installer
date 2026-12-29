@@ -21,12 +21,24 @@ const key = "HOST_KEY_MISMATCH: expected SHA256:a, head unit presented SHA256:b.
 const unclear =
   "Not restarted: the head unit did not say whether it is still installing or removing a package. Wait a few minutes, then try again. If nothing changes, hold the head unit power button for about 30 seconds.";
 
-// Messages of entrynav2.rs, entrynav2_job.rs, own_work.rs, reboot.rs and commands.rs, and what the Turkish text must say.
+// Messages of entrynav2.rs, entrynav2_job.rs, nbtevo.rs, own_work.rs, reboot.rs and commands.rs, and what the Turkish text must say.
 const cases = [
   [`Nothing was changed on the head unit. ${lost}`, "hiçbir şey değiştirilmedi", lost],
   ["The head unit did not say what is installed. Nothing was changed.", "Hiçbir şey değiştirilmedi"],
   ["The installation could not be started: cp: x Nothing was changed on the head unit.", "başlatılamadı: cp: x"],
   ["The installation could not be started:  Nothing was changed on the head unit.", "başlatılamadı"],
+  [
+    "The removal could not be started: The head unit refused to run a command over SSH. Nothing was changed on the head unit.",
+    "başlatılamadı: The head unit refused",
+    "hiçbir şey değiştirilmedi",
+  ],
+  // Not the 2 minutes of the text for the connection alone: the next installation has to wait for 5.
+  ...[lost, "Upload failed: The head unit refused to run a command over SSH (ConnectFailed).. Nothing was installed."].map((reason) => [
+    `This app lost contact with the head unit while changing it (${reason}). The last step may still be running there: keep the ignition on for 5 minutes, then check the unit and try again.`,
+    `bağlantı koptu (${reason}). Son adım`,
+    "hâlâ sürüyor olabilir",
+    "5 dakika",
+  ]),
   [
     "Head unit compatibility check did not finish (exit 143). Nothing was installed. Reboot the head unit and try again.",
     "uyumluluk testi tamamlanmadı (çıkış kodu 143)",
@@ -60,6 +72,22 @@ const cases = [
     "Başlatılmadı",
     "hiçbir şey değiştirilmedi",
     "3 dakika",
+  ],
+  [
+    "Not started: another installation or removal of this app is still running. Wait until it has ended, then try again.",
+    "Başlatılmadı",
+    "hâlâ sürüyor",
+  ],
+  [
+    "Not started: the SSH unlocker that this app opened is still open and can restart the head unit at any time. Let it finish and close its window, then try again.",
+    "Başlatılmadı",
+    "penceresini kapatın",
+  ],
+  [
+    "Not started: this app lost contact with the head unit during an earlier installation or removal, which may still be running there. Keep the ignition on and try again in 4 min.",
+    "Başlatılmadı",
+    "bağlantı koptu",
+    "4 dakika sonra",
   ],
   [
     "Dry run failed (exit 1): uninstall.sh: refused, nothing was changed: /var/local/data/CarPlay is a link. Nothing was changed.",
