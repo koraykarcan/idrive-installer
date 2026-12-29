@@ -676,7 +676,7 @@ export function renderUnitView(
           el("span", { className: "kv-label", text: t("probeExisting") }),
           el("span", {
             className: "kv-value",
-            text: p.existing_install ?? t("probeNone"),
+            text: p.existing_install ? backendText(p.existing_install) : t("probeNone"),
           }),
         ]),
       ])
