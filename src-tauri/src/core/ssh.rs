@@ -4,6 +4,7 @@ use russh::keys::{Algorithm, HashAlg, PublicKeyOrCertificate};
 use russh::{cipher, kex, mac, ChannelMsg, ChannelReadHalf, Preferred};
 use std::borrow::Cow;
 use std::net::ToSocketAddrs;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -225,6 +226,7 @@ fn ssh_config(profile: usize) -> Arc<client::Config> {
 pub struct SshSession {
     handle: client::Handle<HostKeyHandler>,
     pub host_key_fingerprint: String,
+    unseen_ends: AtomicUsize,
 }
 
 impl SshSession {
@@ -340,7 +342,14 @@ impl SshSession {
         Ok(Self {
             handle,
             host_key_fingerprint: fingerprint,
+            unseen_ends: AtomicUsize::new(0),
         })
+    }
+
+    /// How many commands and uploads were sent whose end nobody saw: the link dropped, the time ran out or
+    /// nobody waited any more. They may still run on the unit.
+    pub fn unseen_ends(&self) -> usize {
+        self.unseen_ends.load(Ordering::Relaxed)
     }
 
     /// Runs `command`, sends it `input`, hands its messages to `on_msg` and returns the exit status.
@@ -365,6 +374,7 @@ impl SshSession {
                 .exec(true, command)
                 .await
                 .map_err(|e| format!("SSH exec error: {e}"))?;
+            self.unseen_ends.fetch_add(1, Ordering::Relaxed);
             let send = async {
                 for chunk in input.unwrap_or_default().chunks(UPLOAD_CHUNK_BYTES) {
                     write.data(chunk).await?;
@@ -389,7 +399,11 @@ impl SshSession {
                     }
                 }
             }
-            end.code()
+            let code = end.code();
+            if !code.as_ref().is_err_and(|e| !e.starts_with(COMMAND_REFUSED)) {
+                self.unseen_ends.fetch_sub(1, Ordering::Relaxed);
+            }
+            code
         })
         .await;
 
@@ -800,7 +814,7 @@ pub(crate) mod fake {
         let handler = HostKeyHandler { expected: None, seen: Default::default(), rejection: Default::default() };
         let mut handle = client::connect_stream(ssh_config(0), near, handler).await.unwrap();
         assert!(handle.authenticate_none("root").await.unwrap().success());
-        (SshSession { handle, host_key_fingerprint: String::new() }, seen)
+        (SshSession { handle, host_key_fingerprint: String::new(), unseen_ends: Default::default() }, seen)
     }
 
     pub(crate) fn block_on<T>(test: impl std::future::Future<Output = T>) -> T {

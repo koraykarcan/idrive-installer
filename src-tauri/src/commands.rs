@@ -594,10 +594,16 @@ mod tests {
     }
 
     const GATEWAY: &str = "Cannot reach HSFZ gateway";
+    const HOUR: Duration = Duration::from_secs(60 * 60);
+
+    /// A lost job on an EntryNav2, and a lost command on another unit.
+    const LOST: [fn(Instant) -> OwnWork; 2] = [
+        |until| OwnWork { lost_until: Some(until), ..OwnWork::NONE },
+        |until| OwnWork { lost_command_until: Some(until), ..OwnWork::NONE },
+    ];
 
     #[test]
     fn the_gateway_does_not_reset_a_unit_while_an_own_job_may_run() {
-        let lost_until = |time| OwnWork { lost_until: Some(time), ..OwnWork::NONE };
         for (unit, params) in [
             (UnitFamily::Entrynav2, None),
             (UnitFamily::Entrynav2, at_port(1)),
@@ -611,9 +617,11 @@ mod tests {
                 assert!(Following::start().is_ok());
             });
             assert_eq!(run(OwnWork { jobs: 1, ..OwnWork::NONE }), OWN_JOB_MAY_RUN);
-            assert_eq!(run(lost_until(Instant::now() + Duration::from_secs(60))), OWN_JOB_MAY_RUN);
-            // Later the reset is the way to recover again.
-            assert!(run(lost_until(Instant::now())).starts_with(GATEWAY));
+            for lost in LOST {
+                assert_eq!(run(lost(Instant::now() + HOUR)), OWN_JOB_MAY_RUN);
+                // Later the reset is the way to recover again.
+                assert!(run(lost(Instant::now())).starts_with(GATEWAY));
+            }
         }
     }
 
@@ -647,15 +655,16 @@ mod tests {
     #[test]
     fn an_nbt_or_nbt_evo_is_not_restarted_while_a_lost_script_may_run() {
         for unit in [UnitFamily::Nbt, UnitFamily::Nbtevo] {
-            let lost_until = |time| OwnWork { lost_until: Some(time), ..OwnWork::NONE };
-            let in_a_minute = lost_until(Instant::now() + Duration::from_secs(60));
             let run = |own, reply: fn() -> Vec<Step>| {
                 with_own_work(own, || block_on(async { restart(a_unit(unit, reply).await, unit).await }))
             };
-            assert_eq!(run(in_a_minute, || panic!("restarted")), OWN_JOB_MAY_RUN, "{unit:?}");
-            // Later both ways are open again.
-            let error = run(lost_until(Instant::now()), || done(1, ""));
-            assert!(error.starts_with(GATEWAY), "{unit:?}: {error}");
+            for lost in LOST {
+                let in_an_hour = lost(Instant::now() + HOUR);
+                assert_eq!(run(in_an_hour, || panic!("restarted")), OWN_JOB_MAY_RUN, "{unit:?}");
+                // Later both ways are open again.
+                let error = run(lost(Instant::now()), || done(1, ""));
+                assert!(error.starts_with(GATEWAY), "{unit:?}: {error}");
+            }
         }
     }
 
@@ -681,7 +690,7 @@ mod tests {
                     let result = reboot_unit(params, unit, None, &logger).await.unwrap();
                     assert!(result.message.contains(says), "{}", result.message);
                 });
-                assert!(Following::start().is_err() && Following::steps().is_err(), "{unit:?}: {says}");
+                assert!(Following::start().is_err(), "{unit:?}: {says}");
             });
         }
         let _ = std::fs::remove_dir_all(&dir);
@@ -798,8 +807,11 @@ mod tests {
         let (error, asked) = run(OwnWork { jobs: 1, ..OwnWork::NONE }, "@@end\n");
         assert!(error == OWN_JOB_MAY_RUN && !asked, "{error}");
         // The unit says that a lost job is over: both ways are open.
-        let lost_until = Some(Instant::now() + Duration::from_secs(60));
-        let (error, asked) = run(OwnWork { lost_until, ..OwnWork::NONE }, "@@end\n");
+        let [lost_job, lost_command] = LOST.map(|lost| lost(Instant::now() + HOUR));
+        let (error, asked) = run(lost_job, "@@end\n");
         assert!(error.starts_with(GATEWAY) && asked, "{error}");
+        // It knows nothing about a command on another unit, and the gateway cannot tell them apart.
+        let (error, asked) = run(lost_command, "@@end\n");
+        assert!(error == OWN_JOB_MAY_RUN && asked, "{error}");
     }
 }

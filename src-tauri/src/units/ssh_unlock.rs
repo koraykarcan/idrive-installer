@@ -576,7 +576,7 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(300));
             assert!(Restarting::start().err().unwrap().contains("close its window"));
             // CarPlay can be installed while the window stays open.
-            assert!(crate::units::own_work::Following::steps().is_ok());
+            assert!(crate::units::own_work::may_start_a_job().is_ok());
 
             fs::remove_file(&open).unwrap();
             let closed = std::time::Instant::now();

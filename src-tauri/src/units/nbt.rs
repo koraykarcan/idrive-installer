@@ -4,7 +4,7 @@ use crate::core::logger::Logger;
 use crate::core::ssh::{posix_cksum, SshAuth, SshSession};
 use crate::core::usb::write_verified_file;
 use crate::releases::catalog::UnitFamily;
-use crate::units::own_work::Following;
+use crate::units::own_work::Changing;
 use crate::units::{
     complete_answer, detect_python3, parse_df_avail_kb, probe_ssh_unit, safe_segment,
     OperationResult, SshConnectionParams,
@@ -56,6 +56,9 @@ enum ValidatedNbtPayload {
         runtime_files: Vec<(String, Vec<u8>, bool)>,
     },
 }
+
+/// How long the services take to stop.
+const STOPPING: Duration = Duration::from_secs(if cfg!(test) { 0 } else { 3 });
 
 /// Files in `RT_DIR` that belong to the slots or the user's settings, not to an old package.
 const RT_KEEP: [&str; 3] = ["slot", "vid.dpi", "disabled"];
@@ -408,11 +411,7 @@ fn looks_like_bmw_update_tar(data: &[u8]) -> bool {
     data.len() >= 512 && data.len() <= MAX_USB_BIN_BYTES && data.get(257..262) == Some(b"ustar")
 }
 
-async fn nbt_preflight(
-    session: &SshSession,
-    write: bool,
-    logger: &Logger,
-) -> Result<Vec<String>, String> {
+async fn nbt_preflight(session: &SshSession, logger: &Logger) -> Result<Vec<String>, String> {
     let cmd = "uname -s; uname -r; \
         test -d /var/opt/hmi/data/rw && echo OK_HMI; \
         test -x /opt/mm/bin/NmeCmdLine && echo OK_NME; \
@@ -463,25 +462,26 @@ async fn nbt_preflight(
         warnings.push(msg);
     }
 
-    if write {
-        let probe_file = quote_nbt_path(&format!("{RT_DIR}/.write-test"))?;
-        let rt_q = quote_nbt_path(RT_DIR)?;
-        let plugin_q = quote_nbt_path(PLUGIN_DIR)?;
-        let wr = session
-            .exec(
-                &format!("mkdir -p {rt_q} {plugin_q} && touch {probe_file} && rm -f {probe_file} && echo OK_WRITE"),
-                Duration::from_secs(15),
-            )
-            .await?;
-        if !wr.stdout.contains("OK_WRITE") {
-            return Err(
-                "HMI data directory is not writable (read-only filesystem). Restart the head unit and retry."
-                    .into(),
-            );
-        }
-    }
-
     Ok(warnings)
+}
+
+async fn check_nbt_writable(session: &SshSession) -> Result<(), String> {
+    let probe_file = quote_nbt_path(&format!("{RT_DIR}/.write-test"))?;
+    let rt_q = quote_nbt_path(RT_DIR)?;
+    let plugin_q = quote_nbt_path(PLUGIN_DIR)?;
+    let wr = session
+        .exec(
+            &format!("mkdir -p {rt_q} {plugin_q} && touch {probe_file} && rm -f {probe_file} && echo OK_WRITE"),
+            Duration::from_secs(15),
+        )
+        .await?;
+    if !wr.stdout.contains("OK_WRITE") {
+        return Err(
+            "HMI data directory is not writable (read-only filesystem). Restart the head unit and retry."
+                .into(),
+        );
+    }
+    Ok(())
 }
 
 async fn check_nbt_free_space(session: &SshSession, needed_bytes: u64, logger: &Logger) -> Result<(), String> {
@@ -718,9 +718,9 @@ pub async fn install_nbt(
         format!("Host key: {host_fp}"),
         format!("System: {}", probe.os_info),
     ];
-    let _work = Following::steps()?;
-    let preflight_warnings = nbt_preflight(&session, true, logger).await?;
-    details.extend(preflight_warnings);
+    details.extend(nbt_preflight(&session, logger).await?);
+    let _work = Changing::start(&session)?;
+    check_nbt_writable(&session).await?;
 
     match payload {
         ValidatedNbtPayload::SlotManifest { version, files, staged: true } => {
@@ -1005,7 +1005,7 @@ pub async fn uninstall_nbt(
     }
 
     let by_request = unit_reads_requests(&session).await?;
-    let mut work = Following::steps()?;
+    let _work = Changing::start(&session)?;
     logger.info(LOG_SRC, "Disabling and stopping NBT CarPlay/AA services...");
     if !by_request {
         let _ = session
@@ -1021,7 +1021,7 @@ pub async fn uninstall_nbt(
             Duration::from_secs(15),
         )
         .await;
-    tokio::time::sleep(Duration::from_secs(3)).await;
+    tokio::time::sleep(STOPPING).await;
 
     if by_request {
         session.upload_verified_mode(&format!("{UPDATE_DIR}/request"), b"uninstall\n", Some("644")).await?;
@@ -1046,8 +1046,8 @@ pub async fn uninstall_nbt(
 
     let mut details = vec![format!("Host key: {host_fp}")];
     for dir in [PLUGIN_DIR, RT_DIR, UPDATE_DIR] {
-        let rm = work
-            .exec(&session, &format!("rm -rf '{dir}' 2>/dev/null; test ! -e '{dir}'"), Duration::from_secs(20))
+        let rm = session
+            .exec(&format!("rm -rf '{dir}' 2>/dev/null; test ! -e '{dir}'"), Duration::from_secs(20))
             .await?;
         if rm.exit_code != 0 {
             return Err(format!("Could not remove {dir} from head unit."));
@@ -1210,6 +1210,7 @@ mod tests {
     use super::*;
     use crate::core::ssh::fake::{block_on, connect, done, listen, Step};
     use crate::units::own_work::{own_job_may_run, with_own_work, OwnWork, Restarting, UNIT_RESTARTS};
+    use std::sync::{Arc, Mutex};
     use std::io::{Cursor, Write};
 
     fn make_zip(files: &[(&str, &[u8])]) -> Vec<u8> {
@@ -1280,8 +1281,12 @@ mod tests {
 
     /// A package shaped like valinet/nbt-aacp v2026.12.25: a loader that reads requests, plus SRM files.
     fn valinet_entries() -> Vec<ArchiveEntry> {
+        slot_entries(b"ELF rw/NbtAndroidAutoUpdate/request")
+    }
+
+    fn slot_entries(loader: &[u8]) -> Vec<ArchiveEntry> {
         let files: [(&str, &str, &str, &[u8]); 6] = [
-            ("plugin/libNbtAndroidAuto.so", "/var/opt/hmi/data/rw/Plugins/NbtAndroidAuto/libNbtAndroidAuto.so", "755", b"ELF rw/NbtAndroidAutoUpdate/request"),
+            ("plugin/libNbtAndroidAuto.so", "/var/opt/hmi/data/rw/Plugins/NbtAndroidAuto/libNbtAndroidAuto.so", "755", loader),
             ("plugin/NbtAndroidAuto.manifest", "/var/opt/hmi/data/rw/Plugins/NbtAndroidAuto/NbtAndroidAuto.manifest", "644", b"<m/>"),
             ("rt/wifi-firmware/a.bin", "/var/opt/hmi/data/rw/NbtAndroidAutoRT/wifi-firmware/a.bin", "644", b"fw"),
             ("slot/boot.sh", "{slot}/boot.sh", "755", b"#!/bin/sh\n"),
@@ -1455,7 +1460,7 @@ mod tests {
         let logs = std::env::temp_dir().join(format!("idi-nbt-check-{}", std::process::id()));
         let result = block_on(async {
             let (session, seen) = connect(reply).await;
-            let preflight = nbt_preflight(&session, true, &Logger::new(logs.clone())).await;
+            let preflight = nbt_preflight(&session, &Logger::new(logs.clone())).await;
             let installed = is_nbt_installed(&session).await;
             let commands = seen.commands.lock().unwrap().clone();
             (preflight, installed, commands)
@@ -1555,24 +1560,43 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
     }
 
-    /// Installs or removes a package on a unit that answers the last change with `last`. `may_restart` is
-    /// asked before every command that changes the unit.
+    /// Everything this app does on an NBT: the three kinds of packages, and both ways to remove one.
+    const OPERATIONS: [&str; 5] = ["staged", "slots", "files", "remove", "request removal"];
+
+    /// Runs it on a unit where all goes well, except where `answer` has another answer to command number `n`.
+    /// Returns the commands too.
     fn run_on_unit(
-        install: bool,
-        last: fn() -> Vec<Step>,
-        may_restart: impl Fn(&str) + Send + Sync + 'static,
-    ) -> Result<OperationResult, String> {
+        operation: &'static str,
+        answer: impl Fn(usize, &str) -> Option<Vec<Step>> + Send + Sync + 'static,
+    ) -> (Result<OperationResult, String>, Vec<String>) {
         let dir = std::env::temp_dir().join(format!("idi-nbt-run-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let archive = dir.join("package.zip");
-        let entries = valinet_entries();
+        let mut entries = if operation == "staged" { valinet_entries() } else { slot_entries(b"ELF") };
+        if operation == "files" {
+            entries.retain(|e| e.path.contains("/plugin/") || e.path.ends_with("/boot.sh"));
+        }
         let files: Vec<(&str, &[u8])> = entries.iter().map(|e| (e.path.as_str(), e.data.as_slice())).collect();
         fs::write(&archive, make_zip(&files)).unwrap();
         let logger = Logger::new(dir.join("logs"));
+
+        let request: &[u8] = if operation == "staged" { b"install auto\n" } else { b"uninstall\n" };
+        let sums: HashMap<String, String> = files
+            .into_iter()
+            .chain([("version", b"9.9+CLEAN\n".as_slice()), ("slot", b"a\n"), ("request", request)])
+            .map(|(path, data)| {
+                let name = path.rsplit('/').next().unwrap();
+                (format!("/{name}.tmp'"), format!("{} {} x", posix_cksum(data), data.len()))
+            })
+            .collect();
+        let commands = Arc::new(Mutex::new(Vec::new()));
+        let seen = commands.clone();
         let result = block_on(async {
             let (port, _) = listen(move |command| {
-                if ["touch ", "mkdir ", "rm ", "slay "].iter().any(|change| command.contains(change)) {
-                    may_restart(command);
+                let mut seen = seen.lock().unwrap();
+                seen.push(command.to_string());
+                if let Some(steps) = answer(seen.len() - 1, command) {
+                    return steps;
                 }
                 match command {
                     c if c.starts_with("uname -a") => {
@@ -1581,8 +1605,11 @@ mod tests {
                     c if c.contains("OK_WRITE") => done(0, "OK_WRITE\n"),
                     c if c.starts_with("uname -s") => done(0, &format!("{GOOD_UNIT}OURS\nIDI_ANSWER_END\n")),
                     c if c.starts_with("df ") => done(0, "/dev/x 9000000 0 9000000 0% /var/opt/hmi\n"),
-                    c if c.starts_with("test -f") => done(1, ""),
-                    c if c.contains(&format!("rm -rf '{UPDATE_DIR}'")) => last(),
+                    c if c.starts_with("ls ") => done(0, "boot.sh\nold_tool\n"),
+                    c if c.starts_with("test -f") => done((operation != "request removal") as u32, ""),
+                    c if c.starts_with("cksum ") => {
+                        done(0, sums.iter().find(|(end, _)| c.ends_with(*end)).map_or("", |(_, sum)| sum))
+                    }
                     _ => done(0, ""),
                 }
             })
@@ -1594,42 +1621,73 @@ mod tests {
                 password: String::new(),
                 expected_host_key: None,
             };
-            if install {
-                install_nbt(&params, "nbt_valinet", &archive, &logger).await
-            } else {
+            if operation.contains("remov") {
                 uninstall_nbt(&params, &logger).await
+            } else {
+                install_nbt(&params, "nbt_valinet", &archive, &logger).await
             }
         });
         let _ = fs::remove_dir_all(&dir);
-        result
+        let commands = commands.lock().unwrap().clone();
+        (result, commands)
+    }
+
+    /// The first command that changes the unit.
+    fn first_change(commands: &[String]) -> usize {
+        commands
+            .iter()
+            .position(|c| ["touch ", "mkdir ", "rm ", "slay "].iter().any(|change| c.contains(change)))
+            .unwrap()
     }
 
     #[test]
     fn no_restart_while_this_app_changes_the_unit() {
-        for install in [true, false] {
+        for operation in OPERATIONS {
             with_own_work(OwnWork::NONE, || {
-                let result = run_on_unit(install, || done(1, ""), |command| {
-                    assert!(Restarting::start().is_err(), "{command}");
+                let allowed = Arc::new(Mutex::new(Vec::new()));
+                let seen = allowed.clone();
+                let (result, commands) = run_on_unit(operation, move |_, _| {
+                    seen.lock().unwrap().push(Restarting::start().is_ok());
+                    None
                 });
-                // It came to the last change, so every check above held. Its end was seen.
-                let error = result.unwrap_err();
-                assert!(error.contains(UPDATE_DIR), "{error}");
-                assert!(!own_job_may_run(false) && Restarting::start().is_ok());
+                assert!(result.unwrap().success, "{operation}");
+                let first = first_change(&commands);
+                let expected: Vec<bool> = (0..commands.len()).map(|n| n < first).collect();
+                assert_eq!(*allowed.lock().unwrap(), expected, "{operation}: {commands:#?}");
+                // The restart that activates the package.
+                assert!(!own_job_may_run(false) && Restarting::start().is_ok(), "{operation}");
             });
         }
-        // The link drops while a folder is being removed.
-        with_own_work(OwnWork::NONE, || {
-            run_on_unit(false, || vec![Step::Disconnect], |_| ()).unwrap_err();
-            assert!(own_job_may_run(false));
-        });
+    }
+
+    #[test]
+    fn whatever_goes_on_without_the_link_counts_as_lost() {
+        for operation in OPERATIONS {
+            let (_, commands) = with_own_work(OwnWork::NONE, || run_on_unit(operation, |_, _| None));
+            let first = first_change(&commands);
+            for (n, command) in commands.iter().enumerate() {
+                let lost = |answer: fn() -> Vec<Step>| {
+                    with_own_work(OwnWork::NONE, || {
+                        let _ = run_on_unit(operation, move |at, _| (at == n).then(answer));
+                        own_job_may_run(false)
+                    })
+                };
+                assert_eq!(lost(|| vec![Step::Disconnect]), n >= first, "{operation}: {command}");
+                // It ended, or never began.
+                assert!(!lost(|| done(1, "")), "{operation}: {command}");
+                assert!(!lost(|| vec![Step::Refuse]), "{operation}: {command}");
+            }
+        }
     }
 
     #[test]
     fn nothing_is_changed_while_the_unit_goes_down() {
-        for install in [true, false] {
+        for operation in OPERATIONS {
+            let (_, all) = with_own_work(OwnWork::NONE, || run_on_unit(operation, |_, _| None));
             with_own_work(OwnWork { restarts: 1, ..OwnWork::NONE }, || {
-                let result = run_on_unit(install, || vec![], |command| panic!("{command}"));
+                let (result, commands) = run_on_unit(operation, |_, _| None);
                 assert_eq!(result.unwrap_err(), UNIT_RESTARTS);
+                assert_eq!(commands, all[..first_change(&all)]);
                 assert!(!own_job_may_run(false));
             });
         }

@@ -2,11 +2,11 @@
 //! whatever head unit is connected, also one that does not answer over SSH, and then nobody else can tell
 //! whether something runs there.
 
-use crate::core::ssh::{ExecOutput, SshSession, COMMAND_REFUSED};
+use crate::core::ssh::SshSession;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-/// How long a job without a known end may still run. The messages about a lost connection say the same.
+/// How long a job or command without a known end may still run. The messages about a lost connection say the same.
 pub(crate) const LOST_JOB: Duration = Duration::from_secs(5 * 60);
 /// How long a head unit that took a restart may still be on its way down. Until then it can start a job and
 /// cut it off. The messages about the restart say the same.
@@ -21,8 +21,10 @@ const UNLOCKER_IS_OPEN: &str = "Not restarted: the SSH unlocker that this app op
 pub(crate) struct OwnWork {
     /// Work from the moment before its first change until this app saw its end or lost it.
     pub jobs: usize,
-    /// A lost job may run until then.
+    /// A lost job may run on an EntryNav2 until then.
     pub lost_until: Option<Instant>,
+    /// The same for a command on an NBT or NBT EVO, which cannot be asked.
+    pub lost_command_until: Option<Instant>,
     /// Open windows of the unlocker that writes to the head unit.
     pub unlockers: usize,
     /// Restarts that are being tried.
@@ -32,12 +34,25 @@ pub(crate) struct OwnWork {
 }
 
 impl OwnWork {
-    pub const NONE: Self = Self { jobs: 0, lost_until: None, unlockers: 0, restarts: 0, going_down_until: None };
+    pub const NONE: Self = Self {
+        jobs: 0,
+        lost_until: None,
+        lost_command_until: None,
+        unlockers: 0,
+        restarts: 0,
+        going_down_until: None,
+    };
 
     fn allows_a_job(&self) -> Result<(), String> {
         if self.restarts > 0 || is_ahead(self.going_down_until) {
             return Err(UNIT_RESTARTS.into());
         }
+        Ok(())
+    }
+
+    fn start_a_job(&mut self) -> Result<(), String> {
+        self.allows_a_job()?;
+        self.jobs += 1;
         Ok(())
     }
 }
@@ -57,15 +72,16 @@ pub fn may_start_a_job() -> Result<(), String> {
     own_work().allows_a_job()
 }
 
-/// Whether a job of this app may still change the head unit. `unit_says_no`: the head unit itself has just
-/// said that no job runs there. This settles it for a lost job, but not for one that is only starting.
+/// Whether this app may still change the head unit. `unit_says_no`: an EntryNav2 has just said that no job
+/// runs there. This settles it for a lost job, but not for one that is only starting, and it says nothing
+/// about a command on another unit.
 pub fn own_job_may_run(unit_says_no: bool) -> bool {
     let own = own_work();
-    own.jobs > 0 || (!unit_says_no && is_ahead(own.lost_until))
+    own.jobs > 0 || is_ahead(own.lost_command_until) || (!unit_says_no && is_ahead(own.lost_until))
 }
 
-/// Work from the moment before its first change. If nobody sees the end of what runs on the head unit, it
-/// counts as lost.
+/// A job on an EntryNav2, which goes on by itself: `entrynav2_job.rs`. If nobody sees its end, it counts as
+/// lost.
 pub(crate) struct Following {
     pub ended: bool,
     /// The job that was lost before this one, if the end of this one proves that it is over.
@@ -73,36 +89,13 @@ pub(crate) struct Following {
 }
 
 impl Following {
-    /// A job that goes on by itself: `entrynav2_job.rs`. The head unit runs one at a time, and only from the
-    /// last staging folder, so it settles an earlier one. Refuses while this app restarts the head unit. The
-    /// other way round, see `Restarting::start`.
+    /// The head unit runs one job at a time, and only from the last staging folder, so this one settles an
+    /// earlier one. Refuses while this app restarts the head unit. The other way round, see
+    /// `Restarting::start`.
     pub fn start() -> Result<Self, String> {
         let mut own = own_work();
-        own.allows_a_job()?;
-        own.jobs += 1;
+        own.start_a_job()?;
         Ok(Self { ended: false, settles: own.lost_until })
-    }
-
-    /// Work that this app does command by command. Without the link nothing follows, so only a command that
-    /// `exec` runs can be lost. Nothing on these head units keeps two of them apart: it settles nothing.
-    pub fn steps() -> Result<Self, String> {
-        let mut work = Self::start()?;
-        work.ended = true;
-        work.settles = None;
-        Ok(work)
-    }
-
-    /// Runs a command that takes long and goes on without the link.
-    pub async fn exec(
-        &mut self,
-        session: &SshSession,
-        command: &str,
-        timeout: Duration,
-    ) -> Result<ExecOutput, String> {
-        self.ended = false;
-        let out = session.exec(command, timeout).await;
-        self.ended = !out.as_ref().is_err_and(|e| !e.starts_with(COMMAND_REFUSED));
-        out
     }
 }
 
@@ -114,6 +107,31 @@ impl Drop for Following {
             own.lost_until = Some(Instant::now() + LOST_JOB);
         } else if own.lost_until == self.settles {
             own.lost_until = None;
+        }
+    }
+}
+
+/// Work on an NBT or NBT EVO from the moment before its first change, command by command. The session knows
+/// whether each of them ended, so no change can be forgotten here. Nothing on these units keeps two such
+/// works apart: the end of one says nothing about another.
+pub(crate) struct Changing<'a> {
+    session: &'a SshSession,
+    unseen_before: usize,
+}
+
+impl<'a> Changing<'a> {
+    pub fn start(session: &'a SshSession) -> Result<Self, String> {
+        own_work().start_a_job()?;
+        Ok(Self { session, unseen_before: session.unseen_ends() })
+    }
+}
+
+impl Drop for Changing<'_> {
+    fn drop(&mut self) {
+        let mut own = own_work();
+        own.jobs -= 1;
+        if self.session.unseen_ends() != self.unseen_before {
+            own.lost_command_until = Some(Instant::now() + LOST_JOB);
         }
     }
 }
@@ -215,11 +233,12 @@ mod tests {
             drop(second);
             assert!(may_start());
 
-            let work = Following::steps().unwrap();
+            let session = block_on(async { connect(|_| vec![]).await.0 });
+            let work = Changing::start(&session).unwrap();
             assert!(Restarting::start().is_err());
             drop(work);
             let restart = Restarting::start().unwrap();
-            assert!(Following::steps().is_err() && Unlocker::start().is_err());
+            assert!(Changing::start(&session).is_err() && Unlocker::start().is_err());
             drop(restart);
         });
     }
@@ -264,26 +283,52 @@ mod tests {
 
     #[test]
     fn a_command_whose_end_nobody_saw_counts_as_lost() {
-        let run = |reply: fn() -> Vec<Step>, timeout| {
+        let run = |before: fn() -> Vec<Step>, reply: fn() -> Vec<Step>, timeout| {
             with_own_work(OwnWork::NONE, || {
                 block_on(async {
-                    let (session, _) = connect(move |_| reply()).await;
-                    let mut work = Following::steps().unwrap();
-                    let _ = work.exec(&session, "script", timeout).await;
+                    let (session, _) = connect(move |c| if c == "before" { before() } else { reply() }).await;
+                    let _ = session.exec("before", timeout).await;
+                    let work = Changing::start(&session).unwrap();
+                    let _ = session.exec("change", timeout).await;
+                    // What comes later does not hide it.
+                    let _ = session.exec("change", timeout).await;
+                    drop(work);
                 });
-                (own_job_may_run(false), own_work().jobs)
+                (own_job_may_run(true), own_work().jobs)
             })
         };
-        assert_eq!(run(|| done(0, ""), LONG), (false, 0));
-        assert_eq!(run(|| done(1, ""), LONG), (false, 0));
-        assert_eq!(run(|| vec![Step::Refuse], LONG), (false, 0));
-        assert_eq!(run(|| vec![Step::Eof, Step::Close], LONG), (true, 0));
-        assert_eq!(run(|| vec![Step::Disconnect], LONG), (true, 0));
-        assert_eq!(run(|| vec![], Duration::from_millis(100)), (true, 0));
+        let ended: fn() -> Vec<Step> = || done(0, "");
+        assert_eq!(run(ended, ended, LONG), (false, 0));
+        assert_eq!(run(ended, || done(1, ""), LONG), (false, 0));
+        assert_eq!(run(ended, || vec![Step::Refuse], LONG), (false, 0));
+        assert_eq!(run(ended, || vec![Step::Eof, Step::Close], LONG), (true, 0));
+        assert_eq!(run(ended, || vec![Step::Disconnect], LONG), (true, 0));
+        assert_eq!(run(ended, || vec![], Duration::from_millis(200)), (true, 0));
+        // Before the first change nothing can be lost.
+        assert_eq!(run(|| vec![], ended, Duration::from_millis(200)), (false, 0));
+        assert_eq!(run(|| vec![Step::Disconnect], ended, LONG), (false, 0));
     }
 
     #[test]
-    fn work_that_nobody_waits_for_is_lost_only_during_its_script() {
+    fn an_upload_whose_end_nobody_saw_counts_as_lost() {
+        let run = |reply: fn() -> Vec<Step>| {
+            with_own_work(OwnWork::NONE, || {
+                block_on(async {
+                    let (session, _) = connect(move |_| reply()).await;
+                    let _work = Changing::start(&session).unwrap();
+                    session.upload_verified("/x", b"hello", false).await.unwrap_err();
+                });
+                own_job_may_run(true)
+            })
+        };
+        assert!(run(|| vec![Step::Disconnect]));
+        assert!(run(|| vec![Step::Close]));
+        assert!(!run(|| vec![Step::Err("full".into()), Step::Exit(1), Step::Close]));
+        assert!(!run(|| vec![Step::Refuse]));
+    }
+
+    #[test]
+    fn work_that_nobody_waits_for_is_lost_only_during_a_command() {
         with_own_work(OwnWork::NONE, || {
             block_on(async {
                 let asked = std::sync::Arc::new(tokio::sync::Notify::new());
@@ -294,28 +339,36 @@ mod tests {
                 })
                 .await;
                 let work = async {
-                    let mut work = Following::steps().unwrap();
-                    work.exec(&session, "script", LONG).await
+                    let _work = Changing::start(&session).unwrap();
+                    session.exec("change", LONG).await
                 };
                 tokio::select! {
                     _ = work => panic!("no answer yet"),
                     _ = asked.notified() => {}
                 }
-                assert!(own_job_may_run(false));
+                assert!(own_job_may_run(true));
             });
         });
         with_own_work(OwnWork::NONE, || {
-            drop(Following::steps().unwrap());
+            let session = block_on(async { connect(|_| vec![]).await.0 });
+            drop(Changing::start(&session).unwrap());
             assert!(!own_job_may_run(false));
         });
     }
 
     #[test]
-    fn work_in_steps_does_not_settle_a_lost_job() {
-        let lost = OwnWork { lost_until: Some(Instant::now() + LONG), ..OwnWork::NONE };
-        with_own_work(lost, || {
-            drop(Following::steps().unwrap());
-            assert!(own_job_may_run(false));
+    fn a_lost_job_and_a_lost_command_do_not_settle_each_other() {
+        let in_an_hour = Some(Instant::now() + LONG * 60);
+        let session = block_on(async { connect(|_| vec![]).await.0 });
+        with_own_work(OwnWork { lost_until: in_an_hour, ..OwnWork::NONE }, || {
+            drop(Changing::start(&session).unwrap());
+            assert!(own_job_may_run(false) && !own_job_may_run(true));
+        });
+        with_own_work(OwnWork { lost_command_until: in_an_hour, ..OwnWork::NONE }, || {
+            drop(Changing::start(&session).unwrap());
+            Following::start().unwrap().ended = true;
+            // Also when the EntryNav2 says that no job runs.
+            assert!(own_job_may_run(true));
         });
     }
 }

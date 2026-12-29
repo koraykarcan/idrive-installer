@@ -13,7 +13,7 @@ const NO_TOOL: &str = "IDI_NO_TOOL";
 /// Printed on EntryNav2 when `systemctl reboot` itself took the restart.
 const ACCEPTED: &str = "IDI_ACCEPTED";
 /// A unit that goes down can answer for some more seconds.
-const PROBE_PAUSE: Duration = Duration::from_secs(5);
+const PROBE_PAUSE: Duration = Duration::from_secs(if cfg!(test) { 0 } else { 5 });
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum SshRestart {

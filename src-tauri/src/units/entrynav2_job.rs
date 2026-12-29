@@ -456,14 +456,15 @@ mod tests {
         assert!(result.unwrap_err().contains("not known whether") && after);
     }
 
-    fn in_a_minute() -> Option<Instant> {
-        Some(Instant::now() + Duration::from_secs(60))
+    /// Tests wait for each other before they look at it.
+    fn in_an_hour() -> Option<Instant> {
+        Some(Instant::now() + Duration::from_secs(60 * 60))
     }
 
     #[test]
     fn no_job_starts_while_this_app_restarts_the_unit() {
         let restarts = OwnWork { restarts: 1, ..OwnWork::NONE };
-        let goes_down = OwnWork { going_down_until: in_a_minute(), ..OwnWork::NONE };
+        let goes_down = OwnWork { going_down_until: in_an_hour(), ..OwnWork::NONE };
         for own in [restarts, goes_down] {
             // The restart came after the staging folder was made: the folder goes, and no job counts as lost.
             let (result, _, may_run, seen) = run_while(own, || done(0, "@@started\n"), "@@job ended 0 installed\n");
@@ -506,9 +507,12 @@ mod tests {
             assert!(!own_job_may_run(false));
         });
         // One that never ran settles nothing.
-        let lost = OwnWork { lost_until: in_a_minute(), ..OwnWork::NONE };
+        let lost = OwnWork { lost_until: in_an_hour(), ..OwnWork::NONE };
         assert!(run_while(lost, || done(1, "@@failed\n"), "").2);
         assert!(!run_while(lost, || done(0, "@@started\n"), "@@job ended 0 installed\n").2);
+        // Nor does it say anything about a command on another unit.
+        let elsewhere = OwnWork { lost_command_until: in_an_hour(), ..OwnWork::NONE };
+        assert!(run_while(elsewhere, || done(0, "@@started\n"), "@@job ended 0 installed\n").2);
     }
 
     #[test]
