@@ -267,3 +267,35 @@ test("every link of the about page leads to the project and may be opened", asyn
     window.__TAURI_INTERNALS__.invoke = invoke;
   }
 });
+
+test("the errors of an app update are shown in the language of the app", async () => {
+  const about = await vite.ssrLoadModule("/src/views/aboutView.ts");
+  const invoke = window.__TAURI_INTERNALS__.invoke;
+  let error;
+  window.__TAURI_INTERNALS__.invoke = async () => Promise.reject(error);
+  setLang("tr");
+  try {
+    for (const [change, english, shown] of [
+      [{}, "GitHub answered HTTP 502 Bad Gateway to the update check.", /\(GitHub güncelleme denetimine yanıt vermedi/],
+      [{ update: { version: "9.9.9" } }, "Update failed: Authentication failed or was cancelled", /^Güncelleme kurulmadı: yönetici izni/],
+      [{ installedReadyToRelaunch: true }, "process.restart not allowed", /^Uygulama yeniden başlatılamadı\. .*\(process\.restart not allowed\)$/],
+    ]) {
+      error = english;
+      const page = new FakeElement("div");
+      const state = { ...about.createAboutViewState(), ...change };
+      const render = () => {
+        page.replaceChildren();
+        about.renderAboutView(page, null, state, render);
+      };
+      render();
+      const actions = page.all().find((e) => e.className === "btn-row");
+      actions.children.at(-1).dispatchEvent(new Event("click"));
+      await new Promise((done) => setTimeout(done, 10));
+      const banner = page.all().find((e) => e.className === "banner banner-warn");
+      assert.match(banner.textContent, shown, english);
+    }
+  } finally {
+    window.__TAURI_INTERNALS__.invoke = invoke;
+    setLang("en");
+  }
+});

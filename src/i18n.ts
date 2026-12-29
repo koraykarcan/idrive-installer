@@ -333,6 +333,7 @@ const translations = {
     updaterInstalling: "Güncelleme indiriliyor ve kuruluyor...",
     updaterRelaunchBtn: "Uygulamayı Yeniden Başlat",
     updaterReadyRelaunch: "Güncelleme kuruldu. Değişikliklerin geçerli olması için yeniden başlatın.",
+    updaterRelaunchFailed: "Uygulama yeniden başlatılamadı. Kapatıp kendiniz açın.",
     updaterUnavailable: "Güncelleme denetlenemedi (çevrimdışı veya imzasız geliştirme derlemesi olabilir).",
 
     creditsTitle: "Üçüncü Taraf Katkıda Bulunanlar & Bildirimler",
@@ -670,6 +671,7 @@ const translations = {
     updaterInstalling: "Downloading and installing update...",
     updaterRelaunchBtn: "Restart Application",
     updaterReadyRelaunch: "Update installed. Restart the application to apply changes.",
+    updaterRelaunchFailed: "The app could not restart. Close it and open it again.",
     updaterUnavailable: "Could not check for updates (you may be offline or running an unsigned dev build).",
 
     creditsTitle: "Third-Party Credits & Notices",

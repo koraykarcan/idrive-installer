@@ -246,7 +246,7 @@ export function renderAboutView(
         await installAppUpdate();
         state.installedReadyToRelaunch = true;
       } catch (err) {
-        state.error = formatError(err);
+        state.error = backendText(formatError(err));
       } finally {
         state.installing = false;
         rerender();
@@ -265,7 +265,7 @@ export function renderAboutView(
       try {
         await relaunchApp();
       } catch (err) {
-        state.error = formatError(err);
+        state.error = `${t("updaterRelaunchFailed")} (${backendText(formatError(err))})`;
         rerender();
       }
     });

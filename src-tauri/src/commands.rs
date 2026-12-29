@@ -612,9 +612,9 @@ pub async fn check_app_update_cmd(
     let update = app
         .updater_builder()
         .endpoints(vec![endpoint])
-        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("Update check failed: {e}"))?
         .build()
-        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("Update check failed: {e}"))?
         .check()
         .await
         .map_err(|e| format!("Update check failed: {e}"))?;
