@@ -113,7 +113,13 @@ fn connect_from(adapter: Option<&Adapter>, addr: &SocketAddr, timeout: Duration)
     Ok(s.into())
 }
 
-/// The adapter on which an address answered last. It only matters for computers with two or more.
+/// How long the other adapters may take when one has refused. A head unit on the cable answers at once, and an
+/// adapter without one would hold every "SSH is closed" for the whole time of a connection.
+const AFTER_A_REFUSAL: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 3000 });
+
+/// The adapter on which an address proved to be the car: the gateway with its answer, a head unit with a
+/// connection. A refusal proves nothing, because a router or a VPN on another adapter refuses too. It only
+/// matters for computers with two or more adapters.
 #[derive(Default)]
 struct Routes(Mutex<Option<HashMap<Ipv4Addr, Adapter>>>);
 
@@ -133,8 +139,16 @@ impl Routes {
         };
     }
 
-    /// Runs `connect` with the adapter on which `ip` answered. If that is not known, all are tried at the same
-    /// time and the first connection counts.
+    /// What the search has seen at an address. Nothing there can replace the adapter on which the gateway gave
+    /// its answer. After a refusal, the next connection looks on all adapters.
+    fn learn(&self, ip: Ipv4Addr, source: &str, adapter: Option<Adapter>, answer: PortState) {
+        if source != GATEWAY && answer != PortState::NoAnswer && is_link_local(ip) {
+            self.set(ip, adapter.filter(|_| answer != PortState::Refused));
+        }
+    }
+
+    /// Runs `connect` with the adapter on which `ip` proved itself. If that is not known, or if `ip` refuses
+    /// there, all are tried at the same time and the first connection counts.
     fn connect<T: Send + 'static>(
         &self,
         ip: Ipv4Addr,
@@ -146,11 +160,15 @@ impl Routes {
         }
         if let Some(known) = self.get(ip).filter(|known| adapters.contains(known)) {
             let result = connect(Some(&known));
-            // The cable may be on another adapter now: the next attempt looks again.
-            if result.as_ref().is_err_and(|e| e.kind() != ErrorKind::ConnectionRefused) {
-                self.set(ip, None);
+            if result.is_ok() {
+                return result;
             }
-            return result;
+            // The cable may be on another adapter now. A refusal leaves time to look there at once, and
+            // otherwise the next attempt does it.
+            self.set(ip, None);
+            if result.as_ref().is_err_and(|e| e.kind() != ErrorKind::ConnectionRefused) {
+                return result;
+            }
         }
         let (answers, first) = mpsc::channel();
         let connect = Arc::new(connect);
@@ -164,18 +182,27 @@ impl Routes {
         }
         drop(answers);
         let mut why = Error::from(ErrorKind::TimedOut);
-        for (adapter, result) in first {
-            match result {
-                Ok(link) => {
+        let mut refused_at = None;
+        loop {
+            let next = match refused_at {
+                None => first.recv().ok(),
+                Some(at) => first.recv_timeout(AFTER_A_REFUSAL.saturating_sub(Instant::elapsed(&at))).ok(),
+            };
+            match next {
+                Some((adapter, Ok(link))) => {
                     self.set(ip, Some(adapter));
                     return Ok(link);
                 }
                 // A refusal says more than no answer.
-                Err(e) if why.kind() != ErrorKind::ConnectionRefused => why = e,
-                Err(_) => {}
+                Some((_, Err(e))) if e.kind() == ErrorKind::ConnectionRefused => {
+                    refused_at.get_or_insert_with(Instant::now);
+                    why = e;
+                }
+                Some((_, Err(e))) if refused_at.is_none() => why = e,
+                Some(_) => {}
+                None => return Err(why),
             }
         }
-        Err(why)
     }
 }
 
@@ -652,9 +679,7 @@ pub fn discover_head_units() -> Discovery {
     let mut units = Vec::new();
     for ((ip, source), (adapter, ports)) in candidates.into_iter().zip(seen) {
         let answer = best(&ports);
-        if answer != PortState::NoAnswer && is_link_local(ip) {
-            ROUTES.set(ip, adapter);
-        }
+        ROUTES.learn(ip, source, adapter, answer);
         let counts = answer == PortState::Ssh || (answer != PortState::NoAnswer && !cable.is_empty());
         if counts || source == GATEWAY {
             units.push(DiscoveredUnit {
@@ -888,20 +913,72 @@ mod tests {
         assert_eq!(routes.connect(UNIT, cable.clone(), car).unwrap(), 2);
         assert_eq!(routes.get(UNIT), Some(adapter(2)));
 
-        // From then on only that one is asked.
+        // From then on only that one is asked, until it does not answer any more.
         let asked = Arc::new(Mutex::new(Vec::new()));
-        let log = asked.clone();
-        let refuses = move |adapter: Option<&Adapter>| -> IoResult<()> {
-            log.lock().unwrap().push(adapter.unwrap().ip.octets()[3]);
+        for (answers, route) in [(true, Some(adapter(2))), (false, None)] {
+            let log = asked.clone();
+            let car = move |adapter: Option<&Adapter>| {
+                log.lock().unwrap().push(adapter.unwrap().ip.octets()[3]);
+                answers.then_some(()).ok_or(ErrorKind::TimedOut.into())
+            };
+            assert_eq!(routes.connect(UNIT, cable.clone(), car).is_ok(), answers);
+            assert_eq!(std::mem::take(&mut *asked.lock().unwrap()), [2]);
+            assert_eq!(routes.get(UNIT), route);
+        }
+    }
+
+    /// The cable was on adapter 2. Something on that one refuses now, and the unit is on adapter 1.
+    #[test]
+    fn a_refusal_does_not_hold_the_app_on_the_wrong_adapter() {
+        let routes = Routes::default();
+        routes.set(UNIT, Some(adapter(2)));
+        let car = |adapter: Option<&Adapter>| match adapter.unwrap().ip.octets()[3] {
+            1 => Ok(1),
+            _ => Err(ErrorKind::ConnectionRefused.into()),
+        };
+        assert_eq!(routes.connect(UNIT, vec![adapter(1), adapter(2)], car).unwrap(), 1);
+        assert_eq!(routes.get(UNIT), Some(adapter(1)));
+
+        // Nothing else answers. The user learns that soon, and the next attempt looks everywhere again.
+        let refuses = |adapter: Option<&Adapter>| -> IoResult<()> {
+            if adapter.unwrap().ip.octets()[3] == 2 {
+                std::thread::sleep(Duration::from_secs(5));
+                return Err(ErrorKind::TimedOut.into());
+            }
             Err(ErrorKind::ConnectionRefused.into())
         };
-        assert!(routes.connect(UNIT, cable.clone(), refuses).is_err());
-        assert_eq!(*asked.lock().unwrap(), [2]);
-        // It answered, so it stays the right one. Without an answer the next attempt looks again.
-        assert_eq!(routes.get(UNIT), Some(adapter(2)));
-        let silent = |_: Option<&Adapter>| -> IoResult<()> { Err(ErrorKind::TimedOut.into()) };
-        assert!(routes.connect(UNIT, cable, silent).is_err());
+        let start = Instant::now();
+        let error = routes.connect(UNIT, vec![adapter(1), adapter(2)], refuses).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::ConnectionRefused);
+        assert!(start.elapsed() < Duration::from_secs(4), "{:?}", start.elapsed());
         assert_eq!(routes.get(UNIT), None);
+    }
+
+    #[test]
+    fn the_search_learns_an_adapter_only_from_a_real_answer() {
+        use PortState::*;
+        let gateway = Ipv4Addr::new(169, 254, 30, 1);
+        let routes = Routes::default();
+        // The gateway answered on adapter 2. Its SSH ports are closed or silent there, and something on
+        // adapter 1 refuses, or takes every connection.
+        routes.set(gateway, Some(adapter(2)));
+        for answer in [NoAnswer, Refused, NotSsh, Ssh] {
+            routes.learn(gateway, GATEWAY, Some(adapter(1)), answer);
+            assert_eq!(routes.get(gateway), Some(adapter(2)), "{answer:?}");
+        }
+        // Any other address: what was known before, and what is known after the search.
+        for before in [None, Some(adapter(2))] {
+            for (answer, after) in
+                [(NoAnswer, before.clone()), (Refused, None), (NotSsh, Some(adapter(1))), (Ssh, Some(adapter(1)))]
+            {
+                routes.set(UNIT, before.clone());
+                routes.learn(UNIT, "Default ENET", Some(adapter(1)), answer);
+                assert_eq!(routes.get(UNIT), after, "{answer:?}");
+            }
+        }
+        let outside = Ipv4Addr::new(192, 168, 1, 20);
+        routes.learn(outside, "ARP Neighbor", Some(adapter(1)), Ssh);
+        assert_eq!(routes.get(outside), None);
     }
 
     #[test]
