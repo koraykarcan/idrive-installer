@@ -848,7 +848,7 @@ mod tests {
         let sockets = [("wifi", first), ("cable", second)];
         std::thread::spawn(move || {
             let device = UdpSocket::bind("127.0.0.1:0").unwrap();
-            device.send_to(b"hello", first_addr).unwrap();
+            device.send_to(b"HTTP/1.1 200 OK", first_addr).unwrap();
             device.send_to(&identification(&[]), second_addr).unwrap();
             std::thread::sleep(Duration::from_millis(200));
             device.send_to(&identification(CAR), second_addr).unwrap();
@@ -861,7 +861,7 @@ mod tests {
     fn wrong_answers_do_not_make_a_gateway() {
         let (socket, addr) = listening();
         let device = UdpSocket::bind("127.0.0.1:0").unwrap();
-        device.send_to(b"hello", addr).unwrap();
+        device.send_to(b"HTTP/1.1 200 OK", addr).unwrap();
         // This computer can hear itself.
         device.send_to(&identification(CAR), addr).unwrap();
         let start = Instant::now();
