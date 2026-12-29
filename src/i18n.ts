@@ -264,7 +264,8 @@ const translations = {
 
     // Logs View
     logsTitle: "Oturum Kayıtları",
-    logsDesc: "Uygulamanın tüm ağ, USB, SSH ve paket doğrulama kayıtları.",
+    logsDesc:
+      "Uygulamanın tüm ağ, USB, SSH ve paket doğrulama kayıtları. Kaydederken uygulama tanıdığı kişisel verileri siler. Paylaşmadan önce dosyaya yine de bakın.",
     logsFilterAll: "Tümü",
     logsSearchPlaceholder: "Kayıtlarda ara...",
     logsClearBtn: "Temizle",
@@ -563,7 +564,8 @@ const translations = {
 
     // Logs View
     logsTitle: "Session Logs",
-    logsDesc: "All network, USB, SSH, and package verification logs for this session.",
+    logsDesc:
+      "All network, USB, SSH, and package verification logs for this session. Saving removes the personal data that the app knows. Still look through the file before you share it.",
     logsFilterAll: "All",
     logsSearchPlaceholder: "Search logs...",
     logsClearBtn: "Clear",

@@ -44,6 +44,8 @@ const cases = [
   ["Could not read the head unit's CarPlay library (Timed out downloading /opt/x.so). Nothing was written.", "Ünitenin CarPlay kütüphanesi okunamadı (Timed out downloading /opt/x.so). Hiçbir şey yazılmadı."],
   ["Unexpected NBT EVO board 'hu-x' (HMI folder found). Nothing was written.", "Beklenmeyen NBT EVO kartı: hu-x."],
   ["Could not locate iDrive 5/6 HMI folder on QNX node 'hu'. Nothing was written.", "Ünitede iDrive 5/6 klasörü bulunamadı (hu)."],
+  ["Refused saving logs through symlink: /x/a.log", "Kaydedilmedi: seçilen dosya başka bir yere giden bir kısayol (/x/a.log)."],
+  ["Failed to save logs to C:\\x\\a.log: Access is denied. (os error 5)", "Kayıtlar kaydedilemedi (C:\\x\\a.log): Access is denied."],
 ];
 
 test("restart and SSH messages are shown in Turkish", () => {

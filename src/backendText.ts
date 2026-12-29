@@ -126,6 +126,8 @@ export const TURKISH: ReadonlyArray<[RegExp, string]> = [
   [/^This CarPlay release does not show that it keeps the certificate files.*$/s, "Bu CarPlay sürümünün araçtaki sertifika dosyalarını ve ayarları koruduğu anlaşılamadı. Başka bir sürüm seçin veya sertifika dosyalarınızla kurulum belleği hazırlayın. Belleğe hiçbir şey yazılmadı."],
   [/^Only CIC CarPlay can be updated without certificate files\..*$/s, "Sertifika dosyası olmadan yalnızca CIC CarPlay güncellenebilir. Belleğe hiçbir şey yazılmadı."],
   [/^Cannot take the old file (.+) off the stick: (.*)\. Delete it by hand and try again\.$/s, "Bellekteki eski dosya ($1) kaldırılamadı: $2. Dosyayı elle silip tekrar deneyin."],
+  [/^Refused saving logs through symlink: (.*)$/s, "Kaydedilmedi: seçilen dosya başka bir yere giden bir kısayol ($1). Başka bir ad veya klasör seçin."],
+  [/^Failed to save logs to (.+?): (.*)$/s, "Kayıtlar kaydedilemedi ($1): $2"],
   [/^Found (\d+) log\/text file\(s\).*$/s, "USB bellekte $1 günlük dosyası bulundu. İçerikleri aşağıda."],
   [/^No CIC install logs found.*$/s, "Bu bellekte henüz CIC kurulum kaydı yok. CIC tamamen açıldıktan sonra belleği araca takın ve kendiliğinden yeniden başlamasını bekleyin."],
   [/^Note: CICVER dump folder detected.*$/s, "Not: Bellekte CICVER klasörü var. fs0.img dosyasını kimseyle paylaşmayın, aracınıza özel bilgiler içerir."],

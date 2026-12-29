@@ -69,6 +69,16 @@ Changes:
 
 `unstage.sh` and the scripts in `tests/` belong to `idrive-installer`.
 
+## Redaction Rules
+
+`src-tauri/src/core/privacy.rs` takes personal data out of the logs that a user saves to share. Some of
+its patterns, and the idea to learn the names of phones from the logs first, come from
+`desktop/internal/unit/redact.go` of
+[`oguzkarcan/EntryNav2-CarPlay`](https://github.com/oguzkarcan/EntryNav2-CarPlay) (© Oğuz Karcan, GPL-3.0),
+changed in December 2026. The list of the kinds of data follows
+[`valinet/nbt-aacp`](https://github.com/valinet/nbt-aacp) and
+[`kdrcoding/bmw-headunit-carplay`](https://github.com/kdrcoding/bmw-headunit-carplay); no code of them is in it.
+
 ## External SSH Unlock Tools (Downloaded on Demand, Not Bundled)
 
 - **Bavarian SSH Client**: <https://ssh.bavarian-aa.uk/> (Freeware, non-commercial; opens temporary SSH on NBT EVO until reboot).

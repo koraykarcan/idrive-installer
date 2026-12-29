@@ -2205,6 +2205,7 @@ dependencies = [
  "if-addrs",
  "lzma-rust2",
  "md5",
+ "regex",
  "reqwest 0.12.28",
  "russh",
  "semver",

@@ -1,4 +1,5 @@
 use crate::core::logger::{LogEntry, Logger};
+use crate::core::privacy::{write_shared_file, Redactor};
 use crate::core::net::{discover_head_units, discover_gateway_udp, gateway_reboot_hu, DiscoveredUnit};
 use crate::core::ssh::{SshAuth, SshSession};
 use crate::core::usb::{eject_drive, list_removable_drives, validate_removable_mount, UsbDrive};
@@ -77,15 +78,16 @@ pub fn clear_logs(state: State<'_, AppState>) {
 
 #[tauri::command]
 pub fn save_logs_to_file(path: String, state: State<'_, AppState>) -> Result<String, String> {
-    let p = std::path::Path::new(&path);
-    if let Ok(meta) = std::fs::symlink_metadata(p) {
-        if meta.file_type().is_symlink() {
-            return Err(format!("Refused saving logs through symlink: {path}"));
-        }
-    }
-    let text = state.logger.export_text();
-    std::fs::write(p, text).map_err(|e| format!("Failed to save logs to {path}: {e}"))?;
-    state.logger.info("logs", format!("Saved session logs to {path}"));
+    save_session_log(path, &state.logger)
+}
+
+/// Users attach this file to public reports, so it goes out without personal data.
+fn save_session_log(path: String, logger: &Logger) -> Result<String, String> {
+    let text = logger.export_text();
+    let mut redactor = Redactor::new();
+    redactor.learn(&text);
+    write_shared_file(std::path::Path::new(&path), redactor.clean(&text).as_bytes())?;
+    logger.info("logs", format!("Saved session logs to {path}"));
     Ok(path)
 }
 
@@ -595,6 +597,36 @@ mod tests {
             assert_eq!(result.unwrap_err(), "CIC HIGH has no SSH.");
         }
         assert!(logger.snapshot().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_saved_session_log_holds_no_personal_data() {
+        let dir = std::env::temp_dir().join(format!("idi-save-log-{}", std::process::id()));
+        let logger = Logger::new(dir.clone());
+        logger.info("cic", "Found VIN WBA1C31000V123456, phone name=\"Kermit\"");
+        logger.warn("cic", "Kermit is gone, 12:34:56:ab:cd:ef too");
+        let path = dir.join("saved.log");
+        std::fs::write(&path, "an older and much longer file ".repeat(100)).unwrap();
+        save_session_log(path.to_string_lossy().into_owned(), &logger).unwrap();
+        let saved = std::fs::read_to_string(&path).unwrap();
+        for private in ["123456", "Kermit", "ab:cd"] {
+            assert!(!saved.contains(private), "{private} is in {saved}");
+        }
+        assert!(saved.contains("[WARN] [cic] <name> is gone, <address removed> too\n"), "{saved}");
+        assert_eq!(saved.lines().count(), 2);
+
+        assert!(save_session_log(dir.join("missing/saved.log").to_string_lossy().into_owned(), &logger)
+            .unwrap_err()
+            .starts_with("Failed to save logs to "));
+        #[cfg(unix)]
+        {
+            let link = dir.join("link.log");
+            std::os::unix::fs::symlink(&path, &link).unwrap();
+            let refused = save_session_log(link.to_string_lossy().into_owned(), &logger).unwrap_err();
+            assert!(refused.starts_with("Refused saving logs through symlink: "), "{refused}");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), saved);
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
