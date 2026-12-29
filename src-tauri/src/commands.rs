@@ -427,7 +427,7 @@ async fn reboot_unit(
             .await
             .map_err(|e| e.to_string())?
             .map(IpAddr::V4)
-            .ok_or_else(|| "No HSFZ gateway found. Hold the head unit power button for ~30 seconds to restart manually.".to_string())?,
+            .ok_or_else(|| "No HSFZ gateway found. Hold the head unit power button for ~30 seconds to restart manually. If the button does nothing, lock the car, keep the key away for 10 to 30 minutes, then switch the ignition on.".to_string())?,
     };
     tokio::task::spawn_blocking(move || restarting.over_gateway(|| gateway_reboot_hu(gw)))
         .await

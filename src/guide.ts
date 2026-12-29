@@ -210,8 +210,12 @@ export const GUIDES: Record<UnitFamily, UnitGuide> = {
   nbt: {
     need: [
       [
-        "Araçta REMOTE_HMI ve TERMINAL_UI kodlaması açık olmalı. Kapalıysa kurulan paket ekranda görünmez. Bunu kodlama bilen biri E-Sys ile açabilir.",
-        "REMOTE_HMI and TERMINAL_UI must be active in the car's coding. Without them the installed package does not show up. Someone who codes BMWs can turn them on with E-Sys.",
+        "Araçta REMOTE_HMI kodlaması açık olmalı. Kapalıysa kurulan paket ekranda görünmez. Bunu kodlama bilen biri E-Sys ile açabilir. Önce eski kodlamayı yedekletin.",
+        "REMOTE_HMI must be active in the car's coding. Without it the installed package does not show up. Someone who codes BMWs can turn it on with E-Sys. Have the old coding saved first.",
+      ],
+      [
+        "TERMINAL_UI her ünitede yoktur ve araç sahiplerine göre CarPlay onsuz da çalışıyor. Varsa olduğu gibi bırakın. Kodlama programı kabul etmiyorsa asla zorlamayın: bazı araçlarda ekran karardı ve eski kodlamayı geri yüklemek gerekti.",
+        "Not every unit has TERMINAL_UI, and owners report that CarPlay works without it. If the unit has it, leave it as it is. If the coding tool refuses it, never force it: in some cars the screen went black and the old coding had to be restored.",
       ],
       [
         "USB yolu için: içi boş, FAT32 bir USB bellek. SSH gerekmez, ama bu yol yeni ve az araçta denendi.",
@@ -311,8 +315,8 @@ export const GUIDES: Record<UnitFamily, UnitGuide> = {
       {
         problem: ["Müzik sesi gelmiyor", "No music"],
         answer: [
-          "Ses > Playback method ayarını Legacy (F6) yapıp üniteyi yeniden başlatın. 2012 yazılımlı NBT'lerde müzik henüz çalışmıyor.",
-          "Set Sound > Playback method to Legacy (F6) and restart the head unit. On an NBT with 2012 software, music does not work yet.",
+          "BACK düğmesini basılı tutun, OPTION > Settings > Sound > Playback method ayarını F3'ten Legacy (F6) seçeneğine alıp üniteyi yeniden başlatın. Bu bazı araç sahiplerinde işe yaradı. Bazı eski yazılımlarda yaramıyor, 2012 yazılımlı NBT'lerde müzik henüz çalışmıyor.",
+          "Hold BACK, change OPTION > Settings > Sound > Playback method from F3 to Legacy (F6) and restart the head unit. This helped some owners. It does not help on some older software, and on an NBT with 2012 software music does not work yet.",
         ],
       },
       {
@@ -325,15 +329,50 @@ export const GUIDES: Record<UnitFamily, UnitGuide> = {
       {
         problem: ["Menüde yok, BACK düğmesi bir şey açmıyor", "Nothing in the menu, and BACK opens nothing"],
         answer: [
-          "REMOTE_HMI ve TERMINAL_UI kodlamasını kontrol ettirin, üniteyi yeniden başlatın, olmazsa yeniden kurun.",
-          "Have the REMOTE_HMI and TERMINAL_UI coding checked, restart the head unit, and install again if that does not help.",
+          "REMOTE_HMI kodlamasını kontrol ettirin, üniteyi yeniden başlatın, olmazsa yeniden kurun. TERMINAL_UI'yi zorla açtırmayın.",
+          "Have the REMOTE_HMI coding checked, restart the head unit, and install again if that does not help. Do not have TERMINAL_UI forced on.",
+        ],
+      },
+      {
+        problem: ["Güncellemeden sonra telefon bağlanmıyor", "The phone does not connect after an update"],
+        answer: [
+          "Yeni valinet sürümleri yalnızca seçtiğiniz telefonları kullanır. Telefonu takın, BACK düğmesini basılı tutun, OPTION > Settings > Connections altında Wired veya Wireless bölümünde telefonu bir kez işaretleyin.",
+          "Newer valinet releases only use phones you have ticked. Plug the phone in, hold BACK, and tick it once under OPTION > Settings > Connections, in Wired or Wireless.",
         ],
       },
       {
         problem: ["CarPlay sürekli kopuyor", "CarPlay keeps dropping"],
         answer: [
-          "Neredeyse her zaman kablodandır. Kısa ve sağlam bir kabloyu araya başka bir şey koymadan takın.",
-          "It is nearly always the cable. Use a short, good one, straight into the car's USB port.",
+          "Çoğu zaman kablodandır. iPhone'u güncelleyin. Orijinal veya başka bir veri kablosu deneyin: olabildiğince kısa, araya hub veya uzatma koymadan. Sürerse OPTION > Settings > Connections > Wired altında \"Limit supplied power for connected device\" seçeneğini işaretleyip telefonu yeniden takın. Bunlar araç sahiplerinin işine yarayanlardır.",
+          "It is mostly the cable. Update the iPhone. Try the original or another data cable: as short as possible, with no hub or extension. If it goes on, tick \"Limit supplied power for connected device\" under OPTION > Settings > Connections > Wired and plug the phone in again. These are the things that helped owners.",
+        ],
+      },
+      {
+        problem: ["Yan veya üst görüş kamerası üniteyi yeniden başlatıyor", "The side view or top view camera restarts the head unit"],
+        answer: [
+          "Araç sahipleri bunu eski paket sürümlerinde bildirdi. Paketi güncelleyin ve kamerayı önce park halindeyken deneyin. Sorun sürerse CarPlay kuruluyken yan görüş düğmesini kullanmayın veya paketi kaldırın.",
+          "Owners reported this with older package releases. Update the package and try the camera while parked first. If it still happens, do not use the side view button while CarPlay is installed, or remove the package.",
+        ],
+      },
+      {
+        problem: ["Kablosuz için hangi USB Wi-Fi adaptörü?", "Which USB Wi-Fi stick works for wireless?"],
+        answer: [
+          "valinet'in belgelerinde şunlar var: TP-Link Archer T3U, T3U Nano, T2U Nano, T2U v3, T2U Plus ve Mercusys MA30N. Archer T2U ve T3U Plus listede yok, adları benzese de içleri farklı.",
+          "valinet's documentation lists these: TP-Link Archer T3U, T3U Nano, T2U Nano, T2U v3, T2U Plus and Mercusys MA30N. The Archer T2U and T3U Plus are not on the list: the names are similar, but the chip is another one.",
+        ],
+      },
+      {
+        problem: ["NBT_SSH.BIN belleği SSH'yi açmadı", "The NBT_SSH.BIN stick did not open SSH"],
+        answer: [
+          "Bellek takılı ve kontak açıkken 10 dakika bekleyin. Sonra belleği çıkarmadan üniteyi yeniden başlatın, 2 dakika sonra 31 numaralı portu deneyin. Bir araç sahibinde 30 dakika beklemek gerekmiş. Araç sahiplerine göre bazı NBT yazılımları bu belleği kabul etmiyor.",
+          "Leave the stick in for 10 minutes with the ignition on. Then restart the head unit with the stick still in, and try port 31 after 2 minutes. One owner had to wait 30 minutes. Owners report that some NBT software does not take this stick.",
+        ],
+      },
+      {
+        problem: ["Güç düğmesi üniteyi yeniden başlatmıyor", "The power button does not restart the head unit"],
+        answer: [
+          "Bazı araçlarda bu düğme işe yaramıyor. Arabayı kilitleyin, anahtarı 10 ile 30 dakika uzakta tutun, sonra kontağı açın.",
+          "In some cars this button does nothing. Lock the car, keep the key away for 10 to 30 minutes, then switch the ignition on.",
         ],
       },
       {

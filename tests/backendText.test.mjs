@@ -26,6 +26,18 @@ const HOST_KEY_MISMATCH =
 
 // The English texts are the ones in src-tauri/src.
 const cases = [
+  [
+    "No HSFZ gateway found. Hold the head unit power button for ~30 seconds to restart manually. If the button does nothing, lock the car, keep the key away for 10 to 30 minutes, then switch the ignition on.",
+    "Araç ağ geçidi bulunamadı. Üniteyi elle yeniden başlatmak için güç düğmesini yaklaşık 30 saniye basılı tutun. Düğme işe yaramazsa arabayı kilitleyin, anahtarı 10 ile 30 dakika uzakta tutun, sonra kontağı açın.",
+  ],
+  [
+    "NBT package 2026.12.20 uploaded and verified. Reboot the head unit: it installs the package at its next start. After an update, plug the phone in, hold BACK and tick the phone once under OPTION > Settings > Connections.",
+    "NBT paketi 2026.12.20 yüklendi ve doğrulandı. Üniteyi yeniden başlatın: paket bir sonraki açılışta kurulur. Güncellemeden sonra telefonu takın, BACK düğmesini basılı tutun ve OPTION > Settings > Connections altında telefonu bir kez işaretleyin.",
+  ],
+  [
+    "Wrote and verified NBT_SSH.BIN on /Volumes/MY.STICK. Eject safely, insert in the NBT USB port, and run iDrive > Settings > Software Update (an error at the end is normal). Leave the stick in for 10 minutes with the ignition on, then restart the head unit with the stick still in: SSH opens on port 31. One owner needed 30 minutes, and some NBT software does not take the stick.",
+    "NBT_SSH.BIN dosyası /Volumes/MY.STICK belleğine yazıldı ve doğrulandı. Belleği güvenle çıkarıp NBT'nin USB girişine takın, iDrive > Ayarlar > Yazılım güncelleme'yi açın (sonunda hata çıkması normaldir). Kontak açıkken belleği 10 dakika takılı bırakın, sonra bellek takılıyken üniteyi yeniden başlatın: SSH 31 numaralı portta açılır. Bir araç sahibinde 30 dakika gerekti, bazı NBT yazılımları ise belleği kabul etmiyor.",
+  ],
   ["No license stated", "Lisans belirtilmemiş"],
   ["Freeware, non-commercial", "Ücretsiz, ticari olmayan kullanım için"],
   ["GPL-3.0-or-later, parts PolyForm Noncommercial 1.0.0", "GPL-3.0-or-later, bazı bölümleri PolyForm Noncommercial 1.0.0"],
