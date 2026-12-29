@@ -78,6 +78,21 @@ test("a restart does not keep the host key warning of an earlier attempt", async
   assert.equal(state.tofuCandidateKey, null);
 });
 
+test("a page waits for the installation on another page", () => {
+  const state = view.createUnitViewState("nbt", "");
+  state.probeResult = { matches_expected: true, warnings: [], details: [] };
+  const page = (busyElsewhere) => {
+    const container = new FakeElement();
+    view.renderUnitView(container, state, [], { onIdentify() {}, busyElsewhere }, () => {});
+    const withText = (key) => container.all().find((e) => e.textContent === t(key));
+    return { remove: withText("uninstallBtn"), hint: withText("busyElsewhereHint") };
+  };
+  assert.equal(page(false).remove.disabled, false);
+  assert.equal(page(false).hint, undefined);
+  assert.equal(page(true).remove.disabled, true);
+  assert.ok(page(true).hint);
+});
+
 test("a changed host key can be accepted only when the new one is known", async () => {
   const state = view.createUnitViewState("nbt", "");
   state.expectedHostKey = "SHA256:old";

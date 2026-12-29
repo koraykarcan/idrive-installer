@@ -255,6 +255,9 @@ async function bootstrap(): Promise<void> {
             onOpenUnit: openUnit,
             onIdentify: () => selectTab("identify"),
             onOpenGuide: () => openGuide(unit),
+            busyElsewhere: Object.values(state.unitStates).some(
+              (u) => u.unit !== unit && (u.busyAction === "install" || u.busyAction === "uninstall")
+            ),
           },
           renderMainOnly
         );

@@ -97,6 +97,8 @@ export interface UnitViewNav {
   onOpenUnit: (unit: UnitFamily, connection: UnitConnection) => void;
   onIdentify: () => void;
   onOpenGuide: () => void;
+  /** An installation or removal runs on another unit page. The Rust side refuses a second one. */
+  busyElsewhere: boolean;
 }
 
 export function createUnitViewState(
@@ -918,6 +920,7 @@ export function renderUnitView(
       const hasHost = state.host.trim().length > 0;
       installBtn.disabled = !(
         state.busyAction === null &&
+        !nav.busyElsewhere &&
         probeMatched &&
         riskOk &&
         selectedRelease !== null &&
@@ -925,12 +928,16 @@ export function renderUnitView(
       );
       uninstallBtn.disabled = !(
         state.busyAction === null &&
+        !nav.busyElsewhere &&
         probeMatched &&
         riskOk &&
         hasHost
       );
 
-      if (!probeMatched) {
+      if (nav.busyElsewhere) {
+        hintEl.textContent = t("busyElsewhereHint");
+        hintEl.style.display = "";
+      } else if (!probeMatched) {
         hintEl.textContent = t("probeRequiredHint");
         hintEl.style.display = "";
       } else if (!selectedRelease) {

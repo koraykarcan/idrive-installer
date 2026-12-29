@@ -195,6 +195,7 @@ const translations = {
     probeRequiredHint: "Kurulum için önce Adım 2'de uyumluluk kontrolünü tamamlayın.",
     releaseRequiredHint: "Devam etmek için Adım 3'te bir sürüm seçin.",
     riskCheckRequiredHint: "Devam etmek için yukarıdaki risk onay kutusunu işaretleyin.",
+    busyElsewhereHint: "Başka bir ünite sayfasında kurulum veya kaldırma sürüyor. Bitmesini bekleyin.",
 
     // USB Picker
     usbTitle: "USB Bellek Seçimi",
@@ -490,6 +491,7 @@ const translations = {
     probeRequiredHint: "Complete the compatibility check in Step 2 before installing.",
     releaseRequiredHint: "Select a release in Step 3 to continue.",
     riskCheckRequiredHint: "Tick the risk acknowledgement checkbox above to continue.",
+    busyElsewhereHint: "An installation or removal is running on the page of another head unit. Wait until it ends.",
 
     // USB Picker
     usbTitle: "USB Drive Selection",
