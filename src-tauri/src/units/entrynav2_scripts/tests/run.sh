@@ -1084,6 +1084,31 @@ upload_aa() {
     send_job
 }
 
+test_an_android_auto_data_folder_that_is_a_link_is_refused() {
+    mkdir "$T/elsewhere"
+    echo keep > "$T/elsewhere/update-pending"
+    upload_aa 1
+    job aa-install 0 "0 installed"
+    for _kind in link nowhere pipe; do
+        _what='is a link'
+        case $_kind in
+            link) ln -s "$T/elsewhere" "$R/var/local/data/AA" ;;
+            nowhere) ln -s "$T/nowhere" "$R/var/local/data/AA" ;;
+            pipe) mkfifo "$R/var/local/data/AA"; _what='is neither a file nor a folder' ;;
+        esac
+        tree > "$T/before"
+        for _action in aa-install aa-uninstall; do
+            upload_aa 2
+            job "$_action" 0 "1 unchanged"
+            check grep -q "^ERROR: refused, nothing was changed: $R/var/local/data/AA $_what\$" "$JOB/log"
+            tree > "$T/after"
+            check diff "$T/before" "$T/after"
+            check [ "$(cat "$T/elsewhere/update-pending")" = keep ]
+        done
+        rm "$R/var/local/data/AA"
+    done
+}
+
 test_android_auto() {
     tree > "$T/before"
     upload_aa 1

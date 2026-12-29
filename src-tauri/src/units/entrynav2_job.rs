@@ -613,5 +613,6 @@ mod tests {
         damaged_job_does_not_start
         unexpected_end_leaves_no_private_copies
         android_auto
+        an_android_auto_data_folder_that_is_a_link_is_refused
     }
 }

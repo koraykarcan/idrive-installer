@@ -375,6 +375,7 @@ aa_root_rw() {
 
 do_aa_install() {
     step install running
+    check_plain "$R/var/local/data/AA"
     aa_root_rw
     mkdir -p "$AA_PLUGIN" "$AA_DIR" && rm -f "$AA_PLUGIN"/* "$AA_DIR"/* &&
         cp "$STAGE"/opt/hmi/data/ro/Plugins/EntryAad/* "$AA_PLUGIN/" && cp "$STAGE"/opt/aa/* "$AA_DIR/" &&
@@ -388,6 +389,7 @@ do_aa_install() {
 
 do_aa_uninstall() {
     step install running
+    check_plain "$R/var/local/data/AA"
     aa_root_rw
     rm -rf "$R/opt/hmi/data/ro/Plugins/EntryAad" "$R/opt/aa"
     aa_done $?
