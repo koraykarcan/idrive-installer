@@ -24,17 +24,25 @@ class FakeElement extends EventTarget {
 let server;
 let view;
 let t;
+let setLang;
 let restart;
+/** What the Rust side answers to an installation or a removal. */
+let change;
 
 before(async () => {
   globalThis.localStorage = { getItem: () => "en", setItem: () => {} };
   globalThis.document = {
     createElement: () => new FakeElement(),
     createTextNode: () => new FakeElement(),
+    documentElement: {},
   };
   globalThis.window = {
     __TAURI_INTERNALS__: {
-      invoke: async (command) => (command === "reboot_unit_cmd" ? restart() : { releases: [], offline: false }),
+      invoke: async (command) => {
+        if (command === "reboot_unit_cmd") return restart();
+        if (command === "install_ssh_package_cmd" || command === "uninstall_ssh_package_cmd") return change(command);
+        return { releases: [], offline: false };
+      },
     },
   };
   server = await createServer({
@@ -43,7 +51,7 @@ before(async () => {
     logLevel: "error",
   });
   view = await server.ssrLoadModule("/src/views/unitView.ts");
-  ({ t } = await server.ssrLoadModule("/src/i18n.ts"));
+  ({ t, setLang } = await server.ssrLoadModule("/src/i18n.ts"));
 });
 
 after(() => server?.close());
@@ -91,19 +99,72 @@ test("only an installation or removal on another page counts as busy elsewhere",
   }
 });
 
-test("a page waits for the installation on another page", () => {
-  const state = view.createUnitViewState("nbt", "");
+/** A page on which everything is ready for an installation and a removal. */
+function readyState() {
+  const state = view.createUnitViewState("nbt", "nbt_valinet");
   state.probeResult = { matches_expected: true, warnings: [], details: [] };
-  const page = (busyElsewhere) => {
-    const container = new FakeElement();
-    view.renderUnitView(container, state, [], { onIdentify() {}, busyElsewhere }, () => {});
-    const withText = (key) => container.all().find((e) => e.textContent === t(key));
-    return { remove: withText("uninstallBtn"), hint: withText("busyElsewhereHint") };
+  state.releases = [
+    { tag_name: "v1", name: "", notes: "", channel: "stable", recommended: true, asset: { name: "x.zip", size: 1 } },
+  ];
+  state.releasesLoadedForPkg = state.selectedPackageId;
+  return state;
+}
+
+function renderPage(state, busyElsewhere, rerender = () => {}) {
+  const container = new FakeElement();
+  view.renderUnitView(container, state, [], { onIdentify() {}, busyElsewhere }, rerender);
+  const withText = (key) => container.all().find((e) => e.textContent === t(key));
+  return {
+    install: withText("installBtn"),
+    remove: withText("uninstallBtn"),
+    hint: (key) => Boolean(withText(key)),
+    shows: (text) => container.all().some((e) => e.textContent === text),
   };
-  assert.equal(page(false).remove.disabled, false);
-  assert.equal(page(false).hint, undefined);
-  assert.equal(page(true).remove.disabled, true);
-  assert.ok(page(true).hint);
+}
+
+test("work on another page gives a hint and leaves the buttons usable", () => {
+  for (const busyElsewhere of [false, true]) {
+    const page = renderPage(readyState(), busyElsewhere);
+    assert.equal(page.install.disabled, false);
+    assert.equal(page.remove.disabled, false);
+    assert.equal(page.hint("busyElsewhereHint"), busyElsewhere);
+  }
+  // It does not hide what keeps a button of this page disabled.
+  const unknownUnit = renderPage({ ...readyState(), probeResult: null }, true);
+  assert.ok(unknownUnit.install.disabled && unknownUnit.remove.disabled);
+  assert.ok(unknownUnit.hint("probeRequiredHint") && unknownUnit.hint("busyElsewhereHint"));
+  const noRelease = renderPage({ ...readyState(), releases: [] }, true);
+  assert.ok(noRelease.install.disabled && !noRelease.remove.disabled);
+  assert.ok(noRelease.hint("releaseRequiredHint") && noRelease.hint("busyElsewhereHint"));
+});
+
+test("a click during work on another page shows why it was refused", async () => {
+  const refusal =
+    "Not started: another installation or removal of this app is still running. Wait until it has ended, then try again.";
+  const asked = [];
+  change = (command) => {
+    asked.push(command);
+    throw refusal;
+  };
+  try {
+    for (const [lang, text] of [["en", refusal], ["tr", "Başlatılmadı: bu uygulamanın başka bir kurulum veya kaldırma işlemi hâlâ sürüyor. Bitmesini bekleyip tekrar deneyin."]]) {
+      setLang(lang);
+      for (const button of ["install", "remove"]) {
+        const state = readyState();
+        await new Promise((resolve) => {
+          const rerender = () => state.busyAction === null && resolve();
+          renderPage(state, true, rerender)[button].dispatchEvent(new Event("click"));
+          assert.notEqual(state.busyAction, null);
+        });
+        const page = renderPage(state, true);
+        assert.ok(page.shows(text), `${lang}: ${button}`);
+        assert.equal(page[button].disabled, false);
+      }
+    }
+  } finally {
+    setLang("en");
+  }
+  assert.deepEqual(asked, Array(2).fill(["install_ssh_package_cmd", "uninstall_ssh_package_cmd"]).flat());
 });
 
 test("a changed host key can be accepted only when the new one is known", async () => {

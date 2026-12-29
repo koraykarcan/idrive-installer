@@ -97,7 +97,10 @@ export interface UnitViewNav {
   onOpenUnit: (unit: UnitFamily, connection: UnitConnection) => void;
   onIdentify: () => void;
   onOpenGuide: () => void;
-  /** An installation or removal runs on another unit page. The Rust side refuses a second one. */
+  /**
+   * An installation or removal runs on another unit page. This is only a hint: the Rust side refuses a
+   * second one and says why. If a command crashes there, its page stays busy although nothing runs any more.
+   */
   busyElsewhere: boolean;
 }
 
@@ -930,7 +933,6 @@ export function renderUnitView(
       const hasHost = state.host.trim().length > 0;
       installBtn.disabled = !(
         state.busyAction === null &&
-        !nav.busyElsewhere &&
         probeMatched &&
         riskOk &&
         selectedRelease !== null &&
@@ -938,16 +940,12 @@ export function renderUnitView(
       );
       uninstallBtn.disabled = !(
         state.busyAction === null &&
-        !nav.busyElsewhere &&
         probeMatched &&
         riskOk &&
         hasHost
       );
 
-      if (nav.busyElsewhere) {
-        hintEl.textContent = t("busyElsewhereHint");
-        hintEl.style.display = "";
-      } else if (!probeMatched) {
+      if (!probeMatched) {
         hintEl.textContent = t("probeRequiredHint");
         hintEl.style.display = "";
       } else if (!selectedRelease) {
@@ -965,6 +963,9 @@ export function renderUnitView(
     syncStep4SshControls();
     syncProbeListeners.push(syncStep4SshControls);
 
+    if (nav.busyElsewhere) {
+      step4.appendChild(el("div", { className: "field-hint", text: t("busyElsewhereHint") }));
+    }
     step4.appendChild(hintEl);
     step4.appendChild(
       el("div", { className: "btn-row" }, [installBtn, uninstallBtn, rebootBtn])
