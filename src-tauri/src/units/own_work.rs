@@ -271,6 +271,7 @@ pub(crate) fn with_own_work<T>(own: OwnWork, test: impl FnOnce() -> T) -> T {
 mod tests {
     use super::*;
     use crate::core::ssh::fake::{block_on, connect, done, Step};
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     const SSH_FAMILIES: [UnitFamily; 3] = [UnitFamily::Entrynav2, UnitFamily::Nbt, UnitFamily::Nbtevo];
 
@@ -312,29 +313,33 @@ mod tests {
         });
     }
 
+    /// Starts something again and again and says how often it could.
+    fn compete<T>(start: impl Fn() -> Result<T, String>, held: &AtomicUsize) -> usize {
+        let one_round = |_: &usize| {
+            let Ok(started) = start() else { return false };
+            assert_eq!(held.fetch_add(1, Ordering::SeqCst), 0, "two at once");
+            std::thread::yield_now();
+            held.fetch_sub(1, Ordering::SeqCst);
+            drop(started);
+            true
+        };
+        (0..20_000).filter(one_round).count()
+    }
+
     #[test]
-    fn of_two_calls_at_the_same_moment_one_passes() {
-        let others: [fn() -> bool; 2] = [
-            || Operation::start(UnitFamily::Nbt).map(std::mem::forget).is_ok(),
-            || Unlocker::start().map(std::mem::forget).is_ok(),
-        ];
-        for other in others {
-            for _ in 0..200 {
-                with_own_work(OwnWork::NONE, || {
-                    let ready = std::sync::Barrier::new(2);
-                    let at_once = |start: fn() -> bool| {
-                        ready.wait();
-                        start()
-                    };
-                    let passed = std::thread::scope(|threads| {
-                        let one = threads.spawn(|| at_once(|| Operation::start(UnitFamily::Nbtevo).map(std::mem::forget).is_ok()));
-                        let two = threads.spawn(|| at_once(other));
-                        [one, two].map(|thread| thread.join().unwrap())
-                    });
-                    assert_ne!(passed[0], passed[1]);
-                });
-            }
-        }
+    fn calls_at_the_same_moment_never_both_pass() {
+        with_own_work(OwnWork::NONE, || {
+            let held = AtomicUsize::new(0);
+            std::thread::scope(|threads| {
+                let all = [
+                    threads.spawn(|| compete(|| Operation::start(UnitFamily::Nbtevo), &held)),
+                    threads.spawn(|| compete(|| Operation::start(UnitFamily::Entrynav2), &held)),
+                    threads.spawn(|| compete(Unlocker::start, &held)),
+                    threads.spawn(|| compete(Unlocker::start, &held)),
+                ];
+                assert!(all.into_iter().map(|thread| thread.join().unwrap()).sum::<usize>() > 0);
+            });
+        });
     }
 
     #[test]

@@ -867,19 +867,22 @@ mod tests {
         })
     }
 
-    /// Installs a package that is in the cache already.
-    async fn install(app: &AppState, port: u16, unit: UnitFamily) -> Result<OperationResult, String> {
+    /// Installs a package that is in the cache already, or one that cannot be downloaded.
+    async fn install(app: &AppState, port: u16, unit: UnitFamily, cached: bool) -> Result<OperationResult, String> {
         let (package, name, data) = match unit {
             UnitFamily::Entrynav2 => entrynav2::tests::small_package(),
             UnitFamily::Nbt => nbt::tests::small_package(),
             _ => nbtevo::tests::small_package(),
         };
-        let cached = cache_path_for(&app.cache_dir, package, "v1", name).unwrap();
-        std::fs::create_dir_all(cached.parent().unwrap()).unwrap();
-        std::fs::write(cached, data).unwrap();
+        let tag = if cached { "v1" } else { "v2" };
+        if cached {
+            let path = cache_path_for(&app.cache_dir, package, tag, name).unwrap();
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, data).unwrap();
+        }
         let release = serde_json::from_value(serde_json::json!({
-            "package_id": package, "repo": "", "tag_name": "v1", "name": "", "published_at": "",
-            "channel": "stable", "html_url": "", "notes": "", "cached_locally": true, "cached_path": null,
+            "package_id": package, "repo": "", "tag_name": tag, "name": "", "published_at": "",
+            "channel": "stable", "html_url": "", "notes": "", "cached_locally": cached, "cached_path": null,
             "asset": { "name": name, "download_url": "", "size": 0, "sha256": null }
         }))
         .unwrap();
@@ -916,7 +919,7 @@ mod tests {
                         let (other, seen) = listen(move |command| empty_unit(second, command)).await;
                         let meanwhile = async {
                             asked.notified().await;
-                            for refused in [install(&app, other, second).await, uninstall(&app, other, second).await] {
+                            for refused in [install(&app, other, second, false).await, uninstall(&app, other, second).await] {
                                 let error = refused.unwrap_err();
                                 assert!(error.starts_with("Not started: another installation or removal"), "{pages}: {error}");
                             }
@@ -924,7 +927,7 @@ mod tests {
                         };
                         let work = async {
                             if installs {
-                                let _ = install(&app, at_work, first).await;
+                                let _ = install(&app, at_work, first, true).await;
                             } else {
                                 let _ = uninstall(&app, at_work, first).await;
                             }
@@ -957,7 +960,7 @@ mod tests {
                 with_own_work(own, || {
                     block_on(async {
                         let (port, seen) = listen(move |command| empty_unit(unit, command)).await;
-                        let installed = install(&app, port, unit).await.unwrap_err();
+                        let installed = install(&app, port, unit, false).await.unwrap_err();
                         let removed = uninstall(&app, port, unit).await;
                         let asked = !seen.commands.lock().unwrap().is_empty();
                         assert_eq!(asked, starts(unit), "{unit:?} {says}: {removed:?}");
@@ -986,7 +989,7 @@ mod tests {
                 uninstall(&app, port, UnitFamily::Nbtevo).await.unwrap_err();
                 let commands = seen.commands.lock().unwrap().len();
                 for unit in [UnitFamily::Nbt, UnitFamily::Nbtevo] {
-                    for refused in [install(&app, port, unit).await, uninstall(&app, port, unit).await] {
+                    for refused in [install(&app, port, unit, false).await, uninstall(&app, port, unit).await] {
                         let error = refused.unwrap_err();
                         assert!(error.ends_with("try again in 5 min."), "{unit:?}: {error}");
                     }
