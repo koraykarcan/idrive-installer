@@ -283,6 +283,42 @@ check_plain() {
     [ ! -e "$1" ] || [ -f "$1" ] || [ -d "$1" ] || refuse "$1 is neither a file nor a folder"
 }
 
+# A folder, or nothing and room to make it.
+check_folder() {
+    cf=$1
+    while [ "$cf" != "$R" ] && ! exists "$cf"; do
+        cf=${cf%/*}
+    done
+    [ "$cf" = "$R" ] || [ -d "$cf" ] || refuse "$cf is not a folder"
+}
+
+# install.sh writes this file, next to it first, and can save the one that is there.
+check_file_name() {
+    for cn in "$R/$1" "$R/$1.new" "$BACKUP/files/$1"; do
+        [ ! -d "$cn" ] || refuse "$cn is a folder"
+        [ ! -e "$cn" ] || [ -f "$cn" ] || refuse "$cn is neither a file nor a folder"
+        check_folder "${cn%/*}"
+    done
+}
+
+# install.sh does not look at what is there, and would fail when half of the files are changed.
+check_names() {
+    for n in manifest.txt created_dirs.txt uninstall.sh; do
+        [ ! -d "$BACKUP/$n" ] || refuse "$BACKUP/$n is a folder"
+    done
+    root=$STAGE/install-root
+    for f in "$root/$OPT_REL"/* "$root/$PLUGIN_REL"/*; do
+        check_file_name "${f#"$root"/}"
+    done
+    check_file_name "$OPT_REL/THIRD_PARTY_NOTICES.md"
+    check_file_name "$OPT_REL/.installed-by-entrycarplay"
+    check_file_name "$DATA_REL/carplay.conf"
+    check_file_name "$UDEV_REL"
+    # Without this folder install.sh skips the file.
+    [ ! -d "$R/${SERVICE_REL%/*}" ] || check_file_name "$SERVICE_REL"
+}
+
+# prepare ACTION
 prepare() {
     step backup running
     check_plain "$DATA"
@@ -294,6 +330,11 @@ prepare() {
         while IFS= read -r f; do
             check_plain "$BACKUP/${f#./}"
         done < "$JOB/tree1"
+    fi
+    if [ "$1" = install ]; then
+        # install.sh writes it if uninstall.sh or its own way back has removed what a link leads to.
+        check_plain "$DATA/carplay.conf"
+        check_names
     fi
     HAD_INSTALL=0
     have_install && HAD_INSTALL=1
@@ -307,11 +348,7 @@ prepare() {
 }
 
 do_install() {
-    # install.sh writes it if uninstall.sh or its own way back has removed what a link leads to, and it
-    # fails at a folder when half of the files are there.
-    check_plain "$DATA/carplay.conf"
-    [ ! -d "$DATA/carplay.conf" ] || refuse "$DATA/carplay.conf is a folder"
-    prepare
+    prepare install
     step install running
     if [ "$HAD_INSTALL" = 1 ]; then
         run_script "$JOB/uninstall.sh" --keep-data || undo "removing the old version failed"
@@ -339,7 +376,7 @@ do_install() {
 }
 
 do_uninstall() {
-    prepare
+    prepare uninstall
     step install running
     if [ "$1" = 1 ]; then
         run_script "$JOB/uninstall.sh" --keep-data || undo "uninstall.sh failed"
@@ -376,6 +413,13 @@ aa_root_rw() {
 do_aa_install() {
     step install running
     check_plain "$R/var/local/data/AA"
+    for p in "$AA_PLUGIN" "$AA_DIR" "$R/var/local/data/AA"; do
+        check_folder "$p"
+    done
+    # rm would stop at a folder.
+    for p in "$AA_PLUGIN"/* "$AA_DIR"/* "$R/var/local/data/AA/update-pending"; do
+        [ ! -d "$p" ] || refuse "$p is a folder"
+    done
     aa_root_rw
     mkdir -p "$AA_PLUGIN" "$AA_DIR" && rm -f "$AA_PLUGIN"/* "$AA_DIR"/* &&
         cp "$STAGE"/opt/hmi/data/ro/Plugins/EntryAad/* "$AA_PLUGIN/" && cp "$STAGE"/opt/aa/* "$AA_DIR/" &&

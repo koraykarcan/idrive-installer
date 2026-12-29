@@ -112,13 +112,23 @@ fast_restart.disabled
 update-report.txt
 "
 
+# Whether there is something to remove at the name of a file. A folder there is not from CarPlay and stays:
+# rm would stop at it, with half of the files removed.
+removable() {
+    if [ -d "$1" ] && [ ! -L "$1" ]; then
+        log_act "keep $1: it is a folder"
+        return 1
+    fi
+    [ -e "$1" ] || [ -L "$1" ]
+}
+
 remove_runtime_data_files() {
     if [ "$KEEP_DATA" -eq 1 ] || [ ! -d "$DATA_DIR" ]; then
         return 0
     fi
     for _rdf in $RUNTIME_DATA_FILES; do
         _p="$DATA_DIR/$_rdf"
-        if [ -e "$_p" ] || [ -L "$_p" ]; then
+        if removable "$_p"; then
             log_act "rm -f $_p"
             [ "$DRY_RUN" -eq 1 ] || rm -f "$_p"
         fi
@@ -188,6 +198,14 @@ check_records() {
                 if ! plain_backup "$rel"; then
                     echo "uninstall.sh: refused, nothing was changed: no plain backup file for: $line" >&2
                     exit 1
+                fi
+                _dir="$R/${rel%/*}"
+                while [ "$_dir" != "$R" ] && [ ! -e "$_dir" ] && [ ! -L "$_dir" ]; do
+                    _dir=${_dir%/*}
+                done
+                if [ "$_dir" != "$R" ] && [ ! -d "$_dir" ]; then
+                    echo "uninstall.sh: refused, nothing was changed: $_dir is not a folder" >&2
+                    exit 1
                 fi ;;
         esac
     done < "$MANIFEST"
@@ -243,13 +261,13 @@ if [ ! -f "$MANIFEST" ]; then
             [ "$DRY_RUN" -eq 1 ] || rm -rf "$p"
         fi
     done
-    if [ -e "$R/$UDEV_RULE_REL" ]; then
+    if removable "$R/$UDEV_RULE_REL"; then
         log_act "rm -f $R/$UDEV_RULE_REL"
         [ "$DRY_RUN" -eq 1 ] || rm -f "$R/$UDEV_RULE_REL"
         UDEV_RULE_REMOVED=1
     fi
     for p in "$R/etc/systemd/system/entry-carplay.service" "$R"/etc/systemd/system/*.wants/entry-carplay.service; do
-        if [ -e "$p" ] || [ -L "$p" ]; then
+        if removable "$p"; then
             log_act "rm -f $p"
             [ "$DRY_RUN" -eq 1 ] || rm -f "$p"
         fi
@@ -274,12 +292,7 @@ else
                             continue ;;
                     esac
                 fi
-                # install.sh writes only files. rm would stop here, with half of them removed.
-                if [ -d "$target" ] && [ ! -L "$target" ]; then
-                    log_act "keep $target: it is a folder"
-                    continue
-                fi
-                if [ -e "$target" ] || [ -L "$target" ]; then
+                if removable "$target"; then
                     log_act "rm -f $target"
                     [ "$DRY_RUN" -eq 1 ] || rm -f "$target"
                     if [ "$rel" = "$UDEV_RULE_REL" ]; then
@@ -296,6 +309,7 @@ else
                     echo "uninstall.sh: missing backup file $src" >&2
                     exit 1
                 fi
+                removable "$target" || [ ! -d "$target" ] || continue
                 log_act "restore $src -> $target (mode $mode)"
                 if [ "$DRY_RUN" -eq 0 ]; then
                     mkdir -p "${target%/*}"
@@ -350,12 +364,12 @@ $rev_list"
 fi
 
 # The hold flag only exists while carplayd runs a wired session (tmpfs; gone after reboot).
-if [ -e "$USBCFG_HOLD_FLAG" ]; then
+if removable "$USBCFG_HOLD_FLAG"; then
     log_act "rm -f $USBCFG_HOLD_FLAG"
     [ "$DRY_RUN" -eq 1 ] || rm -f "$USBCFG_HOLD_FLAG"
 fi
 # alpha.10 USB ownership flag (udev 0600 root:root rule for new Apple USB nodes).
-if [ -e "$USB_OWN_FLAG" ]; then
+if removable "$USB_OWN_FLAG"; then
     log_act "rm -f $USB_OWN_FLAG"
     [ "$DRY_RUN" -eq 1 ] || rm -f "$USB_OWN_FLAG"
 fi

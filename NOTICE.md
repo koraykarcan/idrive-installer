@@ -57,13 +57,14 @@ Changes:
   copies and removes Android Auto; removes every changed file before it puts the old version back;
   leaves no private copies after an unexpected end; does not follow links among the settings, and refuses
   links, pipes and devices as data folder (CarPlay and Android Auto), as backup folder and in it;
-  installs CarPlay only if `carplay.conf` is a file or missing; accepts a release or head unit without
-  the systemd unit or the udev rule; no `mount` or `udevadm` in tests.
+  installs CarPlay only if `carplay.conf` is a file or missing; refuses to install if a folder has the name
+  of a file of the package or a file the name of a folder; accepts a release or head unit without the
+  systemd unit or the udev rule; no `mount` or `udevadm` in tests.
 - `dryrun.sh`: reports its end.
 - `dryrun.sh`, `job.sh`: use the bundled `uninstall.sh` in place of the copy on the head unit.
 - `uninstall.sh`: refuses paths in the manifest that `install.sh` cannot have written, and backup files,
-  records and data or backup folders that are links; removes the manifest before the backup files; leaves
-  a folder that has the name of a file of `install.sh`.
+  records and data or backup folders that are links; refuses to put a file back if its folder is no folder;
+  removes the manifest before the backup files; leaves a folder that has the name of a file of CarPlay.
 
 `unstage.sh` and the scripts in `tests/` belong to `idrive-installer`.
 

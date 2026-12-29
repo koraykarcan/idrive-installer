@@ -656,6 +656,115 @@ test_a_carplay_conf_that_is_no_file_is_refused() {
     done
 }
 
+# occupy KIND PATH: puts something of a wrong kind there, in place of what there is. Sets what the job says.
+occupy() {
+    rm -rf "${2:?}"
+    mkdir -p "${2%/*}"
+    case $1 in
+        file) echo other > "$2"; _what='is not a folder' ;;
+        folder) mkdir "$2"; _what='is a folder' ;;
+        pipe) mkfifo "$2"; _what='is neither a file nor a folder' ;;
+    esac
+}
+
+test_folders_at_the_names_of_files_do_not_stop_a_removal() {
+    mkdir -p "$DATA"
+    echo original > "$DATA/carplay.conf"
+    upload 1
+    # An installation with a RESTORE line.
+    sh "$STAGE/deploy/install.sh" --stage "$STAGE/install-root" --mode safe >/dev/null || fail install.sh
+    check grep -q '^RESTORE .*/carplay.conf$' "$BACKUP/manifest.txt"
+    _service=$R/etc/systemd/system/entry-carplay.service
+    set -- "$DATA/carplay.conf" "$DATA/usb" "$DATA/update-pending" "$RULE" "$_service" \
+        "$R/run/entry-carplayd-usbcfg-hold" "$R/run/entry-carplayd-usbown"
+    for _path in "$@"; do
+        occupy folder "$_path"
+        echo other > "$_path/keep"
+    done
+    upload 2
+    rehearse uninstall 0
+    job uninstall 0 "0 removed"
+    for _path in "$@"; do
+        check [ "$(cat "$_path/keep")" = other ]
+    done
+    check_not [ -e "$BACKUP" ]
+    check_not [ -e "$R/opt/carplay" ]
+    check_not [ -e "$PLUGIN" ]
+
+    # Without the records.
+    mkdir -p "$R/opt/carplay"
+    echo old > "$R/opt/carplay/carplayd"
+    upload 2
+    job uninstall 0 "0 removed"
+    check_not [ -e "$R/opt/carplay" ]
+    for _path in "$RULE" "$_service"; do
+        check [ "$(cat "$_path/keep")" = other ]
+    done
+}
+
+test_a_folder_that_cannot_be_made_again_is_refused() {
+    upload 1
+    job install 1 "0 installed"
+    mkdir -p "$BACKUP/files/etc/udev/rules.d"
+    echo original > "$BACKUP/files/etc/udev/rules.d/${RULE##*/}"
+    echo "RESTORE 0644 etc/udev/rules.d/${RULE##*/}" >> "$BACKUP/manifest.txt"
+    occupy file "$R/etc/udev"
+    tree > "$T/before"
+    upload 2
+    if sh "$STAGE/uninstall.sh" > "$T/log" 2>&1; then fail accepted; fi
+    check grep -q "refused, nothing was changed: $R/etc/udev is not a folder" "$T/log"
+    job uninstall 0 "1 unchanged"
+    tree > "$T/after"
+    check diff "$T/before" "$T/after"
+    rm "$R/etc/udev"
+    upload 2
+    job uninstall 0 "0 removed"
+    check [ "$(cat "$RULE")" = original ]
+}
+
+# install.sh does not look, and would stop with half of the files changed.
+test_wrong_kinds_at_the_names_of_the_installer_are_refused() {
+    cat > "$T/installed" <<END
+file var/local/data/CarPlay/.install-backup
+folder opt/carplay/carplayd
+folder ${RULE#"$R"/}
+END
+    cat "$T/installed" - > "$T/new" <<END
+file var/local/data/CarPlay
+file var/local/data/CarPlay/.install-backup/files
+folder var/local/data/CarPlay/.install-backup/files/var/local/data/CarPlay/carplay.conf
+folder var/local/data/CarPlay/.install-backup/manifest.txt
+folder var/local/data/CarPlay/.install-backup/created_dirs.txt
+folder var/local/data/CarPlay/.install-backup/uninstall.sh
+file opt/carplay
+folder opt/carplay/carplayd.new
+folder opt/carplay/.installed-by-entrycarplay
+file opt/hmi/data/ro/Plugins/EntryCarPlay
+folder opt/hmi/data/ro/Plugins/EntryCarPlay/EntryCarPlay.xml
+folder etc/systemd/system/entry-carplay.service
+file etc/udev/rules.d
+pipe ${RULE#"$R"/}
+END
+    for _state in new installed; do
+        [ "$_state" = new ] || { upload 1; job install 1 "0 installed"; }
+        while read -r _kind _path <&3; do
+            mv "$R" "$T/clean"
+            cp -pR "$T/clean" "$R"
+            occupy "$_kind" "$R/$_path"
+            refused_install "$R/$_path" "$_what"
+            case $_path in
+                */CarPlay|*/.install-backup)
+                    # It is no reason to keep CarPlay.
+                    upload 2
+                    job uninstall 0 "0 removed"
+                    check_not [ -e "$R/opt/carplay" ] ;;
+            esac
+            rm -rf "${R:?}"
+            mv "$T/clean" "$R"
+        done 3< "$T/$_state"
+    done
+}
+
 # A new staging folder can be made, so nobody has the lock.
 lock_is_free() {
     unit stage.sh > "$T/free" 2>/dev/null && grep -q '^@@end$' "$T/free"
@@ -1107,6 +1216,38 @@ test_an_android_auto_data_folder_that_is_a_link_is_refused() {
         done
         rm "$R/var/local/data/AA"
     done
+}
+
+test_wrong_kinds_at_the_names_of_android_auto_are_refused() {
+    upload_aa 1
+    job aa-install 0 "0 installed"
+    while read -r _kind _path <&3; do
+        mv "$R" "$T/clean"
+        cp -pR "$T/clean" "$R"
+        occupy "$_kind" "$R/$_path"
+        tree > "$T/before"
+        upload_aa 2
+        # `/` does not even become writable.
+        send_job 'root_rw() {' '    : > "$R/writable"'
+        job aa-install 0 "1 unchanged"
+        check grep -q "^ERROR: refused, nothing was changed: $R/$_path $_what\$" "$JOB/log"
+        tree > "$T/after"
+        check diff "$T/before" "$T/after"
+        # It can be removed.
+        upload_aa 2
+        job aa-uninstall 0 "0 removed"
+        check_not [ -e "$R/$_path" ]
+        rm -rf "${R:?}"
+        mv "$T/clean" "$R"
+    done 3<<'END'
+file var/local/data/AA
+folder var/local/data/AA/update-pending
+file opt/aa
+folder opt/aa/entry-aad
+folder opt/aa/other
+file opt/hmi/data/ro/Plugins/EntryAad
+folder opt/hmi/data/ro/Plugins/EntryAad/libEntryAad.so
+END
 }
 
 test_android_auto() {

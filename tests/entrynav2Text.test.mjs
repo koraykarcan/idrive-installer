@@ -84,6 +84,16 @@ const cases = [
     "ünitedeki /var/local/data/CarPlay/carplay.conf bir dosya olmalı, ama bir klasör",
     "hiçbir şey değiştirilmedi",
   ],
+  [
+    "The operation failed. Nothing was changed on the head unit. (ERROR: refused, nothing was changed: /var/local/data/AA is not a folder)",
+    "ünitedeki /var/local/data/AA bir klasör olmalı, ama değil",
+    "hiçbir şey değiştirilmedi",
+  ],
+  [
+    "Dry run failed (exit 1): uninstall.sh: refused, nothing was changed: /etc/udev is not a folder. Nothing was changed.",
+    "ünitedeki /etc/udev bir klasör olmalı, ama değil",
+    "hiçbir şey değiştirilmedi",
+  ],
   ["SSH login timed out. The head unit is there but does not answer.", "SSH girişi zamanında tamamlanmadı", "yanıt vermiyor"],
   ["Dry run failed (exit 0): the head unit did not report its end. Nothing was changed.", "Deneme çalıştırması başarısız oldu (0)"],
   [
