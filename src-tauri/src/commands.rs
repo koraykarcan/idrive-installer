@@ -11,7 +11,7 @@ use crate::units::cic::{prepare_cic_usb, read_cic_usb_logs, CicStickReport};
 use crate::units::entrynav2::{install_entrynav2, uninstall_entrynav2};
 use crate::units::nbt::{install_nbt, prepare_nbt_valinet_usb, uninstall_nbt};
 use crate::units::nbtevo::{install_nbtevo, uninstall_nbtevo};
-use crate::units::own_work::{own_job_may_run, Restarting, OWN_JOB_MAY_RUN};
+use crate::units::own_work::{own_job_may_run, Operation, Restarting, OWN_JOB_MAY_RUN};
 use crate::units::reboot::{restart_over_ssh, SshRestart, CIC_HAS_NO_SSH};
 use crate::units::ssh_unlock::{
     launch_bavarian_ssh_client, launch_xayanix_evo_ssh_unlocker, write_user_nbt_ssh_bin_to_usb,
@@ -239,6 +239,17 @@ pub async fn install_ssh_package_cmd(
     release: ReleaseInfo,
     state: State<'_, AppState>,
 ) -> Result<OperationResult, String> {
+    install_ssh_package(params, unit, package_id, release, &state).await
+}
+
+async fn install_ssh_package(
+    params: SshConnectionParams,
+    unit: UnitFamily,
+    package_id: String,
+    release: ReleaseInfo,
+    state: &AppState,
+) -> Result<OperationResult, String> {
+    let operation = Operation::start(unit)?;
     let (archive_path, sha, _, digest_verified) =
         ensure_release_cached_with_client(&state.http_client, &state.cache_dir, &release).await?;
     let status = if digest_verified { "SHA-256 verified" } else { "no upstream SHA-256" };
@@ -249,13 +260,13 @@ pub async fn install_ssh_package_cmd(
 
     match unit {
         UnitFamily::Entrynav2 => {
-            install_entrynav2(&params, &package_id, &archive_path, &state.logger).await
+            install_entrynav2(&operation, &params, &package_id, &archive_path, &state.logger).await
         }
         UnitFamily::Nbt => {
-            install_nbt(&params, &package_id, &archive_path, &state.logger).await
+            install_nbt(&operation, &params, &package_id, &archive_path, &state.logger).await
         }
         UnitFamily::Nbtevo => {
-            install_nbtevo(&params, &package_id, &archive_path, &state.logger).await
+            install_nbtevo(&operation, &params, &package_id, &archive_path, &state.logger).await
         }
         UnitFamily::Cic => Err("CIC HIGH uses USB stick installation, not SSH.".into()),
     }
@@ -269,10 +280,21 @@ pub async fn uninstall_ssh_package_cmd(
     release: Option<ReleaseInfo>,
     state: State<'_, AppState>,
 ) -> Result<OperationResult, String> {
+    uninstall_ssh_package(params, unit, package_id, release, &state).await
+}
+
+async fn uninstall_ssh_package(
+    params: SshConnectionParams,
+    unit: UnitFamily,
+    package_id: String,
+    release: Option<ReleaseInfo>,
+    state: &AppState,
+) -> Result<OperationResult, String> {
+    let operation = Operation::start(unit)?;
     state.logger.info("uninstall", format!("Starting uninstall of {package_id}..."));
     match unit {
-        UnitFamily::Entrynav2 => uninstall_entrynav2(&params, &package_id, &state.logger).await,
-        UnitFamily::Nbt => uninstall_nbt(&params, &state.logger).await,
+        UnitFamily::Entrynav2 => uninstall_entrynav2(&operation, &params, &package_id, &state.logger).await,
+        UnitFamily::Nbt => uninstall_nbt(&operation, &params, &state.logger).await,
         UnitFamily::Nbtevo => {
             // Android Auto is removed by a script of this app; CarPlay Advanced by the one in its release.
             let archive = match release.filter(|r| r.package_id == package_id) {
@@ -282,7 +304,7 @@ pub async fn uninstall_ssh_package_cmd(
                 }
                 _ => None,
             };
-            uninstall_nbtevo(&params, &package_id, archive.as_deref(), &state.logger).await
+            uninstall_nbtevo(&operation, &params, &package_id, archive.as_deref(), &state.logger).await
         }
         UnitFamily::Cic => Err("CIC HIGH uses USB stick uninstallation, not SSH.".into()),
     }
@@ -550,7 +572,9 @@ mod tests {
     use super::*;
     use crate::core::net::hsfz_frame;
     use crate::core::ssh::fake::{block_on, done, listen, Step};
+    use crate::releases::cache_path_for;
     use crate::units::own_work::{with_own_work, Following, OwnWork};
+    use crate::units::{entrynav2, nbt, nbtevo};
     use std::io::{Read, Write};
     use std::time::{Duration, Instant};
 
@@ -813,5 +837,163 @@ mod tests {
         // It knows nothing about a command on another unit, and the gateway cannot tell them apart.
         let (error, asked) = run(lost_command, "@@end\n");
         assert!(error == OWN_JOB_MAY_RUN && asked, "{error}");
+    }
+
+    const SSH_FAMILIES: [UnitFamily; 3] = [UnitFamily::Entrynav2, UnitFamily::Nbt, UnitFamily::Nbtevo];
+
+    /// The app without its window.
+    fn app(name: &str) -> (AppState, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("idi-{name}-{}", std::process::id()));
+        let state = AppState {
+            logger: Logger::new(dir.join("logs")),
+            pending_update: Default::default(),
+            cache_dir: dir.join("cache"),
+            tools_dir: dir.join("tools"),
+            http_client: reqwest::Client::new(),
+            release_cache: ReleaseCache::default(),
+        };
+        (state, dir)
+    }
+
+    /// Answers of a head unit with no package on it.
+    fn empty_unit(unit: UnitFamily, command: &str) -> Vec<Step> {
+        done(0, match unit {
+            UnitFamily::Entrynav2 if command.starts_with("uname") => {
+                "Linux entrynav 3.8.13 armv7l GNU/Linux\nHAS_EN2\nIDI_ANSWER_END\n"
+            }
+            UnitFamily::Entrynav2 => "@@end\n",
+            UnitFamily::Nbt => "QNX hu 6.5.0 x86pc x86\nQNX\nHAS_NBT_RW\nOK_HMI\nIDI_ANSWER_END\n",
+            _ => "QNX hu-omap 6.5.0 omap armle\nHAS_ID5\nS=QNX\nN=hu-omap\nEVO_ID5\nIDI_ANSWER_END\n",
+        })
+    }
+
+    /// Installs a package that is in the cache already.
+    async fn install(app: &AppState, port: u16, unit: UnitFamily) -> Result<OperationResult, String> {
+        let (package, name, data) = match unit {
+            UnitFamily::Entrynav2 => entrynav2::tests::small_package(),
+            UnitFamily::Nbt => nbt::tests::small_package(),
+            _ => nbtevo::tests::small_package(),
+        };
+        let cached = cache_path_for(&app.cache_dir, package, "v1", name).unwrap();
+        std::fs::create_dir_all(cached.parent().unwrap()).unwrap();
+        std::fs::write(cached, data).unwrap();
+        let release = serde_json::from_value(serde_json::json!({
+            "package_id": package, "repo": "", "tag_name": "v1", "name": "", "published_at": "",
+            "channel": "stable", "html_url": "", "notes": "", "cached_locally": true, "cached_path": null,
+            "asset": { "name": name, "download_url": "", "size": 0, "sha256": null }
+        }))
+        .unwrap();
+        install_ssh_package(at_port(port).unwrap(), unit, package.into(), release, app).await
+    }
+
+    async fn uninstall(app: &AppState, port: u16, unit: UnitFamily) -> Result<OperationResult, String> {
+        let package = match unit {
+            UnitFamily::Entrynav2 => "entrynav2_carplay",
+            UnitFamily::Nbt => "nbt_valinet",
+            _ => "nbtevo_aa",
+        };
+        uninstall_ssh_package(at_port(port).unwrap(), unit, package.into(), None, app).await
+    }
+
+    #[test]
+    fn a_second_operation_is_refused_from_the_first_command_of_the_first_one() {
+        let (app, dir) = app("second-operation");
+        let all = SSH_FAMILIES.iter().flat_map(|unit| [(*unit, true), (*unit, false)]);
+        for (first, installs) in all {
+            for second in SSH_FAMILIES {
+                let pages = format!("{first:?} installs: {installs}, {second:?}");
+                with_own_work(OwnWork::NONE, || {
+                    block_on(async {
+                        let asked = std::sync::Arc::new(tokio::sync::Notify::new());
+                        let there = asked.clone();
+                        let (at_work, _) = listen(move |command| {
+                            there.notify_one();
+                            let mut steps = vec![Step::Wait(Duration::from_millis(50))];
+                            steps.extend(empty_unit(first, command));
+                            steps
+                        })
+                        .await;
+                        let (other, seen) = listen(move |command| empty_unit(second, command)).await;
+                        let meanwhile = async {
+                            asked.notified().await;
+                            for refused in [install(&app, other, second).await, uninstall(&app, other, second).await] {
+                                let error = refused.unwrap_err();
+                                assert!(error.starts_with("Not started: another installation or removal"), "{pages}: {error}");
+                            }
+                            assert!(seen.commands.lock().unwrap().is_empty(), "{pages}");
+                        };
+                        let work = async {
+                            if installs {
+                                let _ = install(&app, at_work, first).await;
+                            } else {
+                                let _ = uninstall(&app, at_work, first).await;
+                            }
+                        };
+                        tokio::join!(work, meanwhile);
+                        // Nothing stays behind, also when the first one failed.
+                        assert!(!own_job_may_run(false), "{pages}");
+                        let _ = uninstall(&app, other, second).await;
+                        assert!(!seen.commands.lock().unwrap().is_empty(), "{pages}");
+                    });
+                });
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_operation_that_must_wait_does_nothing() {
+        let (app, dir) = app("no-operation");
+        let unlocker = OwnWork { unlockers: 1, ..OwnWork::NONE };
+        let [lost_job, lost_command] = LOST.map(|lost| lost(Instant::now() + HOUR));
+        // Only the EntryNav2 can be asked, and it says itself when a job still runs there.
+        let entrynav2 = |unit| unit == UnitFamily::Entrynav2;
+        for (own, says, starts) in [
+            (unlocker, "SSH unlocker", (|_| false) as fn(UnitFamily) -> bool),
+            (lost_command, "lost contact", entrynav2),
+            (lost_job, "", |_| true),
+        ] {
+            for unit in SSH_FAMILIES {
+                with_own_work(own, || {
+                    block_on(async {
+                        let (port, seen) = listen(move |command| empty_unit(unit, command)).await;
+                        let installed = install(&app, port, unit).await.unwrap_err();
+                        let removed = uninstall(&app, port, unit).await;
+                        let asked = !seen.commands.lock().unwrap().is_empty();
+                        assert_eq!(asked, starts(unit), "{unit:?} {says}: {removed:?}");
+                        assert_eq!(installed.starts_with("Not started: "), !asked, "{unit:?}: {installed}");
+                        if !asked {
+                            let removed = removed.unwrap_err();
+                            assert!(installed.contains(says) && removed.contains(says), "{unit:?}: {removed}");
+                        }
+                    })
+                });
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn after_a_lost_link_the_script_on_the_unit_keeps_its_folder() {
+        let (app, dir) = app("lost-operation");
+        with_own_work(OwnWork::NONE, || {
+            block_on(async {
+                let (port, seen) = listen(|command| match command {
+                    c if c.contains("rm -rf ") => vec![Step::Disconnect],
+                    c => empty_unit(UnitFamily::Nbtevo, c),
+                })
+                .await;
+                uninstall(&app, port, UnitFamily::Nbtevo).await.unwrap_err();
+                let commands = seen.commands.lock().unwrap().len();
+                for unit in [UnitFamily::Nbt, UnitFamily::Nbtevo] {
+                    for refused in [install(&app, port, unit).await, uninstall(&app, port, unit).await] {
+                        let error = refused.unwrap_err();
+                        assert!(error.ends_with("try again in 5 min."), "{unit:?}: {error}");
+                    }
+                }
+                assert_eq!(seen.commands.lock().unwrap().len(), commands);
+            })
+        });
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

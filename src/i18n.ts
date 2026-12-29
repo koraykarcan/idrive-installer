@@ -253,7 +253,7 @@ const translations = {
 
     sshEvoOptBTitle: "Seçenek B: NBT-Evo SSH Unlocker — Xayanix (Kalıcı + Geri Alınabilir)",
     sshEvoOptBDesc:
-      "Kalıcı SSH erişimi açar veya geri alır. Güvenlik nedeniyle yalnızca 007.xxx SVK sürümlerinde çalışacak şekilde kısıtlıdır.",
+      "Kalıcı SSH erişimi açar veya geri alır. Güvenlik nedeniyle yalnızca 007.xxx SVK sürümlerinde çalışacak şekilde kısıtlıdır. İşi bitince penceresini kapatın: açık kaldıkça kurulum ve kaldırma başlatılmaz.",
     gatewayIpLabel: "Ağ Geçidi (Gateway) IP Adresi (İsteğe bağlı)",
     gatewayIpPlaceholder: "Boş bırakılırsa otomatik bulunur (örn. 169.254.199.99)",
     launchXayanixBtn: "Xayanix EVO SSH Unlocker'ı Başlat",
@@ -548,7 +548,7 @@ const translations = {
 
     sshEvoOptBTitle: "Option B: NBT-Evo SSH Unlocker — Xayanix (Permanent + Revert)",
     sshEvoOptBDesc:
-      "Permanently unlocks or reverts SSH access. Strictly gated to 007.xxx SVK firmware versions for safety.",
+      "Permanently unlocks or reverts SSH access. Strictly gated to 007.xxx SVK firmware versions for safety. Close its window when it has finished: no installation or removal starts while it is open.",
     gatewayIpLabel: "Gateway IP Address (Optional)",
     gatewayIpPlaceholder: "Leave empty for auto-discovery (e.g. 169.254.199.99)",
     launchXayanixBtn: "Launch Xayanix EVO SSH Unlocker",

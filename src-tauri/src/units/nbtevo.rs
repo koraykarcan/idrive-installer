@@ -14,7 +14,7 @@ use crate::core::logger::Logger;
 use crate::core::ssh::{posix_cksum, SshAuth, SshSession};
 use crate::releases::catalog::{UnitFamily, CPA_FIRST_GUARDED_HUD};
 use crate::releases::parse_version;
-use crate::units::own_work::Changing;
+use crate::units::own_work::{Changing, Operation};
 use crate::units::{
     probe_ssh_unit, safe_segment, still_starting, NoTarget, OperationResult, SshConnectionParams,
     EVO_NEEDS_ID5,
@@ -679,6 +679,7 @@ fn uninstaller_too_old(script: &[u8], state: &CpaState) -> bool {
 }
 
 async fn install_carplay_adv(
+    operation: &Operation,
     session: &SshSession,
     omap: &OmapTarget,
     rel: &CarPlayAdvRelease,
@@ -827,7 +828,7 @@ async fn install_carplay_adv(
     ));
 
     // 3. Stage installer script and plugin files using verified uploads
-    let work = Changing::start(session)?;
+    let work = Changing::start(operation, session)?;
     let prep = session
         .exec(
             &omap.ksh_cmd(&format!("rm -rf {CPA_STAGE}; mkdir -p {CPA_STAGE}/CarPlayMenu")),
@@ -1055,6 +1056,7 @@ fn last_script_error(out: &str) -> String {
 }
 
 async fn install_aa(
+    operation: &Operation,
     session: &SshSession,
     omap: &OmapTarget,
     rel: &AaRelease,
@@ -1113,7 +1115,7 @@ async fn install_aa(
     }
 
     // Stage script and payload files using verified uploads
-    let work = Changing::start(session)?;
+    let work = Changing::start(operation, session)?;
     let prep = session
         .exec(
             &omap.ksh_cmd(&format!("rm -rf {AA_UPLOAD}; mkdir -p {AA_UPLOAD}/plugin")),
@@ -1239,6 +1241,7 @@ async fn install_aa(
 
 /// Installs an NBT EVO package (`nbtevo_carplay_adv` or `nbtevo_aa`).
 pub async fn install_nbtevo(
+    operation: &Operation,
     params: &SshConnectionParams,
     package_id: &str,
     archive_path: &Path,
@@ -1261,8 +1264,8 @@ pub async fn install_nbtevo(
     let (session, omap) = connect_and_probe_nbtevo(params, logger).await?;
 
     match validated {
-        ValidatedArchive::CarPlayAdv(rel) => install_carplay_adv(&session, &omap, &rel, logger).await,
-        ValidatedArchive::Aa(rel) => install_aa(&session, &omap, &rel, logger).await,
+        ValidatedArchive::CarPlayAdv(rel) => install_carplay_adv(operation, &session, &omap, &rel, logger).await,
+        ValidatedArchive::Aa(rel) => install_aa(operation, &session, &omap, &rel, logger).await,
     }
 }
 
@@ -1271,6 +1274,7 @@ pub async fn install_nbtevo(
 /// `nbtevo_carplay_adv` needs its release archive: only upstream's own script knows every file, link
 /// and boot line it has put on the head unit.
 pub async fn uninstall_nbtevo(
+    operation: &Operation,
     params: &SshConnectionParams,
     package_id: &str,
     archive_path: Option<&Path>,
@@ -1291,18 +1295,19 @@ pub async fn uninstall_nbtevo(
     let (session, omap) = connect_and_probe_nbtevo(params, logger).await?;
 
     match cpa_release {
-        Some(rel) => uninstall_carplay_adv(&session, &omap, &rel, logger).await,
-        None => uninstall_aa(&session, &omap, logger).await,
+        Some(rel) => uninstall_carplay_adv(operation, &session, &omap, &rel, logger).await,
+        None => uninstall_aa(operation, &session, &omap, logger).await,
     }
 }
 
 async fn uninstall_aa(
+    operation: &Operation,
     session: &SshSession,
     omap: &OmapTarget,
     logger: &Logger,
 ) -> Result<OperationResult, String> {
     let mut details = Vec::new();
-    let work = Changing::start(session)?;
+    let work = Changing::start(operation, session)?;
     let prep = session
         .exec(
             &omap.ksh_cmd(&format!("rm -rf {AA_UPLOAD}; mkdir -p {AA_UPLOAD}")),
@@ -1412,6 +1417,7 @@ fn cpa_uninstall_outcome(exit_code: i32, stdout: &str) -> CpaUninstall {
 }
 
 async fn uninstall_carplay_adv(
+    operation: &Operation,
     session: &SshSession,
     omap: &OmapTarget,
     rel: &CarPlayAdvRelease,
@@ -1429,7 +1435,7 @@ async fn uninstall_carplay_adv(
         );
     }
 
-    let work = Changing::start(session)?;
+    let work = Changing::start(operation, session)?;
     let prep = session
         .exec(
             &omap.ksh_cmd(&format!("rm -rf {CPA_STAGE}; mkdir -p {CPA_STAGE}")),
@@ -1513,7 +1519,7 @@ async fn uninstall_carplay_adv(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::core::archive::{extract_archive_by_name, extract_zip_bytes};
     use crate::core::ssh::fake;
@@ -1630,18 +1636,24 @@ mod tests {
         assert!(extract_entries_from_bytes("nbtevo-carplay-advanced.zip", b"not a zip").is_err());
     }
 
+    const AA_FILES: [&str; 7] = [
+        "payload/nbt-aad",
+        "payload/kombi-player",
+        "payload/plugin/NbtAad.manifest",
+        "payload/plugin/NbtAad.xml",
+        "payload/plugin/NbtAad_ALL_Images.zip",
+        "payload/plugin/NbtAad_ALL_Texts.zip",
+        "payload/plugin/libNbtAad.so",
+    ];
+
+    /// The id, file name and content of a small package that passes the check.
+    pub(crate) fn small_package() -> (&'static str, &'static str, Vec<u8>) {
+        ("nbtevo_aa", "aa.nbtpkg", build_aa_nbtpkg(&AA_FILES.map(|n| (n, n.as_bytes())), None))
+    }
+
     #[test]
     fn validates_nbtevo_aa_archive() {
-        let names = [
-            "payload/nbt-aad",
-            "payload/kombi-player",
-            "payload/plugin/NbtAad.manifest",
-            "payload/plugin/NbtAad.xml",
-            "payload/plugin/NbtAad_ALL_Images.zip",
-            "payload/plugin/NbtAad_ALL_Texts.zip",
-            "payload/plugin/libNbtAad.so",
-        ];
-        let files: Vec<(&str, &[u8])> = names.iter().map(|n| (*n, n.as_bytes())).collect();
+        let files = AA_FILES.map(|n| (n, n.as_bytes()));
 
         // Valid .nbtpkg
         let valid_pkg = build_aa_nbtpkg(&files, None);
@@ -1796,7 +1808,7 @@ mod tests {
     #[test]
     fn an_unreadable_carplay_library_is_not_taken_for_an_unlisted_build() {
         let logs = std::env::temp_dir().join(format!("idi-cpa-library-{}", std::process::id()));
-        let (result, commands) = fake::block_on(async {
+        let (result, commands) = with_own_work(OwnWork::NONE, || fake::block_on(async {
             let (session, seen) = fake::connect(|command| match command {
                 c if c == format!("cat '{CONN_LIB}'") => vec![fake::Step::Eof, fake::Step::Close],
                 c if c.starts_with("cat ") => fake::done(0, "hmi"),
@@ -1806,10 +1818,11 @@ mod tests {
             .await;
             let omap = OmapTarget { on_prefix: String::new(), fs_prefix: String::new() };
             let rel = CarPlayAdvRelease { script: b"VERSION=1.5.3\n".to_vec(), plugin: Vec::new() };
-            let result = install_carplay_adv(&session, &omap, &rel, &Logger::new(logs.clone())).await;
+            let operation = Operation::start(UnitFamily::Nbtevo).unwrap();
+            let result = install_carplay_adv(&operation, &session, &omap, &rel, &Logger::new(logs.clone())).await;
             let commands = seen.commands.lock().unwrap().clone();
             (result, commands)
-        });
+        }));
         let _ = std::fs::remove_dir_all(&logs);
         let error = result.unwrap_err();
         assert!(error.starts_with("Could not read the head unit's CarPlay library"), "{error}");
@@ -1829,7 +1842,8 @@ mod tests {
             })
             .await;
             let omap = OmapTarget { on_prefix: String::new(), fs_prefix: String::new() };
-            let result = uninstall_aa(&session, &omap, &Logger::new(logs.clone())).await;
+            let operation = Operation::start(UnitFamily::Nbtevo).unwrap();
+            let result = uninstall_aa(&operation, &session, &omap, &Logger::new(logs.clone())).await;
             let commands = seen.commands.lock().unwrap().clone();
             (result, commands)
         }));
@@ -1878,11 +1892,12 @@ mod tests {
             })
             .await;
             let omap = OmapTarget { on_prefix: String::new(), fs_prefix: String::new() };
+            let operation = Operation::start(UnitFamily::Nbtevo).unwrap();
             let result = match (package, install) {
-                ("aa", true) => install_aa(&session, &omap, &aa, &logger).await,
-                ("aa", false) => uninstall_aa(&session, &omap, &logger).await,
-                (_, true) => install_carplay_adv(&session, &omap, &cpa, &logger).await,
-                (_, false) => uninstall_carplay_adv(&session, &omap, &cpa, &logger).await,
+                ("aa", true) => install_aa(&operation, &session, &omap, &aa, &logger).await,
+                ("aa", false) => uninstall_aa(&operation, &session, &omap, &logger).await,
+                (_, true) => install_carplay_adv(&operation, &session, &omap, &cpa, &logger).await,
+                (_, false) => uninstall_carplay_adv(&operation, &session, &omap, &cpa, &logger).await,
             };
             let commands = seen.commands.lock().unwrap().clone();
             (result, commands)

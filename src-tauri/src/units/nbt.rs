@@ -4,7 +4,7 @@ use crate::core::logger::Logger;
 use crate::core::ssh::{posix_cksum, SshAuth, SshSession};
 use crate::core::usb::write_verified_file;
 use crate::releases::catalog::UnitFamily;
-use crate::units::own_work::Changing;
+use crate::units::own_work::{Changing, Operation};
 use crate::units::{
     complete_answer, detect_python3, parse_df_avail_kb, probe_ssh_unit, safe_segment,
     OperationResult, SshConnectionParams,
@@ -678,6 +678,7 @@ async fn unit_reads_requests(session: &SshSession) -> Result<bool, String> {
 }
 
 pub async fn install_nbt(
+    operation: &Operation,
     params: &SshConnectionParams,
     package_id: &str,
     archive_path: &Path,
@@ -719,7 +720,7 @@ pub async fn install_nbt(
         format!("System: {}", probe.os_info),
     ];
     details.extend(nbt_preflight(&session, logger).await?);
-    let _work = Changing::start(&session)?;
+    let _work = Changing::start(operation, &session)?;
     check_nbt_writable(&session).await?;
 
     match payload {
@@ -974,6 +975,7 @@ async fn is_nbt_installed(session: &SshSession) -> Result<bool, String> {
 }
 
 pub async fn uninstall_nbt(
+    operation: &Operation,
     params: &SshConnectionParams,
     logger: &Logger,
 ) -> Result<OperationResult, String> {
@@ -1005,7 +1007,7 @@ pub async fn uninstall_nbt(
     }
 
     let by_request = unit_reads_requests(&session).await?;
-    let _work = Changing::start(&session)?;
+    let _work = Changing::start(operation, &session)?;
     logger.info(LOG_SRC, "Disabling and stopping NBT CarPlay/AA services...");
     if !by_request {
         let _ = session
@@ -1206,7 +1208,7 @@ fn write_and_verify_usb_file(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::core::ssh::fake::{block_on, connect, done, listen, Step};
     use crate::units::own_work::{own_job_may_run, with_own_work, OwnWork, Restarting, UNIT_RESTARTS};
@@ -1309,6 +1311,13 @@ mod tests {
             data: data.to_vec(),
         }));
         entries
+    }
+
+    /// The id, file name and content of a small package that passes the check.
+    pub(crate) fn small_package() -> (&'static str, &'static str, Vec<u8>) {
+        let entries = slot_entries(b"ELF");
+        let files: Vec<(&str, &[u8])> = entries.iter().map(|e| (e.path.as_str(), e.data.as_slice())).collect();
+        ("nbt_valinet", "package.zip", make_zip(&files))
     }
 
     #[test]
@@ -1621,10 +1630,11 @@ mod tests {
                 password: String::new(),
                 expected_host_key: None,
             };
+            let own = Operation::start(UnitFamily::Nbt).unwrap();
             if operation.contains("remov") {
-                uninstall_nbt(&params, &logger).await
+                uninstall_nbt(&own, &params, &logger).await
             } else {
-                install_nbt(&params, "nbt_valinet", &archive, &logger).await
+                install_nbt(&own, &params, "nbt_valinet", &archive, &logger).await
             }
         });
         let _ = fs::remove_dir_all(&dir);

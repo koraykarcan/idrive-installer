@@ -62,6 +62,22 @@ const cases = [
     "3 dakika",
   ],
   [
+    "Not started: another installation or removal of this app is still running. Wait until it has ended, then try again.",
+    "Başlatılmadı",
+    "hâlâ sürüyor",
+  ],
+  [
+    "Not started: the SSH unlocker that this app opened is still open and can restart the head unit at any time. Let it finish and close its window, then try again.",
+    "Başlatılmadı",
+    "penceresini kapatın",
+  ],
+  [
+    "Not started: this app lost contact with the head unit during an earlier installation or removal, which may still be running there. Keep the ignition on and try again in 4 min.",
+    "Başlatılmadı",
+    "bağlantı koptu",
+    "4 dakika sonra",
+  ],
+  [
     "Dry run failed (exit 1): uninstall.sh: refused, nothing was changed: /var/local/data/CarPlay is a link. Nothing was changed.",
     "ünitedeki /var/local/data/CarPlay bir bağlantı",
     "hiçbir şey değiştirilmedi",

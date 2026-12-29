@@ -8,7 +8,7 @@
 
 use crate::core::logger::Logger;
 use crate::core::ssh::{posix_cksum, ExecOutput, SshAuth, SshSession};
-use crate::units::own_work::{may_start_a_job, Following};
+use crate::units::own_work::{may_start_a_job, Following, Operation};
 use std::future::Future;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -106,7 +106,7 @@ pub struct Stage {
 pub const BUSY: &str = "An installation is still running on the head unit. Wait a few minutes, then try again.";
 
 /// Makes an empty staging folder.
-pub async fn new_stage(session: &SshSession) -> Result<Stage, String> {
+pub async fn new_stage(_: &Operation, session: &SshSession) -> Result<Stage, String> {
     // Said again in `Following::start`, which counts. Here it saves the upload.
     may_start_a_job()?;
     let id = format!(
@@ -343,6 +343,7 @@ async fn ask(link: &mut Option<SshSession>, auth: &SshAuth, poll: &str) -> Resul
 mod tests {
     use super::*;
     use crate::core::ssh::fake::{block_on, connect, done, Seen, Step};
+    use crate::releases::catalog::UnitFamily;
     use crate::units::own_work::{own_job_may_run, with_own_work, OwnWork, UNIT_RESTARTS};
     use std::sync::Mutex;
 
@@ -477,7 +478,8 @@ mod tests {
             with_own_work(own, || {
                 block_on(async {
                     let (session, seen) = connect(|_| done(0, "@@end\n")).await;
-                    assert_eq!(new_stage(&session).await.map(|_| ()), Err(UNIT_RESTARTS.into()));
+                    let operation = Operation::start(UnitFamily::Entrynav2).unwrap();
+                    assert_eq!(new_stage(&operation, &session).await.map(|_| ()), Err(UNIT_RESTARTS.into()));
                     assert!(seen.commands.lock().unwrap().is_empty());
                 })
             });

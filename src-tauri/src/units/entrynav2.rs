@@ -16,6 +16,7 @@ use crate::units::entrynav2_job::{
     came_to_its_end, clear_stage, installed, new_stage, remote, run_job, upload_uninstaller, JobKind,
     BUSY, DRYRUN, STAGE,
 };
+use crate::units::own_work::Operation;
 use crate::units::{
     complete_answer, parse_df_avail_kb, probe_ssh_unit, safe_segment, OperationResult, SshConnectionParams,
     ANSWER_END,
@@ -76,14 +77,15 @@ struct ValidatedAaArchive {
 
 /// Installs an EntryNav2 package (`entrynav2_carplay` or `entrynav2_aa`) over SSH.
 pub async fn install_entrynav2(
+    operation: &Operation,
     params: &SshConnectionParams,
     package_id: &str,
     archive_path: &Path,
     logger: &Logger,
 ) -> Result<OperationResult, String> {
     match package_id {
-        "entrynav2_carplay" => install_carplay(params, archive_path, logger).await,
-        "entrynav2_aa" => install_aa(params, archive_path, logger).await,
+        "entrynav2_carplay" => install_carplay(operation, params, archive_path, logger).await,
+        "entrynav2_aa" => install_aa(operation, params, archive_path, logger).await,
         other => Err(format!(
             "Unsupported EntryNav2 package '{other}'. Expected 'entrynav2_carplay' or 'entrynav2_aa'."
         )),
@@ -92,13 +94,14 @@ pub async fn install_entrynav2(
 
 /// Safely uninstalls an EntryNav2 package (`entrynav2_carplay` or `entrynav2_aa`) over SSH.
 pub async fn uninstall_entrynav2(
+    operation: &Operation,
     params: &SshConnectionParams,
     package_id: &str,
     logger: &Logger,
 ) -> Result<OperationResult, String> {
     match package_id {
-        "entrynav2_carplay" => uninstall_carplay(params, logger).await,
-        "entrynav2_aa" => uninstall_aa(params, logger).await,
+        "entrynav2_carplay" => uninstall_carplay(operation, params, logger).await,
+        "entrynav2_aa" => uninstall_aa(operation, params, logger).await,
         other => Err(format!(
             "Unsupported EntryNav2 package '{other}'. Expected 'entrynav2_carplay' or 'entrynav2_aa'."
         )),
@@ -110,6 +113,7 @@ pub async fn uninstall_entrynav2(
 // ---------------------------------------------------------------------------
 
 async fn install_carplay(
+    operation: &Operation,
     params: &SshConnectionParams,
     archive_path: &Path,
     logger: &Logger,
@@ -182,7 +186,7 @@ async fn install_carplay(
     }
 
     let unpacked: usize = validated.entries.iter().map(|e| e.data.len()).sum();
-    let stage = new_stage(&session).await?;
+    let stage = new_stage(operation, &session).await?;
     let staged = match check_carplay_space(&stage.space, unpacked as u64 / 1024 + 1) {
         Ok(()) => stage_carplay(&session, &validated, logger).await,
         Err(e) => Err(e),
@@ -370,6 +374,7 @@ async fn rehearse_carplay(session: &SshSession, kind: JobKind, logger: &Logger) 
 }
 
 async fn uninstall_carplay(
+    operation: &Operation,
     params: &SshConnectionParams,
     logger: &Logger,
 ) -> Result<OperationResult, String> {
@@ -394,7 +399,7 @@ async fn uninstall_carplay(
         });
     }
 
-    let stage = new_stage(&session).await?;
+    let stage = new_stage(operation, &session).await?;
     let ready = match upload_uninstaller(&session).await {
         Ok(()) => rehearse_carplay(&session, JobKind::Uninstall, logger).await,
         Err(e) => Err(e),
@@ -443,6 +448,7 @@ async fn uninstall_carplay(
 // ---------------------------------------------------------------------------
 
 async fn install_aa(
+    operation: &Operation,
     params: &SshConnectionParams,
     archive_path: &Path,
     logger: &Logger,
@@ -496,7 +502,7 @@ async fn install_aa(
         format!("Free space on /: {} MB (minimum {} MB)", free_kb / 1024, AA_MIN_FREE_KB / 1024),
     );
 
-    let stage = new_stage(&session).await?;
+    let stage = new_stage(operation, &session).await?;
     let (notes, usb_only) = match stage_aa(&session, &validated, logger).await {
         Ok(checked) => checked,
         Err(e) => {
@@ -634,6 +640,7 @@ async fn stage_aa(
 }
 
 async fn uninstall_aa(
+    operation: &Operation,
     params: &SshConnectionParams,
     logger: &Logger,
 ) -> Result<OperationResult, String> {
@@ -677,7 +684,7 @@ async fn uninstall_aa(
         LOG_SOURCE,
         format!("Removing {AA_DIR}, {AA_PLUGIN}, and {AA_DATA}..."),
     );
-    let stage = new_stage(&session).await?;
+    let stage = new_stage(operation, &session).await?;
     let session = run_job(session, &SshAuth::from(params), stage, JobKind::AaUninstall, logger).await?;
 
     let left = session
@@ -1149,10 +1156,11 @@ fn parse_aa_compat_verdict(out: &str) -> Result<(Vec<String>, bool), String> {
 // ---------------------------------------------------------------------------
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::core::archive::extract_archive_by_name;
     use crate::core::ssh::fake::{block_on, connect, done, listen};
+    use crate::units::own_work::{with_own_work, OwnWork};
     use flate2::write::GzEncoder;
     use flate2::Compression;
     use std::io::Write;
@@ -1338,18 +1346,24 @@ mod tests {
         });
     }
 
+    /// The id, file name and content of a small package that passes the check.
+    pub(crate) fn small_package() -> (&'static str, &'static str, Vec<u8>) {
+        let mut files: Vec<(String, Vec<u8>)> =
+            build_aa_entries("", &[]).into_iter().map(|e| (e.path, e.data)).collect();
+        files.sort();
+        let files: Vec<(&str, &[u8])> = files.iter().map(|(p, d)| (p.as_str(), d.as_slice())).collect();
+        ("entrynav2_aa", "entrynav2-android-auto-1.1.0-armhf.tar", make_tar_bytes(&files))
+    }
+
     #[test]
     fn android_auto_does_not_look_at_a_unit_with_a_running_job() {
         let dir = std::env::temp_dir().join(format!("idi-aa-busy-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let logger = Logger::new(dir.join("logs"));
-        let mut files: Vec<(String, Vec<u8>)> =
-            build_aa_entries("", &[]).into_iter().map(|e| (e.path, e.data)).collect();
-        files.sort();
-        let files: Vec<(&str, &[u8])> = files.iter().map(|(p, d)| (p.as_str(), d.as_slice())).collect();
-        let archive = dir.join("entrynav2-android-auto-1.1.0-armhf.tar");
-        std::fs::write(&archive, make_tar_bytes(&files)).unwrap();
-        block_on(async {
+        let (_, name, data) = small_package();
+        let archive = dir.join(name);
+        std::fs::write(&archive, data).unwrap();
+        with_own_work(OwnWork::NONE, || block_on(async {
             let (port, seen) = listen(|command| match command {
                 c if c.starts_with("uname -a") => {
                     done(0, "Linux entrynav 3.8.13 armv7l GNU/Linux\n---MARKER---\nHAS_EN2\nIDI_ANSWER_END\n")
@@ -1366,16 +1380,17 @@ mod tests {
                 password: String::new(),
                 expected_host_key: None,
             };
-            let removed = uninstall_aa(&params, &logger).await;
+            let operation = Operation::start(UnitFamily::Entrynav2).unwrap();
+            let removed = uninstall_aa(&operation, &params, &logger).await;
             assert_eq!(removed.map(|r| r.message), Err(BUSY.to_string()));
-            let installed = install_aa(&params, &archive, &logger).await;
+            let installed = install_aa(&operation, &params, &archive, &logger).await;
             assert_eq!(installed.map(|r| r.message), Err(BUSY.to_string()));
             let commands = seen.commands.lock().unwrap();
             for looks in ["test -e", "pidof", "df -k /", "rm -rf"] {
                 let looked = commands.iter().any(|c| c.contains(looks) && !c.starts_with("uname -a"));
                 assert!(!looked, "{looks}");
             }
-        });
+        }));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
