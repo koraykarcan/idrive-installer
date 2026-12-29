@@ -14,6 +14,7 @@ use crate::core::logger::Logger;
 use crate::core::ssh::{posix_cksum, SshAuth, SshSession};
 use crate::releases::catalog::{UnitFamily, CPA_FIRST_GUARDED_HUD};
 use crate::releases::parse_version;
+use crate::units::own_work::Changing;
 use crate::units::{
     probe_ssh_unit, safe_segment, still_starting, NoTarget, OperationResult, SshConnectionParams,
     EVO_NEEDS_ID5,
@@ -557,7 +558,9 @@ async fn backup_cpa_files_locally(
 
     let file_count = downloaded.len();
     let backup_path = tokio::task::spawn_blocking(move || -> Result<PathBuf, String> {
+        // A test must not leave files between the backups of the user.
         let backup_dir = dirs::data_local_dir()
+            .filter(|_| !cfg!(test))
             .unwrap_or_else(std::env::temp_dir)
             .join("idrive-installer")
             .join("backups");
@@ -824,6 +827,7 @@ async fn install_carplay_adv(
     ));
 
     // 3. Stage installer script and plugin files using verified uploads
+    let work = Changing::start(session)?;
     let prep = session
         .exec(
             &omap.ksh_cmd(&format!("rm -rf {CPA_STAGE}; mkdir -p {CPA_STAGE}/CarPlayMenu")),
@@ -893,6 +897,8 @@ async fn install_carplay_adv(
     };
 
     unstage_dir(session, omap, CPA_STAGE).await;
+    // From here on it only reads.
+    drop(work);
 
     for line in exec_out.stdout.lines().filter(|l| !l.trim().is_empty()) {
         logger.info(LOG_SRC, format!("  {line}"));
@@ -1107,6 +1113,7 @@ async fn install_aa(
     }
 
     // Stage script and payload files using verified uploads
+    let work = Changing::start(session)?;
     let prep = session
         .exec(
             &omap.ksh_cmd(&format!("rm -rf {AA_UPLOAD}; mkdir -p {AA_UPLOAD}/plugin")),
@@ -1179,6 +1186,8 @@ async fn install_aa(
     };
 
     unstage_dir(session, omap, AA_UPLOAD).await;
+    // From here on it only reads.
+    drop(work);
 
     for line in exec_out.stdout.lines().filter(|l| {
         let t = l.trim();
@@ -1293,6 +1302,7 @@ async fn uninstall_aa(
     logger: &Logger,
 ) -> Result<OperationResult, String> {
     let mut details = Vec::new();
+    let work = Changing::start(session)?;
     let prep = session
         .exec(
             &omap.ksh_cmd(&format!("rm -rf {AA_UPLOAD}; mkdir -p {AA_UPLOAD}")),
@@ -1332,6 +1342,8 @@ async fn uninstall_aa(
     };
 
     unstage_dir(session, omap, AA_UPLOAD).await;
+    // From here on it only reads.
+    drop(work);
 
     if exec_out.exit_code == 0 && exec_out.stdout.contains("NOT_INSTALLED") {
         let msg = "Android Auto (NBT-AAD) is not installed: nothing to remove.";
@@ -1417,6 +1429,7 @@ async fn uninstall_carplay_adv(
         );
     }
 
+    let work = Changing::start(session)?;
     let prep = session
         .exec(
             &omap.ksh_cmd(&format!("rm -rf {CPA_STAGE}; mkdir -p {CPA_STAGE}")),
@@ -1457,6 +1470,8 @@ async fn uninstall_carplay_adv(
         }
     };
     unstage_dir(session, omap, CPA_STAGE).await;
+    // From here on it only reads.
+    drop(work);
 
     let details: Vec<String> = exec_out
         .stdout
@@ -1501,6 +1516,8 @@ async fn uninstall_carplay_adv(
 mod tests {
     use super::*;
     use crate::core::archive::{extract_archive_by_name, extract_zip_bytes};
+    use crate::core::ssh::fake;
+    use crate::units::own_work::{own_job_may_run, with_own_work, OwnWork, Restarting, UNIT_RESTARTS};
 
     fn extract_entries_from_bytes(filename: &str, bytes: &[u8]) -> Result<Vec<ArchiveEntry>, String> {
         let lower = filename.to_ascii_lowercase();
@@ -1778,7 +1795,6 @@ mod tests {
 
     #[test]
     fn an_unreadable_carplay_library_is_not_taken_for_an_unlisted_build() {
-        use crate::core::ssh::fake;
         let logs = std::env::temp_dir().join(format!("idi-cpa-library-{}", std::process::id()));
         let (result, commands) = fake::block_on(async {
             let (session, seen) = fake::connect(|command| match command {
@@ -1802,11 +1818,10 @@ mod tests {
 
     #[test]
     fn a_dropped_link_keeps_the_running_aa_uninstaller() {
-        use crate::core::ssh::{fake, posix_cksum};
         let logs = std::env::temp_dir().join(format!("idi-aa-uninstall-{}", std::process::id()));
         let script = aa_uninstall_script();
         let sum = format!("{} {} x", posix_cksum(script.as_bytes()), script.len());
-        let (result, commands) = fake::block_on(async {
+        let (result, commands) = with_own_work(OwnWork::NONE, || fake::block_on(async {
             let (session, seen) = fake::connect(move |command| match command {
                 c if c.contains("/run.log") => vec![fake::Step::Eof, fake::Step::Close],
                 c if c.starts_with("cksum") => fake::done(0, &sum),
@@ -1817,9 +1832,135 @@ mod tests {
             let result = uninstall_aa(&session, &omap, &Logger::new(logs.clone())).await;
             let commands = seen.commands.lock().unwrap().clone();
             (result, commands)
-        });
+        }));
         let _ = std::fs::remove_dir_all(&logs);
         assert!(result.unwrap_err().starts_with("The link dropped while the head unit was removing"));
         assert!(commands.last().unwrap().contains("/run.log"), "{commands:?}");
+    }
+
+    /// Installs or removes a package on a unit where all goes well, except where `answer` has another answer
+    /// to command number `n`. Returns the commands too.
+    fn run_on_unit(
+        package: &'static str,
+        install: bool,
+        answer: impl Fn(usize, &str) -> Option<Vec<fake::Step>> + Send + 'static,
+    ) -> (Result<OperationResult, String>, Vec<String>) {
+        let logs = std::env::temp_dir().join(format!("idi-evo-run-{}", std::process::id()));
+        let logger = Logger::new(logs.clone());
+        let files = |names: &[&str]| names.iter().map(|n| (n.to_string(), b"x".to_vec())).collect::<Vec<_>>();
+        let cpa = CarPlayAdvRelease { script: b"VERSION=2.0.0\n".to_vec(), plugin: files(&["boot.sh"]) };
+        let aa = AaRelease { bins: files(&["nbt-aad"]), plugin: files(&["libNbtAad.so"]) };
+        let script = match (package, install) {
+            ("aa", true) => aa_install_script().into_bytes(),
+            ("aa", false) => aa_uninstall_script().into_bytes(),
+            _ => cpa.script.clone(),
+        };
+        let sum = |data: &[u8]| format!("{} {} x", posix_cksum(data), data.len());
+        let (of_script, of_file) = (sum(&script), sum(b"x"));
+        let result = fake::block_on(async {
+            let n = std::sync::atomic::AtomicUsize::new(0);
+            let (session, seen) = fake::connect(move |command| {
+                if let Some(steps) = answer(n.fetch_add(1, std::sync::atomic::Ordering::Relaxed), command) {
+                    return steps;
+                }
+                match command {
+                    c if c.contains("/run.log") => fake::done(0, SCRIPT_ENDS_WELL),
+                    c if c.starts_with("cksum") && c.contains(".sh.tmp") && !c.contains("boot.sh") => {
+                        fake::done(0, &of_script)
+                    }
+                    c if c.starts_with("cksum") => fake::done(0, &of_file),
+                    c if c.contains("echo RECORD_END") => fake::done(0, "RECORD_END\nSTATE_END\n"),
+                    c if c.contains("walk()") => fake::done(0, &format!("{START_SCREEN}\n")),
+                    c if c.contains("echo CARPLAY_SW") => fake::done(0, "CARPLAY_SW\n"),
+                    c if c.starts_with("cat '") => fake::done(0, "content"),
+                    _ => fake::done(0, ""),
+                }
+            })
+            .await;
+            let omap = OmapTarget { on_prefix: String::new(), fs_prefix: String::new() };
+            let result = match (package, install) {
+                ("aa", true) => install_aa(&session, &omap, &aa, &logger).await,
+                ("aa", false) => uninstall_aa(&session, &omap, &logger).await,
+                (_, true) => install_carplay_adv(&session, &omap, &cpa, &logger).await,
+                (_, false) => uninstall_carplay_adv(&session, &omap, &cpa, &logger).await,
+            };
+            let commands = seen.commands.lock().unwrap().clone();
+            (result, commands)
+        });
+        for entry in logger.snapshot() {
+            if let Some((_, zip)) = entry.message.split_once(" head unit files to ") {
+                std::fs::remove_file(zip).unwrap();
+            }
+        }
+        let _ = std::fs::remove_dir_all(&logs);
+        result
+    }
+
+    const OPERATIONS: [(&str, bool); 4] = [("aa", true), ("aa", false), ("cpa", true), ("cpa", false)];
+    const SCRIPT_ENDS_WELL: &str =
+        "INSTALL_DONE\nUNINSTALL_DONE\nSUCCESS: install completed\nSUCCESS: uninstall completed\n";
+
+    /// The numbers of the first and the last command that change the unit.
+    fn changes(commands: &[String]) -> std::ops::RangeInclusive<usize> {
+        let is_change = |c: &String| c.contains("rm -rf ");
+        commands.iter().position(is_change).unwrap()..=commands.iter().rposition(is_change).unwrap()
+    }
+
+    #[test]
+    fn no_restart_while_this_app_changes_the_unit() {
+        for (package, install) in OPERATIONS {
+            with_own_work(OwnWork::NONE, || {
+                let allowed = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+                let seen = allowed.clone();
+                let (result, commands) = run_on_unit(package, install, move |_, _| {
+                    seen.lock().unwrap().push(Restarting::start().is_ok());
+                    None
+                });
+                result.unwrap();
+                assert!(commands.iter().any(|c| c.contains("/run.log")));
+                let changes = changes(&commands);
+                let expected: Vec<bool> = (0..commands.len()).map(|n| !changes.contains(&n)).collect();
+                assert_eq!(*allowed.lock().unwrap(), expected, "{package} {install}: {commands:#?}");
+                // The restart that activates the package.
+                assert!(!own_job_may_run(false) && Restarting::start().is_ok());
+            });
+        }
+    }
+
+    #[test]
+    fn whatever_goes_on_without_the_link_counts_as_lost() {
+        for (package, install) in OPERATIONS {
+            let (_, commands) = with_own_work(OwnWork::NONE, || run_on_unit(package, install, |_, _| None));
+            let changes = changes(&commands);
+            for (n, command) in commands.iter().enumerate() {
+                let lost = |answer: fn() -> Vec<fake::Step>| {
+                    with_own_work(OwnWork::NONE, || {
+                        let (result, _) = run_on_unit(package, install, move |at, _| (at == n).then(answer));
+                        if command.contains("/run.log") {
+                            result.unwrap_err();
+                        }
+                        own_job_may_run(false)
+                    })
+                };
+                let expected = changes.contains(&n);
+                assert_eq!(lost(|| vec![fake::Step::Disconnect]), expected, "{package} {install}: {command}");
+                // It ended, or never began.
+                assert!(!lost(|| fake::done(1, "ERROR: x\n")), "{package} {install}: {command}");
+                assert!(!lost(|| vec![fake::Step::Refuse]), "{package} {install}: {command}");
+            }
+        }
+    }
+
+    #[test]
+    fn nothing_is_changed_while_the_unit_goes_down() {
+        for (package, install) in OPERATIONS {
+            let (_, all) = with_own_work(OwnWork::NONE, || run_on_unit(package, install, |_, _| None));
+            with_own_work(OwnWork { restarts: 1, ..OwnWork::NONE }, || {
+                let (result, commands) = run_on_unit(package, install, |_, _| None);
+                assert_eq!(result.unwrap_err(), UNIT_RESTARTS);
+                assert_eq!(commands, all[..*changes(&all).start()]);
+                assert!(!own_job_may_run(false));
+            });
+        }
     }
 }

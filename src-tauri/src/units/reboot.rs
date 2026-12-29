@@ -1,6 +1,6 @@
 //! Restarts a head unit over SSH with the command its own projects use, and checks that it happened.
 
-use crate::core::ssh::{SshSession, COMMAND_REFUSED};
+use crate::core::ssh::{SshSession, COMMAND_REFUSED, LOGIN_TIMED_OUT};
 use crate::releases::catalog::UnitFamily;
 use crate::units::entrynav2_job::installed;
 use crate::units::nbtevo::detect_omap_target;
@@ -13,7 +13,7 @@ const NO_TOOL: &str = "IDI_NO_TOOL";
 /// Printed on EntryNav2 when `systemctl reboot` itself took the restart.
 const ACCEPTED: &str = "IDI_ACCEPTED";
 /// A unit that goes down can answer for some more seconds.
-const PROBE_PAUSE: Duration = Duration::from_secs(5);
+const PROBE_PAUSE: Duration = Duration::from_secs(if cfg!(test) { 0 } else { 5 });
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum SshRestart {
@@ -28,12 +28,12 @@ pub enum SshRestart {
 }
 
 impl SshRestart {
-    /// A changed host key can mean another device. A unit that only wants another password is there and can
-    /// be asked. Any other error means that SSH is not usable.
+    /// A changed host key can mean another device. A unit that wants another password, or does not end the
+    /// login, is there and may be busy. Any other error means that SSH is not usable.
     pub fn without_connection(unit: UnitFamily, error: String) -> Self {
         if error.starts_with("HOST_KEY_MISMATCH") {
             Self::Refused(error)
-        } else if error.starts_with("SSH authentication failed") {
+        } else if error.starts_with("SSH authentication failed") || error == LOGIN_TIMED_OUT {
             no_clear_answer(unit, error)
         } else {
             Self::Failed(error)
@@ -80,8 +80,7 @@ const NBTEVO: &str = "D=/var/opt/hmi/data/rw/carplaymenu; T=; N=; \
     rm -f $D/boot_pending; [ -d $D ] && echo 1 > $D/restart_asked; \
     sync; $N $T appreset || exit 1; sleep 20; echo IDI_STILL_UP";
 
-/// `taken` is true from the moment an EntryNav2 may be going down, also if this future is dropped then. No
-/// other unit can have a job of this app.
+/// `taken` is true from the moment the unit may be going down, also if this future is dropped then.
 pub async fn restart_over_ssh(session: &SshSession, unit: UnitFamily, taken: &mut bool) -> SshRestart {
     restart(session, unit, PROBE_PAUSE, taken).await
 }
@@ -120,7 +119,7 @@ async fn restart(session: &SshSession, unit: UnitFamily, pause: Duration, taken:
     if !answers(session, &are_you_there).await {
         return SshRestart::Failed(NO_ANSWER.into());
     }
-    *taken = unit == UnitFamily::Entrynav2;
+    *taken = true;
     let reply = session
         .exec(&command, Duration::from_secs(60))
         .await
@@ -134,13 +133,13 @@ async fn restart(session: &SshSession, unit: UnitFamily, pause: Duration, taken:
     judge(reply, still_up)
 }
 
-/// Whether the reply of an EntryNav2 proves that no restart began: the command did not run, or it ended with
-/// its own `exit 1` after both ways to restart failed. Another code can come from a shell that systemd has
+/// Whether the reply proves that no restart began: the command did not run, found no tool, or ended with its
+/// own `exit 1` after every way to restart failed. Another code can come from a shell that the unit has
 /// stopped.
 fn did_not_begin(reply: &Result<(i32, String), String>) -> bool {
     match reply {
         Err(e) => e.starts_with(COMMAND_REFUSED),
-        Ok((code, out)) => *code == 1 && !out.contains(ACCEPTED),
+        Ok((code, out)) => out.contains(NO_TOOL) || (*code == 1 && !out.contains(ACCEPTED)),
     }
 }
 
@@ -279,8 +278,7 @@ mod tests {
     }
 
     #[test]
-    fn an_entrynav2_may_be_going_down_unless_it_proves_that_it_is_not() {
-        let mark = |reply, after| run_and_mark(UnitFamily::Entrynav2, EN2_PROBE, reply, after).2;
+    fn a_unit_may_be_going_down_unless_it_proves_that_it_is_not() {
         let may_go_down: [fn() -> Vec<Step>; 7] = [
             || done(0, "IDI_ACCEPTED\nIDI_STILL_UP\n"),
             // The other command took the restart.
@@ -293,19 +291,18 @@ mod tests {
             || vec![Step::Eof, Step::Close],
             || vec![Step::Disconnect],
         ];
-        for reply in may_go_down {
-            assert!(mark(reply, 0), "{:?}", reply().len());
-        }
-        for did_not_begin in [|| done(1, ""), || vec![Step::Refuse]] {
-            assert!(!mark(did_not_begin, 0));
-            // It proves nothing if the unit is gone after that.
-            assert!(mark(did_not_begin, 1));
-        }
-        // These cannot have a job of this app, and the next car may be an EntryNav2.
-        for (unit, probe) in [(UnitFamily::Nbt, NBT_PROBE), (UnitFamily::Nbtevo, EVO_TARGET)] {
-            for (reply, after) in [(may_go_down[2], 0), (may_go_down[6], 1)] {
-                assert!(!run_and_mark(unit, probe, reply, after).2);
+        for (unit, probe) in
+            [(UnitFamily::Entrynav2, EN2_PROBE), (UnitFamily::Nbt, NBT_PROBE), (UnitFamily::Nbtevo, EVO_TARGET)]
+        {
+            let mark = |reply, after| run_and_mark(unit, probe, reply, after).2;
+            for reply in may_go_down {
+                assert!(mark(reply, 0), "{unit:?} {}", reply().len());
             }
+            for did_not_begin in [|| done(1, ""), || vec![Step::Refuse], || done(0, "IDI_NO_TOOL\n")] {
+                assert!(!mark(did_not_begin, 0), "{unit:?}");
+            }
+            // It proves nothing if the unit is gone after that.
+            assert!(mark(|| done(1, ""), 1), "{unit:?}");
         }
         // Nothing was sent.
         let (result, _, taken) = run_and_mark(UnitFamily::Entrynav2, NBT_PROBE, may_go_down[2], 0);
@@ -450,14 +447,16 @@ mod tests {
     }
 
     #[test]
-    fn a_wrong_password_does_not_hide_a_job() {
+    fn a_login_that_fails_does_not_hide_a_job() {
         let wrong = "SSH authentication failed. Check root password (or leave empty on unlocked NBT EVO).";
-        let result = SshRestart::without_connection(UnitFamily::Entrynav2, wrong.into());
-        assert!(matches!(&result, SshRestart::Refused(e) if e.ends_with(&format!("({wrong})"))), "{result:?}");
-        assert_eq!(
-            SshRestart::without_connection(UnitFamily::Nbt, wrong.into()),
-            SshRestart::Failed(wrong.into())
-        );
+        for error in [wrong, LOGIN_TIMED_OUT] {
+            let result = SshRestart::without_connection(UnitFamily::Entrynav2, error.into());
+            assert!(matches!(&result, SshRestart::Refused(e) if e.ends_with(&format!("({error})"))), "{result:?}");
+            assert_eq!(
+                SshRestart::without_connection(UnitFamily::Nbt, error.into()),
+                SshRestart::Failed(error.into())
+            );
+        }
     }
 
     #[test]

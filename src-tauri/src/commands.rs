@@ -9,9 +9,9 @@ use crate::releases::{
 };
 use crate::units::cic::{prepare_cic_usb, read_cic_usb_logs, CicStickReport};
 use crate::units::entrynav2::{install_entrynav2, uninstall_entrynav2};
-use crate::units::entrynav2_job::{own_job_may_run, Restarting};
 use crate::units::nbt::{install_nbt, prepare_nbt_valinet_usb, uninstall_nbt};
 use crate::units::nbtevo::{install_nbtevo, uninstall_nbtevo};
+use crate::units::own_work::{own_job_may_run, Restarting, OWN_JOB_MAY_RUN};
 use crate::units::reboot::{restart_over_ssh, SshRestart, CIC_HAS_NO_SSH};
 use crate::units::ssh_unlock::{
     launch_bavarian_ssh_client, launch_xayanix_evo_ssh_unlocker, write_user_nbt_ssh_bin_to_usb,
@@ -298,8 +298,6 @@ pub async fn reboot_unit_cmd(
     reboot_unit(params, unit, gateway_ip, &state.logger).await
 }
 
-const OWN_JOB_MAY_RUN: &str = "Not restarted: what this app started on the head unit may still be running. Keep the ignition on for 5 minutes, then connect again and check.";
-
 async fn reboot_unit(
     params: Option<SshConnectionParams>,
     unit: UnitFamily,
@@ -315,9 +313,14 @@ async fn reboot_unit(
         Err(reason.to_string())
     };
     // From here to the end no job of this app starts, on whatever page.
-    let Some(mut restarting) = Restarting::start() else {
-        return refuse(OWN_JOB_MAY_RUN);
+    let mut restarting = match Restarting::start() {
+        Ok(restarting) => restarting,
+        Err(reason) => return refuse(reason),
     };
+    // Only an EntryNav2 can be asked below whether a lost job still runs.
+    if unit != UnitFamily::Entrynav2 && own_job_may_run(false) {
+        return refuse(OWN_JOB_MAY_RUN);
+    }
     let mut unit_says_no_job = false;
     if let Some(p) = params {
         logger.info("reboot", format!("Restarting over SSH at {}:{}...", p.host, p.port));
@@ -547,7 +550,7 @@ mod tests {
     use super::*;
     use crate::core::net::hsfz_frame;
     use crate::core::ssh::fake::{block_on, done, listen, Step};
-    use crate::units::entrynav2_job::{with_own_work, Following, OwnWork};
+    use crate::units::own_work::{with_own_work, Following, OwnWork};
     use std::io::{Read, Write};
     use std::time::{Duration, Instant};
 
@@ -591,10 +594,16 @@ mod tests {
     }
 
     const GATEWAY: &str = "Cannot reach HSFZ gateway";
+    const HOUR: Duration = Duration::from_secs(60 * 60);
+
+    /// A lost job on an EntryNav2, and a lost command on another unit.
+    const LOST: [fn(Instant) -> OwnWork; 2] = [
+        |until| OwnWork { lost_until: Some(until), ..OwnWork::NONE },
+        |until| OwnWork { lost_command_until: Some(until), ..OwnWork::NONE },
+    ];
 
     #[test]
     fn the_gateway_does_not_reset_a_unit_while_an_own_job_may_run() {
-        let lost_until = |time| OwnWork { lost_until: Some(time), ..OwnWork::NONE };
         for (unit, params) in [
             (UnitFamily::Entrynav2, None),
             (UnitFamily::Entrynav2, at_port(1)),
@@ -608,28 +617,59 @@ mod tests {
                 assert!(Following::start().is_ok());
             });
             assert_eq!(run(OwnWork { jobs: 1, ..OwnWork::NONE }), OWN_JOB_MAY_RUN);
-            assert_eq!(run(lost_until(Instant::now() + Duration::from_secs(60))), OWN_JOB_MAY_RUN);
-            // Later the reset is the way to recover again.
-            assert!(run(lost_until(Instant::now())).starts_with(GATEWAY));
+            for lost in LOST {
+                assert_eq!(run(lost(Instant::now() + HOUR)), OWN_JOB_MAY_RUN);
+                // Later the reset is the way to recover again.
+                assert!(run(lost(Instant::now())).starts_with(GATEWAY));
+            }
         }
     }
 
     /// An EntryNav2 without a job that answers the restart command with `reply`.
     async fn entrynav2(reply: impl Fn() -> Vec<Step> + Send + Sync + 'static) -> Option<SshConnectionParams> {
+        a_unit(UnitFamily::Entrynav2, reply).await
+    }
+
+    /// A unit on which nothing runs that answers the restart command with `reply`.
+    async fn a_unit(
+        unit: UnitFamily,
+        reply: impl Fn() -> Vec<Step> + Send + Sync + 'static,
+    ) -> Option<SshConnectionParams> {
         let (port, _) = listen(move |command| match command {
-            c if c.starts_with("uname") => {
+            c if c.contains("IDI_STILL_UP") => reply(),
+            c if c.starts_with("uname") && unit == UnitFamily::Entrynav2 => {
                 done(0, "Linux entrynav 3.8.13 armv7l GNU/Linux\n---MARKER---\nHAS_EN2\nIDI_ANSWER_END\n")
             }
+            c if c.starts_with("uname") => {
+                done(0, "QNX hu 6.5.0 x86pc x86\n---MARKER---\nHAS_INTEL\nHAS_NBT_RW\nIDI_ANSWER_END\n")
+            }
+            c if c.starts_with("echo S=") => done(0, "S=QNX\nN=hu-omap\nEVO_ID5\nIDI_ANSWER_END\n"),
             c if c.contains("job_running && echo @@busy") => done(0, "@@end\n"),
-            c if c.contains("systemctl reboot") => reply(),
             _ => done(0, ""),
         })
         .await;
         at_port(port)
     }
 
+    /// Neither the SSH restart nor the gateway reset may cut off a script that lost its link.
     #[test]
-    fn no_job_starts_on_an_entrynav2_that_may_be_going_down() {
+    fn an_nbt_or_nbt_evo_is_not_restarted_while_a_lost_script_may_run() {
+        for unit in [UnitFamily::Nbt, UnitFamily::Nbtevo] {
+            let run = |own, reply: fn() -> Vec<Step>| {
+                with_own_work(own, || block_on(async { restart(a_unit(unit, reply).await, unit).await }))
+            };
+            for lost in LOST {
+                let in_an_hour = lost(Instant::now() + HOUR);
+                assert_eq!(run(in_an_hour, || panic!("restarted")), OWN_JOB_MAY_RUN, "{unit:?}");
+                // Later both ways are open again.
+                let error = run(lost(Instant::now()), || done(1, ""));
+                assert!(error.starts_with(GATEWAY), "{unit:?}: {error}");
+            }
+        }
+    }
+
+    #[test]
+    fn no_job_starts_on_a_unit_that_may_be_going_down() {
         let dir = std::env::temp_dir().join(format!("idi-reboot-accepted-{}", std::process::id()));
         let logger = Logger::new(dir.clone());
         // systemd can still be stopping services when the connection is gone.
@@ -637,14 +677,20 @@ mod tests {
             assert!(Following::start().is_err());
             done(0, "IDI_ACCEPTED\nIDI_STILL_UP\n")
         };
-        for (reply, says) in [(accepted, "accepted the restart"), (|| vec![Step::Disconnect], "is restarting")] {
+        let gone: fn() -> Vec<Step> = || vec![Step::Disconnect];
+        for (unit, reply, says) in [
+            (UnitFamily::Entrynav2, accepted, "accepted the restart"),
+            (UnitFamily::Entrynav2, gone, "is restarting"),
+            (UnitFamily::Nbt, gone, "is restarting"),
+            (UnitFamily::Nbtevo, gone, "is restarting"),
+        ] {
             with_own_work(OwnWork::NONE, || {
                 block_on(async {
-                    let unit = entrynav2(reply).await;
-                    let result = reboot_unit(unit, UnitFamily::Entrynav2, None, &logger).await.unwrap();
+                    let params = a_unit(unit, reply).await;
+                    let result = reboot_unit(params, unit, None, &logger).await.unwrap();
                     assert!(result.message.contains(says), "{}", result.message);
                 });
-                assert!(Following::start().is_err(), "{says}");
+                assert!(Following::start().is_err(), "{unit:?}: {says}");
             });
         }
         let _ = std::fs::remove_dir_all(&dir);
@@ -680,7 +726,7 @@ mod tests {
             let error = block_on(async { restart(entrynav2(reply).await, UnitFamily::Entrynav2).await });
             assert_eq!(Following::start().is_ok(), may_start, "{error}");
             // The way out if nothing happens.
-            assert!(Restarting::start().is_some());
+            assert!(Restarting::start().is_ok());
             error
         };
         // `systemctl` failed and `reboot` took it.
@@ -761,8 +807,11 @@ mod tests {
         let (error, asked) = run(OwnWork { jobs: 1, ..OwnWork::NONE }, "@@end\n");
         assert!(error == OWN_JOB_MAY_RUN && !asked, "{error}");
         // The unit says that a lost job is over: both ways are open.
-        let lost_until = Some(Instant::now() + Duration::from_secs(60));
-        let (error, asked) = run(OwnWork { lost_until, ..OwnWork::NONE }, "@@end\n");
+        let [lost_job, lost_command] = LOST.map(|lost| lost(Instant::now() + HOUR));
+        let (error, asked) = run(lost_job, "@@end\n");
         assert!(error.starts_with(GATEWAY) && asked, "{error}");
+        // It knows nothing about a command on another unit, and the gateway cannot tell them apart.
+        let (error, asked) = run(lost_command, "@@end\n");
+        assert!(error == OWN_JOB_MAY_RUN && asked, "{error}");
     }
 }
