@@ -2,9 +2,10 @@ pub mod cic;
 pub mod entrynav2;
 pub mod nbt;
 pub mod nbtevo;
+pub mod reboot;
 pub mod ssh_unlock;
 
-use crate::core::ssh::{SshAuth, SshSession};
+use crate::core::ssh::{ExecOutput, SshAuth, SshSession};
 use crate::releases::catalog::UnitFamily;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -91,6 +92,21 @@ pub(crate) fn parse_df_avail_kb(output: &str) -> Option<u64> {
     None
 }
 
+/// Printed last by the scripts that identify a unit.
+pub(crate) const ANSWER_END: &str = "IDI_ANSWER_END";
+
+/// A unit that is shutting down can kill such a script. What is missing then says nothing about the unit.
+pub(crate) fn complete_answer(out: ExecOutput) -> Result<ExecOutput, String> {
+    if out.exit_code == 0 && out.stdout.trim_end().lines().last() == Some(ANSWER_END) {
+        return Ok(out);
+    }
+    Err(format!(
+        "The head unit gave no complete answer (exit {}). It may be starting or shutting down: \
+         wait 2 minutes and try again. Nothing was written.",
+        out.exit_code
+    ))
+}
+
 pub(crate) fn detect_python3() -> Option<String> {
     let candidates: &[&str] = if cfg!(windows) {
         &["py", "python", "python3"]
@@ -164,9 +180,9 @@ async fn probe_unit(
         [ -d /var/opt/hmi/data/rw ] && echo 'HAS_NBT_RW'; \
         ([ -e /lib/ld-linux-armhf.so.3 ] && [ -d /opt/hmi ]) && echo 'HAS_EN2'; \
         ls -d /var/opt/hmi/data/rw/NbtAndroidAutoRT /opt/hmi/ID5/data/ro/Plugins/NbtAad /var/opt/hmi/data/ID5/Plugins/NbtAad /opt/aa /opt/carplay 2>/dev/null; \
-        echo '---DF---'; df -k /var/opt /fs/sda0 / 2>/dev/null | tail -n 3";
+        echo '---DF---'; df -k /var/opt /fs/sda0 / 2>/dev/null | tail -n 3; echo IDI_ANSWER_END";
 
-    let out = session.exec(cmd, Duration::from_secs(20)).await?;
+    let out = complete_answer(session.exec(cmd, Duration::from_secs(20)).await?)?;
     let text = out.stdout;
     let first_line = text.lines().next().unwrap_or("unknown").trim().to_string();
     let arch = detect_arch(&first_line).to_string();
@@ -221,6 +237,53 @@ async fn probe_unit(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::ssh::fake::{block_on, connect, done};
+
+    fn probe_answer(code: u32, answer: &'static str) -> Result<UnitProbeResult, String> {
+        block_on(async {
+            let (session, _) = connect(move |_| done(code, answer)).await;
+            probe_ssh_unit(&session, UnitFamily::Nbt).await
+        })
+    }
+
+    #[test]
+    fn a_cut_probe_is_an_error_and_not_another_unit() {
+        for (code, cut) in [
+            (143, ""),
+            (128, "QNX hu 6.5.0 x86pc x86\n---MARKER---\nHAS_NBT_RW\n"),
+            (0, "QNX hu 6.5.0 x86pc x86\n---MARKER---\nHAS_NBT_RW\n"),
+            (143, "QNX hu 6.5.0 x86pc x86\n---MARKER---\nIDI_ANSWER_END\n"),
+            // The command line itself, and not its answer.
+            (0, "uname -a; echo '---MARKER---'; echo IDI_ANSWER_END\n"),
+        ] {
+            let error = probe_answer(code, cut).unwrap_err();
+            assert!(error.starts_with(&format!("The head unit gave no complete answer (exit {code}).")), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_complete_probe_gives_the_unit_and_its_free_space() {
+        let with_df = "QNX hu 6.5.0 x86pc x86\n---MARKER---\nHAS_NBT_RW\n---DF---\n\
+            /dev/hd0t177 2048000 1024000 1024000 50% /var/opt/\nIDI_ANSWER_END\n";
+        let probe = probe_answer(0, with_df).unwrap();
+        assert!(probe.matches_expected);
+        assert_eq!((probe.free_space_mb, probe.warnings.len()), (Some(1000), 0));
+
+        let without_df = "QNX hu 6.5.0 x86pc x86\n---MARKER---\nHAS_NBT_RW\n---DF---\nIDI_ANSWER_END\n";
+        assert_eq!(probe_answer(0, without_df).unwrap().free_space_mb, None);
+    }
+
+    /// Runs the read-only script on this computer, where none of its tests is true.
+    #[cfg(unix)]
+    #[test]
+    fn the_probe_script_ends_well_when_nothing_is_found() {
+        block_on(async {
+            let (session, _) = connect(crate::core::ssh::fake::run_here).await;
+            let probe = identify_ssh_unit(&session).await.unwrap();
+            assert_eq!(probe.detected_unit, None);
+            assert!(probe.free_space_mb.is_some());
+        });
+    }
 
     #[test]
     fn detects_each_supported_family() {
