@@ -15,7 +15,7 @@
 use crate::core::archive::{extract_archive_from_path, sanitize_archive_path, ArchiveEntry};
 use crate::core::http::sha256_file;
 use crate::core::logger::Logger;
-use crate::units::OperationResult;
+use crate::units::{safe_segment, OperationResult};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -361,6 +361,7 @@ const CARPLAY_SETTINGS: [&str; 3] = ["drive.txt", "name.txt", "buttons.txt"];
 /// The settings that the installer of this CarPlay release leaves alone on the CIC when the stick
 /// does not have them. An error if the release does not keep the identity or one of its settings:
 /// upstream documents this for every release so far, but the next one may work differently.
+/// The names lead to files on the stick, so each has to be the name of one file in `CPLSET`.
 fn settings_kept_by_update(payload: &[ArchiveEntry]) -> Result<Vec<String>, String> {
     let file = |path: &str| payload.iter().find(|e| e.path.eq_ignore_ascii_case(path));
     let script = file("CPL/install.sh")
@@ -383,7 +384,9 @@ fn settings_kept_by_update(payload: &[ArchiveEntry]) -> Result<Vec<String>, Stri
     let keeps_settings = CARPLAY_SETTINGS.iter().all(|name| {
         file(&format!("CPLSET/{name}")).is_none() || kept.iter().any(|k| k == name)
     });
-    if !keeps_identity || !keeps_settings {
+    // Windows takes dots off the end of a name, which makes it another one.
+    let only_names = kept.iter().all(|name| safe_segment(name) && !name.ends_with('.'));
+    if !keeps_identity || !keeps_settings || !only_names {
         return Err(
             "This CarPlay release does not show that it keeps the certificate files and settings on the CIC. \
              Choose another release, or prepare an install stick with your certificate files. Nothing was written."
@@ -400,7 +403,8 @@ fn set_aside(
     rel_path: &str,
     from_release: impl Fn(&[u8]) -> bool,
 ) -> Result<Option<String>, String> {
-    let path = usb_root_canon.join(rel_path);
+    let rel_path = validate_cic_rel_path(rel_path)?;
+    let path = usb_root_canon.join(&rel_path);
     let Ok(meta) = fs::symlink_metadata(&path) else {
         return Ok(None);
     };
@@ -1666,14 +1670,34 @@ mod tests {
             String::new(),
             KEEPS.replace("elif [ ! -f", "elif [ -f"),
             KEEPS.replace(" drive.txt", ""),
+            // A name that leads out of the folder of the settings.
+            KEEPS.replace("logs.on", "../photo.jpg"),
+            KEEPS.replace("logs.on", ".."),
+            KEEPS.replace("logs.on", "..."),
+            KEEPS.replace("logs.on", "/photo.jpg"),
+            KEEPS.replace("logs.on", "..\\photo.jpg"),
+            KEEPS.replace("logs.on", "sub/photo.jpg"),
+            KEEPS.replace("logs.on", "C:photo.jpg"),
         ] {
             fs::write(&archive, files(&script)).unwrap();
             let usb = base.join("clean");
             fs::create_dir_all(usb.join("MFI")).unwrap();
             fs::write(usb.join("MFI/identity.pk8"), "own key").unwrap();
+            fs::create_dir_all(usb.join("CPLSET/sub")).unwrap();
+            for own in ["photo.jpg", "CPLSET/sub/photo.jpg"] {
+                fs::write(usb.join(own), "holidays").unwrap();
+            }
             assert!(update(&usb).unwrap_err().contains("does not show that it keeps"), "{script}");
             assert!(usb.join("MFI/identity.pk8").is_file() && !usb.join("copie_scr.sh").exists());
+            assert!(usb.join("photo.jpg").is_file() && usb.join("CPLSET/sub/photo.jpg").is_file(), "{script}");
         }
+
+        // The step itself refuses such a path too.
+        let root = fs::canonicalize(base.join("clean")).unwrap();
+        for path in ["CPLSET/../photo.jpg", "../usb/copie_scr.sh", "/photo.jpg", "CPLSET/photo.jpg:x"] {
+            assert!(set_aside(&root, path, |_| true).unwrap_err().starts_with("Refused"), "{path}");
+        }
+        assert!(root.join("photo.jpg").is_file() && usb.join("copie_scr.sh").is_file());
 
         // Android Auto has no such update, and a first installation still needs the files.
         fs::write(&archive, files(KEEPS)).unwrap();
