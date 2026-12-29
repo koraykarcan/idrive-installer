@@ -58,15 +58,25 @@ impl OwnWork {
     }
 
     fn allows_an_operation(&self, unit: UnitFamily) -> Result<(), String> {
+        // An EntryNav2 says itself whether a lost job still runs there, and no other unit passes for one.
+        self.allows_after_a_loss(self.lost_command_until.filter(|_| unit != UnitFamily::Entrynav2))
+    }
+
+    fn allows_the_unlocker(&self) -> Result<(), String> {
+        self.allows_a_job()?;
+        // The gateway restarts whatever head unit is connected and asks none of them.
+        self.allows_after_a_loss(self.lost_command_until.max(self.lost_until))
+    }
+
+    /// Nothing else runs, and what was lost before has ended. `lost_until`: it may still run until then.
+    fn allows_after_a_loss(&self, lost_until: Option<Instant>) -> Result<(), String> {
         if self.operation {
             return Err(OPERATION_RUNS.into());
         }
         if self.unlockers > 0 {
             return Err(UNLOCKER_CAN_RESTART.into());
         }
-        // An EntryNav2 says itself whether a lost job still runs there, and no other unit passes for one.
-        let lost = self.lost_command_until.filter(|_| unit != UnitFamily::Entrynav2);
-        let left = lost.map_or(Duration::ZERO, |until| until.saturating_duration_since(Instant::now()));
+        let left = lost_until.map_or(Duration::ZERO, |until| until.saturating_duration_since(Instant::now()));
         if !left.is_zero() {
             return Err(format!(
                 "Not started: this app lost contact with the head unit during an earlier installation or removal, which may still be running there. Keep the ignition on and try again in {} min.",
@@ -74,11 +84,6 @@ impl OwnWork {
             ));
         }
         Ok(())
-    }
-
-    fn allows_the_unlocker(&self) -> Result<(), String> {
-        self.allows_a_job()?;
-        self.allows_an_operation(UnitFamily::Nbtevo)
     }
 
     fn start_a_job(&mut self) -> Result<(), String> {
@@ -364,10 +369,22 @@ mod tests {
             lost(LOST_JOB);
             assert!(SSH_FAMILIES.iter().all(|unit| Operation::start(*unit).is_ok()) && Unlocker::start().is_ok());
         });
-        // A lost job on an EntryNav2: a new attempt repairs it.
+        // A lost job on an EntryNav2: a new attempt repairs it, but the unlocker would restart that unit too.
         with_own_work(OwnWork::NONE, || {
-            own_work().lost_until = Some(Instant::now() + LOST_JOB);
-            assert!(SSH_FAMILIES.iter().all(|unit| Operation::start(*unit).is_ok()) && Unlocker::start().is_ok());
+            let lost_job = |ago| own_work().lost_until = Some(Instant::now() + LOST_JOB - ago);
+            lost_job(Duration::from_secs(70));
+            assert!(SSH_FAMILIES.iter().all(|unit| Operation::start(*unit).is_ok()));
+            for refused in [refusal(Unlocker::may_start()), refusal(Unlocker::start())] {
+                assert!(refused.contains("lost contact") && refused.ends_with(" in 4 min."), "{refused}");
+            }
+            // It waits for whatever ends last.
+            lost(Duration::from_secs(130));
+            assert!(refusal(Unlocker::start()).ends_with(" in 4 min."));
+            lost(Duration::from_secs(10));
+            assert!(refusal(Unlocker::start()).ends_with(" in 5 min."));
+            lost(LOST_JOB);
+            lost_job(LOST_JOB);
+            assert!(Unlocker::start().is_ok());
         });
     }
 
