@@ -609,6 +609,17 @@ async fn unstage_dir(session: &SshSession, omap: &OmapTarget, dir: &str) {
         .await;
 }
 
+/// Ends work whose script did not run: the staging folder goes. Returns the error for the user.
+async fn give_up(session: &SshSession, omap: &OmapTarget, dir: &str, work: &Changing<'_>, error: String) -> String {
+    unstage_dir(session, omap, dir).await;
+    work.explain(error)
+}
+
+/// For a script that never ran, see `Changing::lost`. `what`: the installation or the removal.
+fn never_started(what: &str, error: &str) -> String {
+    format!("The {what} could not be started: {}. Nothing was changed on the head unit.", error.trim_end_matches('.'))
+}
+
 /// The `VERSION=` line of upstream's script.
 fn script_version(script: &[u8]) -> Option<semver::Version> {
     String::from_utf8_lossy(script)
@@ -834,7 +845,8 @@ async fn install_carplay_adv(
             &omap.ksh_cmd(&format!("rm -rf {CPA_STAGE}; mkdir -p {CPA_STAGE}/CarPlayMenu")),
             Duration::from_secs(20),
         )
-        .await?;
+        .await
+        .map_err(|e| work.explain(e))?;
     if prep.exit_code != 0 {
         return Err(
             "Could not create upload folder on head unit (storage full or read-only?). Nothing was installed."
@@ -872,8 +884,8 @@ async fn install_carplay_adv(
     .await;
 
     if let Err(e) = stage_result {
-        unstage_dir(session, omap, CPA_STAGE).await;
-        return Err(format!("Upload failed: {e}. Nothing was installed."));
+        let error = format!("Upload failed: {e}. Nothing was installed.");
+        return Err(give_up(session, omap, CPA_STAGE, &work, error).await);
     }
 
     // 4. Execute upstream installer script on hu-omap
@@ -888,13 +900,14 @@ async fn install_carplay_adv(
 
     let exec_out = match run_res {
         Ok(out) => out,
-        Err(e) => {
-            // Do not delete staging folder if link dropped mid-install; the unit script may still be running.
+        // Do not delete staging folder if link dropped mid-install; the unit script may still be running.
+        Err(e) if work.lost() => {
             return Err(format!(
                 "The link dropped while the installer ran on the head unit ({e}). \
                  It finishes or rolls back by itself: keep the ignition on for 5 minutes, then check the unit."
             ));
         }
+        Err(e) => return Err(give_up(session, omap, CPA_STAGE, &work, never_started("installation", &e)).await),
     };
 
     unstage_dir(session, omap, CPA_STAGE).await;
@@ -1121,7 +1134,8 @@ async fn install_aa(
             &omap.ksh_cmd(&format!("rm -rf {AA_UPLOAD}; mkdir -p {AA_UPLOAD}/plugin")),
             Duration::from_secs(20),
         )
-        .await?;
+        .await
+        .map_err(|e| work.explain(e))?;
     if prep.exit_code != 0 {
         return Err(
             "Could not create upload folder on head unit (storage full or read-only?). Nothing was installed."
@@ -1169,8 +1183,8 @@ async fn install_aa(
     .await;
 
     if let Err(e) = stage_res {
-        unstage_dir(session, omap, AA_UPLOAD).await;
-        return Err(format!("Upload failed: {e}. Nothing was installed."));
+        let error = format!("Upload failed: {e}. Nothing was installed.");
+        return Err(give_up(session, omap, AA_UPLOAD, &work, error).await);
     }
 
     logger.info(LOG_SRC, "Running NBT-AAD installer on head unit...");
@@ -1179,12 +1193,14 @@ async fn install_aa(
     ));
     let exec_out = match session.exec(&run_cmd, Duration::from_secs(600)).await {
         Ok(out) => out,
-        Err(e) => {
+        // Keep the staging folder: the script may still be running on the unit.
+        Err(e) if work.lost() => {
             return Err(format!(
                 "The link dropped while the head unit was installing ({e}). \
                  It finishes by itself: keep the ignition on for 5 minutes, then check the unit."
             ));
         }
+        Err(e) => return Err(give_up(session, omap, AA_UPLOAD, &work, never_started("installation", &e)).await),
     };
 
     unstage_dir(session, omap, AA_UPLOAD).await;
@@ -1313,7 +1329,8 @@ async fn uninstall_aa(
             &omap.ksh_cmd(&format!("rm -rf {AA_UPLOAD}; mkdir -p {AA_UPLOAD}")),
             Duration::from_secs(20),
         )
-        .await?;
+        .await
+        .map_err(|e| work.explain(e))?;
     if prep.exit_code != 0 {
         return Err("Could not create temporary staging folder on head unit.".into());
     }
@@ -1327,8 +1344,8 @@ async fn uninstall_aa(
         )
         .await
     {
-        unstage_dir(session, omap, AA_UPLOAD).await;
-        return Err(format!("Failed to upload uninstall script: {e}"));
+        let error = format!("Failed to upload uninstall script: {e}");
+        return Err(give_up(session, omap, AA_UPLOAD, &work, error).await);
     }
 
     logger.info(LOG_SRC, "Running NBT-AAD uninstaller on head unit...");
@@ -1338,12 +1355,13 @@ async fn uninstall_aa(
     let exec_out = match session.exec(&run_cmd, Duration::from_secs(300)).await {
         Ok(out) => out,
         // Keep the staging folder: the script may still be running on the unit.
-        Err(e) => {
+        Err(e) if work.lost() => {
             return Err(format!(
                 "The link dropped while the head unit was removing Android Auto ({e}). \
                  It finishes by itself: keep the ignition on for 5 minutes, then check the unit."
             ));
         }
+        Err(e) => return Err(give_up(session, omap, AA_UPLOAD, &work, never_started("removal", &e)).await),
     };
 
     unstage_dir(session, omap, AA_UPLOAD).await;
@@ -1441,7 +1459,8 @@ async fn uninstall_carplay_adv(
             &omap.ksh_cmd(&format!("rm -rf {CPA_STAGE}; mkdir -p {CPA_STAGE}")),
             Duration::from_secs(20),
         )
-        .await?;
+        .await
+        .map_err(|e| work.explain(e))?;
     if prep.exit_code != 0 {
         return Err("Could not create temporary staging folder on head unit.".into());
     }
@@ -1454,8 +1473,8 @@ async fn uninstall_carplay_adv(
         )
         .await
     {
-        unstage_dir(session, omap, CPA_STAGE).await;
-        return Err(format!("Failed to upload uninstall script: {e}"));
+        let error = format!("Failed to upload uninstall script: {e}");
+        return Err(give_up(session, omap, CPA_STAGE, &work, error).await);
     }
 
     logger.info(LOG_SRC, "Running CarPlay Advanced Settings' own uninstaller on head unit...");
@@ -1468,12 +1487,13 @@ async fn uninstall_carplay_adv(
     {
         Ok(out) => out,
         // Keep the staging folder: the script may still be running on the unit.
-        Err(e) => {
+        Err(e) if work.lost() => {
             return Err(format!(
                 "The link dropped while the uninstaller ran on the head unit ({e}). \
                  It finishes or rolls back by itself: keep the ignition on for 5 minutes, then check the unit."
             ));
         }
+        Err(e) => return Err(give_up(session, omap, CPA_STAGE, &work, never_started("removal", &e)).await),
     };
     unstage_dir(session, omap, CPA_STAGE).await;
     // From here on it only reads.
@@ -1948,20 +1968,37 @@ pub(crate) mod tests {
             let (_, commands) = with_own_work(OwnWork::NONE, || run_on_unit(package, install, |_, _| None));
             let changes = changes(&commands);
             for (n, command) in commands.iter().enumerate() {
-                let lost = |answer: fn() -> Vec<fake::Step>| {
+                let case = format!("{package} {install}: {command}");
+                let runs_script = command.contains("/run.log");
+                let run = |answer: fn() -> Vec<fake::Step>| {
                     with_own_work(OwnWork::NONE, || {
-                        let (result, _) = run_on_unit(package, install, move |at, _| (at == n).then(answer));
-                        if command.contains("/run.log") {
-                            result.unwrap_err();
-                        }
-                        own_job_may_run(false)
+                        let (result, commands) = run_on_unit(package, install, move |at, _| (at == n).then(answer));
+                        (own_job_may_run(false), result.err().unwrap_or_default(), commands)
                     })
                 };
-                let expected = changes.contains(&n);
-                assert_eq!(lost(|| vec![fake::Step::Disconnect]), expected, "{package} {install}: {command}");
+                let (lost, error, seen) = run(|| vec![fake::Step::Disconnect]);
+                assert_eq!(lost, changes.contains(&n), "{case}");
+                // The script ends by itself, and needs its folder until then.
+                assert_eq!(error.starts_with("The link dropped while the "), runs_script, "{case}: {error}");
+                assert!(!runs_script || seen.last() == Some(command), "{case}: {seen:#?}");
+                // The next one has to wait. After the script nothing is left that could.
+                assert!(!lost || n == *changes.end() || error.contains("5 minutes"), "{case}: {error}");
+                assert!(lost || !error.contains("5 minutes"), "{case}: {error}");
+
                 // It ended, or never began.
-                assert!(!lost(|| fake::done(1, "ERROR: x\n")), "{package} {install}: {command}");
-                assert!(!lost(|| vec![fake::Step::Refuse]), "{package} {install}: {command}");
+                let (lost, error, _) = run(|| fake::done(1, "ERROR: x\n"));
+                assert!(!lost && !error.contains("5 minutes"), "{case}: {error}");
+                assert!(!runs_script || !error.is_empty(), "{case}");
+                let (lost, error, seen) = run(|| vec![fake::Step::Refuse]);
+                assert!(!lost && !error.contains("5 minutes"), "{case}: {error}");
+                if runs_script {
+                    let what = if install { "installation" } else { "removal" };
+                    assert_eq!(
+                        error,
+                        format!("The {what} could not be started: The head unit refused to run a command over SSH. Nothing was changed on the head unit."),
+                    );
+                    assert!(seen.last().unwrap().contains("rm -rf "), "{case}: {seen:#?}");
+                }
             }
         }
     }
