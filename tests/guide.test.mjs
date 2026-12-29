@@ -62,7 +62,7 @@ test("every guide link is https on a host the app opens", () => {
   }
 });
 
-test("the NBT guide never asks for TERMINAL_UI to be turned on", () => {
+test("the NBT guide says not to force TERMINAL_UI wherever it names it", () => {
   const texts = strings(GUIDES.nbt);
   assert.ok(texts.some((t) => t.includes("REMOTE_HMI must be active")));
   const terminal = texts.filter((t) => t.includes("TERMINAL_UI"));

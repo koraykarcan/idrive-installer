@@ -214,8 +214,8 @@ export const GUIDES: Record<UnitFamily, UnitGuide> = {
         "REMOTE_HMI must be active in the car's coding. Without it the installed package does not show up. Someone who codes BMWs can turn it on with E-Sys. Have the old coding saved first.",
       ],
       [
-        "TERMINAL_UI her ünitede yoktur ve araç sahiplerine göre CarPlay onsuz da çalışıyor. Varsa olduğu gibi bırakın. Kodlama programı kabul etmiyorsa asla zorlamayın: bazı araçlarda ekran karardı ve eski kodlamayı geri yüklemek gerekti.",
-        "Not every unit has TERMINAL_UI, and owners report that CarPlay works without it. If the unit has it, leave it as it is. If the coding tool refuses it, never force it: in some cars the screen went black and the old coding had to be restored.",
+        "TERMINAL_UI her ünitede yoktur ve araç sahiplerine göre CarPlay onsuz da çalışıyor. valinet onu olduğu gibi bırakmayı öneriyor, JayJay3071 belgeleri ise varsa açık olmasını istiyor. Kodlama programı kabul etmiyorsa asla zorlamayın: bazı araçlarda ekran karardı ve eski kodlamayı geri yüklemek gerekti.",
+        "Not every unit has TERMINAL_UI, and owners report that CarPlay works without it. valinet advises leaving it as it is; JayJay3071's documentation wants it active if the unit has it. If the coding tool refuses it, never force it: in some cars the screen went black and the old coding had to be restored.",
       ],
       [
         "USB yolu için: içi boş, FAT32 bir USB bellek. SSH gerekmez, ama bu yol yeni ve az araçta denendi.",
