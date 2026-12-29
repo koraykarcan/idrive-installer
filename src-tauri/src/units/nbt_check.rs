@@ -232,22 +232,30 @@ const USB_BROKE_OFF: [&str; 3] =
 /// When the RAM disk is full, the service takes the middle out of a long log and leaves this line there.
 const LOG_WAS_CUT: &str = "KB cut out here";
 
-/// The newest log of a phone and the USB errors of the unit. Only the lines that are used below, so names of
-/// phones and networks mostly stay on the unit.
+/// The newest log of a phone. Only the lines that are used below, so names of phones and networks mostly stay on
+/// the unit. Only a file is read: a link could lead anywhere, and something else may never end.
 ///
 /// One log is one connection. "ready" comes once, with the first picture, and thousands of lines can follow on a
 /// long drive. So `sed` reads the whole file in one pass: that keeps the order, prints each line once, and its exit
 /// code says whether the file could be read.
 fn phone_script() -> String {
     format!(
-        r#"{PARTS}phone() {{ F=`ls -t '{NATIVE_DIR}'/carplay-*.log '{NATIVE_DIR}'/capture-*.log '{RT_DIR}'/logs/carplay-*.log '{RT_DIR}'/logs/capture-*.log 2>/dev/null | sed 1q`
+        r#"{PARTS}phone() {{ F=`ls -td '{NATIVE_DIR}'/carplay-*.log '{NATIVE_DIR}'/capture-*.log '{RT_DIR}'/logs/carplay-*.log '{RT_DIR}'/logs/capture-*.log 2>/dev/null | sed 1q`
 if test -z "$F"; then test "`ls -d / | sed 1q`" = / && echo IDI_NO_LOG; return; fi
+test -h "$F" && return 1; test -f "$F" || return 1
 echo "$F"; sed -n {lines} "$F"; }}
-slog() {{ sloginfo | sed -n -e 1p -e '/Error on Control Transfer/p' | tail -50; }}
 part phone phone
-part slog slog
 echo {ANSWER_END}"#,
         lines = PHONE_LINES.map(|text| format!("-e '/{text}/p'")).join(" ")
+    )
+}
+
+/// The USB errors of the unit.
+fn slog_script() -> String {
+    format!(
+        r#"{PARTS}slog() {{ sloginfo | sed -n -e 1p -e '/Error on Control Transfer/p' | tail -50; }}
+part slog slog
+echo {ANSWER_END}"#
     )
 }
 
@@ -702,8 +710,8 @@ pub(super) async fn read_nbt_state(session: &SshSession) -> Result<NbtCheckRepor
     if answers.exists(DATA_DIR) == Some(false) {
         return Err(NO_HMI_DATA.into());
     }
-    // A tool that hangs or a link that drops costs these parts only: they stay unknown.
-    for (script, seconds) in [(processes_script(), 20), (phone_script(), 40)] {
+    // One command each: a tool that hangs costs its own part only. That stays unknown.
+    for (script, seconds) in [(processes_script(), 20), (phone_script(), 40), (slog_script(), 20)] {
         if let Ok(out) = session.exec(&script, Duration::from_secs(seconds)).await {
             answers.add(&out.stdout);
         }
@@ -744,7 +752,8 @@ pub async fn check_nbt(
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    use crate::core::ssh::fake::{block_on, connect, done, Step};
+    use crate::core::privacy::Redactor;
+    use crate::core::ssh::fake::{block_on, block_on_with_fast_clock, connect, done, Step};
 
     const YEAR: i32 = 2026;
     const VERSION: &str = "2026.12.29.199-6cc5944b";
@@ -805,10 +814,15 @@ pub(super) mod tests {
             .collect()
     }
 
+    /// Every text of a report also goes into the archive with the logs, so it has to come through whole there.
     fn judged(parts: &[(&str, String)]) -> (CheckState, String, Vec<CheckItem>) {
         let mut answers = Answers::default();
         answers.add(&printed(parts));
-        judge(&answers, YEAR)
+        let (state, summary, items) = judge(&answers, YEAR);
+        let report = NbtCheckReport { state, summary, items, host_key_fingerprint: String::new() };
+        let text = report.as_text();
+        assert_eq!(Redactor::new().clean(&text), text);
+        (report.state, report.summary, report.items)
     }
 
     /// The healthy unit with other answers in some parts. "yes" and "no" change a path.
@@ -1043,7 +1057,7 @@ pub(super) mod tests {
 
     #[test]
     fn the_scripts_only_read() {
-        for script in [facts_script(), processes_script(), phone_script()] {
+        for script in [facts_script(), processes_script(), phone_script(), slog_script()] {
             for word in script.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-')) {
                 for writes in [
                     "rm", "mv", "cp", "ln", "mkdir", "rmdir", "touch", "tee", "dd", "chmod", "chown", "kill", "slay",
@@ -1063,7 +1077,10 @@ pub(super) mod tests {
     #[cfg(unix)]
     impl FakeUnit {
         pub fn new(name: &str) -> Self {
-            let root = std::env::temp_dir().join(format!("idi-check-{name}-{}", std::process::id()));
+            // Tests run at the same time, and two of them can choose the same name.
+            static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            let number = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let root = std::env::temp_dir().join(format!("idi-check-{name}-{}-{number}", std::process::id()));
             let _ = std::fs::remove_dir_all(&root);
             let unit = Self(root);
             unit.write(&loader(), "ELF");
@@ -1202,6 +1219,60 @@ pub(super) mod tests {
         assert!(text.contains("Tap Trust") && !text.contains("frames") && !text.contains("bytes moved"), "{text}");
     }
 
+    /// A link could lead anywhere, and reading a pipe never ends. Neither is taken for "no log" or for an older one.
+    #[cfg(unix)]
+    #[test]
+    fn only_a_file_is_read_as_the_log_of_a_phone() {
+        const UNKNOWN: &str = "Could not check the last connection of a phone.";
+        for kind in ["link", "folder", "pipe"] {
+            let unit = FakeUnit::new(kind);
+            unit.write("/elsewhere", "2.000 step: ready\n");
+            // The newest one counts.
+            let old = std::fs::File::options().write(true).open(unit.0.join(&NATIVE_DIR[1..]).join("carplay-1.log"));
+            old.unwrap().set_modified(std::time::UNIX_EPOCH).unwrap();
+            let odd = unit.0.join(&NATIVE_DIR[1..]).join("carplay-2.log");
+            match kind {
+                "link" => std::os::unix::fs::symlink(unit.0.join("elsewhere"), &odd).unwrap(),
+                "folder" => unit.write(&format!("{NATIVE_DIR}/carplay-2.log/carplay-3.log"), "2.000 step: ready\n"),
+                _ => assert!(std::process::Command::new("mkfifo").arg(&odd).status().unwrap().success()),
+            }
+            let report = read(&unit).unwrap();
+            assert_eq!(report.state, CheckState::Unknown, "{kind}: {report:#?}");
+            let unknown: Vec<&str> =
+                report.items.iter().filter(|i| i.state == CheckState::Unknown).map(|i| i.text.as_str()).collect();
+            assert_eq!(unknown, [UNKNOWN], "{kind}");
+        }
+    }
+
+    /// Each of the slower parts hangs once. The others are there all the same.
+    #[test]
+    fn a_part_that_hangs_costs_only_itself() {
+        for (hangs, unknown) in [
+            ("processes", "Could not check whether the CarPlay / Android Auto service is running."),
+            ("phone", "Could not check the last connection of a phone."),
+            ("slog", "Could not check the USB errors of the head unit."),
+        ] {
+            let parts = healthy();
+            let report = block_on_with_fast_clock(async {
+                let (session, _) = connect(move |command| {
+                    let asked = |name: &str| command.lines().any(|l| l.starts_with(&format!("part {name} ")) || l.starts_with(&format!("file {name} ")));
+                    if asked(hangs) {
+                        return vec![Step::Wait(Duration::from_secs(3600))];
+                    }
+                    let parts: Vec<_> = parts.iter().filter(|(name, _)| asked(name)).cloned().collect();
+                    done(0, &printed(&parts))
+                })
+                .await;
+                read_nbt_state(&session).await.unwrap()
+            });
+            let found: Vec<&str> =
+                report.items.iter().filter(|i| i.state != CheckState::Ok).map(|i| i.text.as_str()).collect();
+            assert_eq!(found[0], unknown, "{hangs}: {found:?}");
+            // Without the list of programs nothing is said about the state file either.
+            assert_eq!(found.len(), 1, "{hangs}: {found:?}");
+        }
+    }
+
     /// The commands of QNX are missing on this computer.
     #[cfg(unix)]
     #[test]
@@ -1222,7 +1293,7 @@ pub(super) mod tests {
     #[test]
     fn a_dropped_link_is_an_error_or_unknown() {
         let healthy = printed(&healthy());
-        for drops_at in 0..3 {
+        for drops_at in 0..4 {
             let answer = healthy.clone();
             let result = block_on(async {
                 let count = std::sync::atomic::AtomicUsize::new(0);
