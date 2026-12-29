@@ -891,7 +891,7 @@ async fn install_carplay_adv(
             // Do not delete staging folder if link dropped mid-install; the unit script may still be running.
             return Err(format!(
                 "The link dropped while the installer ran on the head unit ({e}). \
-                 It finishes or rolls back by itself: wait 2 minutes, then check the unit."
+                 It finishes or rolls back by itself: keep the ignition on for 5 minutes, then check the unit."
             ));
         }
     };
@@ -1180,7 +1180,7 @@ async fn install_aa(
         Err(e) => {
             return Err(format!(
                 "The link dropped while the head unit was installing ({e}). \
-                 It finishes by itself: wait 2 minutes, then check the unit."
+                 It finishes by itself: keep the ignition on for 5 minutes, then check the unit."
             ));
         }
     };
@@ -1336,7 +1336,7 @@ async fn uninstall_aa(
         Err(e) => {
             return Err(format!(
                 "The link dropped while the head unit was removing Android Auto ({e}). \
-                 It finishes by itself: wait 2 minutes, then check the unit."
+                 It finishes by itself: keep the ignition on for 5 minutes, then check the unit."
             ));
         }
     };
@@ -1465,7 +1465,7 @@ async fn uninstall_carplay_adv(
         Err(e) => {
             return Err(format!(
                 "The link dropped while the uninstaller ran on the head unit ({e}). \
-                 It finishes or rolls back by itself: wait 2 minutes, then check the unit."
+                 It finishes or rolls back by itself: keep the ignition on for 5 minutes, then check the unit."
             ));
         }
     };
