@@ -926,7 +926,8 @@ pub(crate) mod fake {
     }
 
     pub(super) fn config() -> server::Config {
-        server::Config { keys: vec![key(7)], ..Default::default() }
+        // By default the server takes a second for each refused login, such as the first question without a password.
+        server::Config { keys: vec![key(7)], auth_rejection_time: Duration::ZERO, ..Default::default() }
     }
 
     async fn start(

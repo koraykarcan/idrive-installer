@@ -64,7 +64,7 @@ for f in "$STAGE/$PLUGIN"/*; do
     fi
     if [ "$n" = 2 ] && [ -e "$R/wait-copy" ]; then
         echo "$$" > "$R/waiting"
-        while [ -e "$R/wait-copy" ]; do sleep 1; done
+        while [ -e "$R/wait-copy" ]; do nap; done
     fi
     put "$f" "$PLUGIN/${f##*/}" 0644
 done

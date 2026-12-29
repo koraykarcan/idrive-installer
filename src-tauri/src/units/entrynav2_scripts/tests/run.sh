@@ -24,8 +24,13 @@ if [ "$TEST_SH" != sh ]; then
     printf '#!/bin/sh\nexec %s "$@"\n' "$TEST_SH" > "$T/bin/sh"
     chmod 755 "$T/bin/sh"
 fi
+# "nap" is for loops that look again and again for something that takes no time by itself. A SECOND has that many
+# naps, so the limits of these loops are the same everywhere. Some systems can only sleep for whole seconds.
+if sleep 0.1 2>/dev/null; then SECOND=10; _nap=0.1; else SECOND=1; _nap=1; fi
+printf '#!/bin/sh\nexec sleep %s\n' "$_nap" > "$T/bin/nap"
+chmod 755 "$T/bin/nap"
 PATH=$T/bin:$PATH
-export PATH
+export PATH SECOND
 
 STAGE=$R/tmp/carplay-stage
 JOB=$R/tmp/carplay-installer
@@ -35,12 +40,15 @@ BACKUP=$DATA/.install-backup
 PLUGIN=$R/opt/hmi/data/ro/Plugins/EntryCarPlay
 RULE=$R/etc/udev/rules.d/99-ipod_entrycarplay-usbcfg.rules
 
-# What the app puts in front of every command. A Mac has no /proc: there lsof finds the open files.
+# What the app puts in front of every command. A Mac has no /proc: there lsof finds the open files. It looks only at
+# the process group of this test, which nothing here leaves: all processes of a Mac take ten times as long.
 cp "$SCRIPTS/common.sh" "$T/common.sh"
 if [ ! -d /proc/self/fd ]; then
+    GROUP=$(ps -o pgid= -p "$$" | tr -d ' ')
+    export GROUP
     cat >> "$T/common.sh" <<'END'
 find_pids() {
-    pids=$(exec 9>&-; lsof -w -t -- "$LOCK/pid" 2>/dev/null)
+    pids=$(exec 9>&-; lsof -w -t -a -g "$GROUP" -- "$LOCK/pid" 2>/dev/null)
 }
 END
 fi
@@ -63,8 +71,8 @@ check_not() {
 soon() {
     _n=0
     until "$@"; do
-        [ "$_n" -lt 30 ] || fail "not soon: $*"
-        sleep 1
+        [ "$_n" -lt $((30 * SECOND)) ] || fail "not soon: $*"
+        nap
         _n=$((_n + 1))
     done
 }
@@ -164,14 +172,14 @@ launch() {
 # Waits for the end of the job and prints "CODE STATE".
 result() {
     _n=0
-    while [ "$_n" -lt 60 ]; do
+    while [ "$_n" -lt $((60 * SECOND)) ]; do
         unit poll.sh > "$T/poll"
         read -r _mark _run _code _state < "$T/poll"
         if [ "$_run" != running ]; then
             echo "$_code $_state"
             return
         fi
-        sleep 1
+        nap
         _n=$((_n + 1))
     done
     echo "no end"
@@ -238,8 +246,8 @@ spy_saw_nothing() {
 wait_half_way() {
     _n=0
     while [ ! -s "$R/waiting" ]; do
-        [ "$_n" -lt 30 ] || fail "install.sh did not start"
-        sleep 1
+        [ "$_n" -lt $((30 * SECOND)) ] || fail "install.sh did not start"
+        nap
         _n=$((_n + 1))
     done
 }
@@ -850,10 +858,12 @@ jobs_meet_in_the_lock() {
 meet() {
     _meet=$R/tmp/meet$1
     : > "$_meet.$$"
-    for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    _tries=0
+    while [ "$_tries" -lt $((20 * SECOND)) ]; do
         set -- "$_meet".*
         [ "$#" -lt 6 ] || return 0
-        sleep 1
+        nap
+        _tries=$((_tries + 1))
     done
 }
 END
@@ -905,7 +915,7 @@ test_old_locks_do_not_block() {
 # The job of that app is known only by its number.
 test_a_job_of_the_other_app_keeps_the_lock() {
     upload 1
-    sh -c 'echo "$$" > "$1/pid"; : carplay-installer; while [ -d "$1" ]; do sleep 1; done' x "$LOCK" &
+    sh -c 'echo "$$" > "$1/pid"; : carplay-installer; while [ -d "$1" ]; do nap; done' x "$LOCK" &
     soon grep -q "^$!\$" "$LOCK/pid"
     check [ "$(launch install 1)" = @@busy ]
     check [ "$(unit stage.sh)" = @@busy ]
@@ -975,7 +985,7 @@ test_a_lock_without_room_is_not_a_running_job() {
     check [ "$(result)" = "0 installed" ]
 
     # And while the folder is removed without a number in the lock, nobody else gets the lock.
-    unit unstage.sh "$NO_ROOM" 'rm() { : > "$R/tmp/held"; while [ -e "$R/tmp/held" ]; do sleep 1; done; }' &
+    unit unstage.sh "$NO_ROOM" 'rm() { : > "$R/tmp/held"; while [ -e "$R/tmp/held" ]; do nap; done; }' &
     soon [ -e "$R/tmp/held" ]
     check [ ! -s "$LOCK/pid" ]
     check [ "$(unit stage.sh)" = @@busy ]
@@ -997,9 +1007,10 @@ test_a_number_that_another_program_has_now() {
     cat > "$T/kill" <<'END'
 kill "$@" || exit 1
 kill -9 "$2"
-for _ in 1 2 3 4 5 6 7 8 9 10; do
-    kill -0 "$2" || break
-    sleep 1
+_n=0
+while [ "$_n" -lt $((10 * SECOND)) ] && kill -0 "$2"; do
+    nap
+    _n=$((_n + 1))
 done
 : > "$0.done"
 END
@@ -1095,7 +1106,7 @@ test_a_starter_killed_at_any_line_does_not_block() {
 
 # hold_job PATTERN: after this line the job writes its number to held-copy and waits for go-copy.
 hold_job() {
-    send_job "$1" 'echo "$$" > "$R/held-copy"; while [ ! -e "$R/go-copy" ]; do sleep 1; done'
+    send_job "$1" 'echo "$$" > "$R/held-copy"; while [ ! -e "$R/go-copy" ]; do nap; done'
 }
 
 # Starts the job, waits until it stands still and kills the command that started it.
@@ -1185,7 +1196,7 @@ test_what_a_killed_job_leaves_running_keeps_the_lock() {
 # The first look comes too early for what the killed job had started, and too late for the job itself.
 test_a_job_killed_during_a_look_does_not_free_the_lock() {
     upload 1
-    sh -c 'exec 9>>"$1/pid"; : > "$2"; while [ -d "$1" ]; do sleep 1; done' x "$LOCK" "$T/open" &
+    sh -c 'exec 9>>"$1/pid"; : > "$2"; while [ -d "$1" ]; do nap; done' x "$LOCK" "$T/open" &
     soon [ -e "$T/open" ]
     : > "$LOCK/pid"
     command_text stage.sh 'find_pids() {

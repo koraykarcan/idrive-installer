@@ -1096,7 +1096,8 @@ pub(super) mod tests {
 
         pub fn run_with(&self, command: &str, input: &[u8]) -> Vec<Step> {
             let root = self.0.to_str().unwrap();
-            let paths = regex::Regex::new(r#"(^|['" ])/(var|fs|dev/shmem|net|opt|tmp)/"#).unwrap();
+            static PATHS: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+            let paths = PATHS.get_or_init(|| regex::Regex::new(r#"(^|['" ])/(var|fs|dev/shmem|net|opt|tmp)/"#).unwrap());
             let command = paths.replace_all(command, format!("${{1}}{root}/${{2}}/"));
             let command = format!("pidin() {{ cat {root}/pidin; }}; sloginfo() {{ cat {root}/sloginfo; }}; {command}");
             let mut steps = crate::core::ssh::fake::run_here_with(&command, input);
