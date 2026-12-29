@@ -154,22 +154,22 @@ impl Routes {
     /// Runs `connect` with the adapter on which `ip` proved itself. If that is not known, or if `ip` refuses or
     /// does not greet there, all are tried at the same time.
     ///
-    /// `greets`: whether the server at the other end introduces itself in this time. The first one that does
-    /// counts, and its adapter is remembered. `None`: such a server never speaks first. Then the first connection
-    /// counts, but it proves nothing.
+    /// `greets`: what the server at the other end says first in this time. The first one that introduces itself
+    /// counts, and its adapter is remembered. If such a server never speaks first, the first connection counts,
+    /// but it proves nothing.
     fn connect<T: Send + 'static>(
         &self,
         ip: Ipv4Addr,
         adapters: Vec<Adapter>,
         connect: impl Fn(Option<&Adapter>) -> IoResult<T> + Send + Sync + 'static,
-        greets: impl Fn(&T, Duration) -> Option<bool> + Send + Sync + 'static,
+        greets: impl Fn(&T, Duration) -> Greeting + Send + Sync + 'static,
     ) -> IoResult<T> {
         if adapters.len() < 2 {
             return connect(adapters.first());
         }
         if let Some(known) = self.get(ip).filter(|known| adapters.contains(known)) {
             let result = connect(Some(&known));
-            if result.as_ref().is_ok_and(|link| greets(link, GREETING) != Some(false)) {
+            if result.as_ref().is_ok_and(|link| matches!(greets(link, GREETING), Greeting::Ssh | Greeting::NotExpected)) {
                 return result;
             }
             // The cable may be on another adapter now. A refusal or a server that is not SSH leaves time to look
@@ -190,11 +190,8 @@ impl Routes {
                     Err(e) => Answer::Failed(e),
                     Ok(link) => {
                         let _ = answers.send(Answer::Accepted);
-                        match greets(&link, SLOW_GREETING) {
-                            Some(true) => Answer::Greeted(link, adapter),
-                            Some(false) => Answer::Silent(link),
-                            None => Answer::Open(link),
-                        }
+                        let greeting = greets(&link, SLOW_GREETING);
+                        Answer::Link(link, adapter, greeting)
                     }
                 };
                 let _ = answers.send(answer);
@@ -202,29 +199,37 @@ impl Routes {
         }
         drop(answers);
         let mut why = Error::from(ErrorKind::TimedOut);
-        let mut silent = None;
+        // A connection without a greeting, and whether it is still open.
+        let mut fallback: Option<(T, bool)> = None;
         // When to stop: some time after the first answer that is of no use, but not before everything that has
         // accepted could greet.
         let mut until = None;
-        let mut greeting_until = Instant::now();
+        let (mut accepted, mut greeting_until) = (0, Instant::now());
         loop {
             let next = match until {
                 None => first.recv().ok(),
                 Some(until) => {
-                    let left = greeting_until.max(until).saturating_duration_since(Instant::now());
-                    first.recv_timeout(left).ok()
+                    let until = if accepted > 0 { greeting_until.max(until) } else { until };
+                    first.recv_timeout(until.saturating_duration_since(Instant::now())).ok()
                 }
             };
             match next {
-                Some(Answer::Accepted) => greeting_until = Instant::now() + SLOW_GREETING + GREETING_MARGIN,
-                Some(Answer::Greeted(link, adapter)) => {
+                Some(Answer::Accepted) => {
+                    accepted += 1;
+                    greeting_until = Instant::now() + SLOW_GREETING + GREETING_MARGIN;
+                }
+                Some(Answer::Link(link, adapter, Greeting::Ssh)) => {
                     self.set(ip, Some(adapter));
                     return Ok(link);
                 }
-                Some(Answer::Open(link)) => return Ok(link),
-                Some(Answer::Silent(link)) => {
+                Some(Answer::Link(link, _, Greeting::NotExpected)) => return Ok(link),
+                Some(Answer::Link(link, _, greeting)) => {
+                    accepted -= 1;
                     until.get_or_insert_with(|| Instant::now() + AFTER_A_REFUSAL);
-                    silent.get_or_insert(link);
+                    let open = greeting == Greeting::Silent;
+                    if fallback.as_ref().is_none_or(|(_, other)| open && !other) {
+                        fallback = Some((link, open));
+                    }
                 }
                 // A refusal says more than no answer.
                 Some(Answer::Failed(e)) if e.kind() == ErrorKind::ConnectionRefused => {
@@ -234,10 +239,22 @@ impl Routes {
                 Some(Answer::Failed(e)) if why.kind() != ErrorKind::ConnectionRefused => why = e,
                 Some(Answer::Failed(_)) => {}
                 // The caller gives a silent one more time and says what is wrong with it.
-                None => return silent.ok_or(why),
+                None => return fallback.map(|(link, _)| link).ok_or(why),
             }
         }
     }
+}
+
+/// What a server says first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Greeting {
+    Ssh,
+    /// Nothing so far.
+    Silent,
+    /// Something else, or it has closed the connection.
+    Other,
+    /// Such a server never speaks first, so nobody has waited for it.
+    NotExpected,
 }
 
 /// What one adapter has to say while all are tried.
@@ -245,23 +262,19 @@ enum Answer<T> {
     Failed(Error),
     /// There is a connection. What it is worth follows.
     Accepted,
-    Greeted(T, Adapter),
-    /// It did not greet.
-    Silent(T),
-    /// A server that never speaks first.
-    Open(T),
+    Link(T, Adapter, Greeting),
 }
 
 /// Connects to the SSH server at `addr`. An address on the ENET cable (169.254.x.x) is reached through the adapter
 /// on which it greets, so that a laptop with Wi-Fi and other adapters does not look for it on the wrong one.
 pub fn tcp_connect_car(addr: &SocketAddr, timeout: Duration) -> IoResult<TcpStream> {
-    connect_car(addr, timeout, |link, limit| Some(greets_with_ssh(link, limit)))
+    connect_car(addr, timeout, greeting_of)
 }
 
 fn connect_car(
     addr: &SocketAddr,
     timeout: Duration,
-    greets: impl Fn(&TcpStream, Duration) -> Option<bool> + Send + Sync + 'static,
+    greets: impl Fn(&TcpStream, Duration) -> Greeting + Send + Sync + 'static,
 ) -> IoResult<TcpStream> {
     let addr = *addr;
     match addr {
@@ -280,7 +293,7 @@ fn connect_gateway(gw: IpAddr, timeout: Duration) -> IoResult<TcpStream> {
             discover_gateway_udp();
         }
     }
-    connect_car(&SocketAddr::new(gw, 6801), timeout, |_, _| None)
+    connect_car(&SocketAddr::new(gw, 6801), timeout, |_, _| Greeting::NotExpected)
 }
 
 pub fn hsfz_frame(ctrl: u16, payload: &[u8]) -> Vec<u8> {
@@ -581,19 +594,24 @@ const GATEWAY: &str = "HSFZ Gateway";
 
 /// Whether the server introduces itself as SSH. It may send other lines before that (RFC 4253, 4.2). Everything it
 /// sent is still there for who reads next.
-fn greets_with_ssh(link: &TcpStream, limit: Duration) -> bool {
+fn greeting_of(link: &TcpStream, limit: Duration) -> Greeting {
     let end = Instant::now() + limit;
     let mut text = [0; 4096];
     let mut seen = 0;
-    let greets = loop {
+    let greeting = loop {
         let left = end.saturating_duration_since(Instant::now());
-        if left.is_zero() || link.set_read_timeout(Some(left)).is_err() {
-            break false;
+        if left.is_zero() {
+            break if seen == 0 { Greeting::Silent } else { Greeting::Other };
+        }
+        if link.set_read_timeout(Some(left)).is_err() {
+            break Greeting::Other;
         }
         match link.peek(&mut text) {
-            Ok(0) => break false,
-            Ok(n) if text[..n].starts_with(b"SSH-") || text[..n].windows(5).any(|w| w == b"\nSSH-") => break true,
-            Ok(n) if n == text.len() => break false,
+            Ok(0) => break Greeting::Other,
+            Ok(n) if text[..n].starts_with(b"SSH-") || text[..n].windows(5).any(|w| w == b"\nSSH-") => {
+                break Greeting::Ssh;
+            }
+            Ok(n) if n == text.len() => break Greeting::Other,
             // It returns at once as long as there is something, also if nothing is new.
             Ok(n) => {
                 if n == seen {
@@ -601,18 +619,19 @@ fn greets_with_ssh(link: &TcpStream, limit: Duration) -> bool {
                 }
                 seen = n;
             }
-            Err(e) if e.kind() == ErrorKind::Interrupted => {}
-            Err(_) => break false,
+            // The time is up: see above.
+            Err(e) if matches!(e.kind(), ErrorKind::Interrupted | ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+            Err(_) => break Greeting::Other,
         }
     };
-    link.set_read_timeout(None).is_ok() && greets
+    if link.set_read_timeout(None).is_err() { Greeting::Other } else { greeting }
 }
 
 fn port_state(connected: IoResult<TcpStream>) -> PortState {
     match connected {
-        Ok(link) => match greets_with_ssh(&link, GREETING) {
-            true => PortState::Ssh,
-            false => PortState::NotSsh,
+        Ok(link) => match greeting_of(&link, GREETING) {
+            Greeting::Ssh => PortState::Ssh,
+            _ => PortState::NotSsh,
         },
         Err(e) if e.kind() == ErrorKind::ConnectionRefused => PortState::Refused,
         Err(_) => PortState::NoAnswer,
@@ -978,8 +997,13 @@ mod tests {
     }
 
     /// Every connection is one to an SSH server.
-    fn ssh<T>(_: &T, _: Duration) -> Option<bool> {
-        Some(true)
+    fn ssh<T>(_: &T, _: Duration) -> Greeting {
+        Greeting::Ssh
+    }
+
+    /// Only the unit on adapter 2 greets.
+    fn second(number: &u8, _: Duration) -> Greeting {
+        if *number == 2 { Greeting::Ssh } else { Greeting::Silent }
     }
 
     #[test]
@@ -1048,21 +1072,21 @@ mod tests {
         for before in [None, Some(adapter(1)), Some(adapter(2))] {
             let routes = Routes::default();
             routes.set(UNIT, before.clone());
-            let link = routes.connect(UNIT, adapters(), connect, |number: &u8, _| Some(*number == 2));
+            let link = routes.connect(UNIT, adapters(), connect, second);
             assert_eq!((link.unwrap(), routes.get(UNIT)), (2, Some(adapter(2))), "{before:?}");
 
             // Nobody greets. The connection is still there for a server that is only slow, but proves nothing.
             routes.set(UNIT, before.clone());
-            assert_eq!(routes.connect(UNIT, adapters(), connect, |_, _| Some(false)).unwrap(), 1);
+            assert_eq!(routes.connect(UNIT, adapters(), connect, |_, _| Greeting::Silent).unwrap(), 1);
             assert_eq!(routes.get(UNIT), None);
         }
 
         // A gateway does not speak first: the connection counts, but only its answer over UDP sets an adapter.
         let routes = Routes::default();
-        assert_eq!(routes.connect(UNIT, adapters(), connect, |_, _| None).unwrap(), 1);
+        assert_eq!(routes.connect(UNIT, adapters(), connect, |_, _| Greeting::NotExpected).unwrap(), 1);
         assert_eq!(routes.get(UNIT), None);
         routes.set(UNIT, Some(adapter(2)));
-        assert_eq!(routes.connect(UNIT, adapters(), connect, |_, _| None).unwrap(), 2);
+        assert_eq!(routes.connect(UNIT, adapters(), connect, |_, _| Greeting::NotExpected).unwrap(), 2);
         assert_eq!(routes.get(UNIT), Some(adapter(2)));
     }
 
@@ -1075,13 +1099,58 @@ mod tests {
                 1 if refuses => Err(ErrorKind::ConnectionRefused.into()),
                 number => Ok(number),
             };
-            let greets = |number: &u8, _| {
+            let greets = |number: &u8, limit| {
                 std::thread::sleep(if *number == 2 { AFTER_A_REFUSAL * 3 } else { Duration::ZERO });
-                Some(*number == 2)
+                second(number, limit)
             };
             let routes = Routes::default();
             assert_eq!(routes.connect(UNIT, vec![adapter(1), adapter(2)], connect, greets).unwrap(), 2);
             assert_eq!(routes.get(UNIT), Some(adapter(2)));
+        }
+    }
+
+    /// When all that have accepted turned out to be silent, nobody waits any more for their greeting. Adapter 3 does
+    /// not answer at all.
+    #[test]
+    fn nobody_waits_for_a_greeting_that_cannot_come() {
+        let connect = |adapter: Option<&Adapter>| match adapter.unwrap().ip.octets()[3] {
+            1 => Err(ErrorKind::ConnectionRefused.into()),
+            3 => {
+                std::thread::sleep(Duration::from_secs(4));
+                Err(ErrorKind::TimedOut.into())
+            }
+            number => Ok(number),
+        };
+        let start = Instant::now();
+        let adapters = vec![adapter(1), adapter(2), adapter(3)];
+        assert_eq!(Routes::default().connect(UNIT, adapters, connect, |_, _| Greeting::Silent).unwrap(), 2);
+        assert!(start.elapsed() < Duration::from_secs(2), "{:?}", start.elapsed());
+    }
+
+    /// A slow unit can still greet over an open connection, but not over one that is closed or no SSH.
+    #[test]
+    fn an_open_connection_is_the_better_fallback() {
+        let server = |hello: &'static [u8], stays: bool| {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = listener.local_addr().unwrap();
+            std::thread::spawn(move || {
+                let mut link = listener.accept().unwrap().0;
+                link.write_all(hello).unwrap();
+                std::thread::sleep(if stays { Duration::from_secs(5) } else { Duration::ZERO });
+            });
+            address
+        };
+        for (hello, stays) in [(&b""[..], false), (b"HTTP/1.1 400 Bad Request\r\n\r\n", false), (b"HTTP/1.1 400\r\n", true)] {
+            for silent in [1, 2] {
+                let (open, other) = (server(b"", true), server(hello, stays));
+                let connect = move |adapter: Option<&Adapter>| {
+                    let number = adapter.unwrap().ip.octets()[3];
+                    TcpStream::connect(if number == silent { open } else { other })
+                };
+                let greets = |link: &TcpStream, _| greeting_of(link, Duration::from_millis(200));
+                let link = Routes::default().connect(UNIT, vec![adapter(1), adapter(2)], connect, greets).unwrap();
+                assert_eq!(link.peer_addr().unwrap(), open, "{silent} {hello:?}");
+            }
         }
     }
 
@@ -1094,7 +1163,7 @@ mod tests {
             _ => TcpStream::connect(unit),
         };
         let routes = Routes::default();
-        let greets = |link: &TcpStream, _| Some(greets_with_ssh(link, Duration::from_millis(500)));
+        let greets = |link: &TcpStream, _| greeting_of(link, Duration::from_millis(500));
         let mut link = routes.connect(UNIT, vec![adapter(1), adapter(2)], connect, greets).unwrap();
         assert_eq!(routes.get(UNIT), Some(adapter(2)));
         assert_eq!(link.read_timeout().unwrap(), None);
