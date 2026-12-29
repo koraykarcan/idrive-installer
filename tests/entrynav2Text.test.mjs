@@ -84,6 +84,7 @@ const cases = [
     "ünitedeki /var/local/data/CarPlay/carplay.conf bir dosya olmalı, ama bir klasör",
     "hiçbir şey değiştirilmedi",
   ],
+  ["SSH login timed out. The head unit is there but does not answer.", "SSH girişi zamanında tamamlanmadı", "yanıt vermiyor"],
   ["Dry run failed (exit 0): the head unit did not report its end. Nothing was changed.", "Deneme çalıştırması başarısız oldu (0)"],
   [
     "Not restarted: the head unit is still installing or removing a package. Wait a few minutes, then try again.",

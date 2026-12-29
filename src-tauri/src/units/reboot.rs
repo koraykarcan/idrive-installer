@@ -1,6 +1,6 @@
 //! Restarts a head unit over SSH with the command its own projects use, and checks that it happened.
 
-use crate::core::ssh::{SshSession, COMMAND_REFUSED};
+use crate::core::ssh::{SshSession, COMMAND_REFUSED, LOGIN_TIMED_OUT};
 use crate::releases::catalog::UnitFamily;
 use crate::units::entrynav2_job::installed;
 use crate::units::nbtevo::detect_omap_target;
@@ -28,12 +28,12 @@ pub enum SshRestart {
 }
 
 impl SshRestart {
-    /// A changed host key can mean another device. A unit that only wants another password is there and can
-    /// be asked. Any other error means that SSH is not usable.
+    /// A changed host key can mean another device. A unit that wants another password, or does not end the
+    /// login, is there and may be busy. Any other error means that SSH is not usable.
     pub fn without_connection(unit: UnitFamily, error: String) -> Self {
         if error.starts_with("HOST_KEY_MISMATCH") {
             Self::Refused(error)
-        } else if error.starts_with("SSH authentication failed") {
+        } else if error.starts_with("SSH authentication failed") || error == LOGIN_TIMED_OUT {
             no_clear_answer(unit, error)
         } else {
             Self::Failed(error)
@@ -447,14 +447,16 @@ mod tests {
     }
 
     #[test]
-    fn a_wrong_password_does_not_hide_a_job() {
+    fn a_login_that_fails_does_not_hide_a_job() {
         let wrong = "SSH authentication failed. Check root password (or leave empty on unlocked NBT EVO).";
-        let result = SshRestart::without_connection(UnitFamily::Entrynav2, wrong.into());
-        assert!(matches!(&result, SshRestart::Refused(e) if e.ends_with(&format!("({wrong})"))), "{result:?}");
-        assert_eq!(
-            SshRestart::without_connection(UnitFamily::Nbt, wrong.into()),
-            SshRestart::Failed(wrong.into())
-        );
+        for error in [wrong, LOGIN_TIMED_OUT] {
+            let result = SshRestart::without_connection(UnitFamily::Entrynav2, error.into());
+            assert!(matches!(&result, SshRestart::Refused(e) if e.ends_with(&format!("({error})"))), "{result:?}");
+            assert_eq!(
+                SshRestart::without_connection(UnitFamily::Nbt, error.into()),
+                SshRestart::Failed(error.into())
+            );
+        }
     }
 
     #[test]

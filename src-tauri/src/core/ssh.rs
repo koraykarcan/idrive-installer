@@ -19,6 +19,9 @@ const MAX_UPLOAD_STDERR_BYTES: usize = 1024;
 const EXIT_STATUS_GRACE: Duration = Duration::from_secs(5);
 /// Closing a channel must not wait for a dead link.
 const CHANNEL_CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
+/// For all ways to log in together. A healthy unit is faster: OpenSSH itself ends a login after this time.
+const LOGIN_LIMIT: Duration = Duration::from_secs(2 * 60);
+pub(crate) const LOGIN_TIMED_OUT: &str = "SSH login timed out. The head unit is there but does not answer.";
 /// Start of the error when the SSH server answers, but does not run the command.
 pub(crate) const COMMAND_REFUSED: &str = "The head unit refused to run a command over SSH";
 
@@ -103,6 +106,10 @@ impl CommandEnd {
         let ended = if self.has_input { self.exit_code.is_some() } else { self.eof };
         let msg = if ended {
             let until = *self.give_up_at.get_or_insert_with(|| Instant::now() + EXIT_STATUS_GRACE);
+            // `timeout_at` looks for a message first, and with a flood there always is one.
+            if Instant::now() >= until {
+                return None;
+            }
             tokio::time::timeout_at(until.into(), ch.wait()).await.ok()??
         } else {
             ch.wait().await?
@@ -223,6 +230,49 @@ fn ssh_config(profile: usize) -> Arc<client::Config> {
     configs[profile.min(SSH_PROFILES - 1)].clone()
 }
 
+/// Tries the password, no password and the questions of the server, in this order.
+async fn log_in(handle: &mut client::Handle<HostKeyHandler>, auth: &SshAuth) -> Result<bool, String> {
+    let mut authed = false;
+    if !auth.password.is_empty() {
+        authed = handle
+            .authenticate_password(&auth.user, &auth.password)
+            .await
+            .map_err(|e| format!("SSH password authentication error: {e}"))?
+            .success();
+    }
+    if !authed {
+        authed = handle
+            .authenticate_none(&auth.user)
+            .await
+            .map(|r| r.success())
+            .unwrap_or(false);
+    }
+    if !authed && !auth.password.is_empty() {
+        if let Ok(mut resp) = handle
+            .authenticate_keyboard_interactive_start(&auth.user, None::<String>)
+            .await
+        {
+            for _ in 0..4 {
+                match resp {
+                    KeyboardInteractiveAuthResponse::Success => {
+                        authed = true;
+                        break;
+                    }
+                    KeyboardInteractiveAuthResponse::InfoRequest { prompts, .. } => {
+                        let answers = vec![auth.password.clone(); prompts.len()];
+                        match handle.authenticate_keyboard_interactive_respond(answers).await {
+                            Ok(next) => resp = next,
+                            Err(_) => break,
+                        }
+                    }
+                    KeyboardInteractiveAuthResponse::Failure { .. } => break,
+                }
+            }
+        }
+    }
+    Ok(authed)
+}
+
 pub struct SshSession {
     handle: client::Handle<HostKeyHandler>,
     pub host_key_fingerprint: String,
@@ -231,6 +281,10 @@ pub struct SshSession {
 
 impl SshSession {
     pub async fn connect(auth: &SshAuth) -> Result<Self, String> {
+        Self::connect_within(auth, LOGIN_LIMIT).await
+    }
+
+    async fn connect_within(auth: &SshAuth, login_limit: Duration) -> Result<Self, String> {
         let host_owned = auth.host.clone();
         let port = auth.port;
         let addr = tokio::task::spawn_blocking(move || {
@@ -296,45 +350,9 @@ impl SshSession {
 
         let mut handle = connected.ok_or(last_err)?;
 
-        let mut authed = false;
-        if !auth.password.is_empty() {
-            authed = handle
-                .authenticate_password(&auth.user, &auth.password)
-                .await
-                .map_err(|e| format!("SSH password authentication error: {e}"))?
-                .success();
-        }
-        if !authed {
-            authed = handle
-                .authenticate_none(&auth.user)
-                .await
-                .map(|r| r.success())
-                .unwrap_or(false);
-        }
-        if !authed && !auth.password.is_empty() {
-            if let Ok(mut resp) = handle
-                .authenticate_keyboard_interactive_start(&auth.user, None::<String>)
-                .await
-            {
-                for _ in 0..4 {
-                    match resp {
-                        KeyboardInteractiveAuthResponse::Success => {
-                            authed = true;
-                            break;
-                        }
-                        KeyboardInteractiveAuthResponse::InfoRequest { prompts, .. } => {
-                            let answers = vec![auth.password.clone(); prompts.len()];
-                            match handle.authenticate_keyboard_interactive_respond(answers).await {
-                                Ok(next) => resp = next,
-                                Err(_) => break,
-                            }
-                        }
-                        KeyboardInteractiveAuthResponse::Failure { .. } => break,
-                    }
-                }
-            }
-        }
-
+        let authed = tokio::time::timeout(login_limit, log_in(&mut handle, auth))
+            .await
+            .map_err(|_| LOGIN_TIMED_OUT.to_string())??;
         if !authed {
             return Err("SSH authentication failed. Check root password (or leave empty on unlocked NBT EVO).".into());
         }
@@ -791,7 +809,7 @@ pub(crate) mod fake {
         (port, seen)
     }
 
-    fn config() -> server::Config {
+    pub(super) fn config() -> server::Config {
         server::Config {
             keys: vec![PrivateKey::from(Ed25519Keypair::from_seed(&[7; 32]))],
             ..Default::default()
@@ -1098,6 +1116,57 @@ mod tests {
             assert!(start.elapsed() < LONG / 2);
             assert!(command.unwrap_err().contains("before the head unit reported"));
             assert!(upload.unwrap_err().starts_with("Remote mkdir/cat failed (exit 1) for /tmp/x: x"));
+        });
+    }
+
+    #[test]
+    fn a_flood_without_a_pause_does_not_hold_a_command() {
+        block_on(async {
+            let (session, _) = connect(|_| {
+                std::iter::once(Step::Eof).chain((0..20_000).map(|_| Step::Out("x".into()))).collect()
+            })
+            .await;
+            let start = Instant::now();
+            // It reads slower than the server sends, so there always is a next message.
+            let read = |_| {
+                std::thread::sleep(Duration::from_millis(1));
+                Ok(())
+            };
+            let error = session.run("flood", None, LONG * 10, read).await.unwrap().unwrap_err();
+            assert!(error.contains("before the head unit reported"), "{error}");
+            assert!(start.elapsed() < LONG / 2);
+        });
+    }
+
+    struct NeverLogsIn;
+
+    impl russh::server::Handler for NeverLogsIn {
+        type Error = russh::Error;
+
+        async fn auth_none(&mut self, _: &str) -> Result<russh::server::Auth, Self::Error> {
+            std::future::pending().await
+        }
+    }
+
+    #[test]
+    fn a_login_without_an_answer_ends() {
+        block_on(async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let auth = SshAuth {
+                host: "127.0.0.1".into(),
+                port: listener.local_addr().unwrap().port(),
+                user: "root".into(),
+                password: String::new(),
+                expected_host_key: None,
+            };
+            tokio::spawn(async move {
+                let stream = listener.accept().await.unwrap().0;
+                let running = russh::server::run_stream(Arc::new(super::fake::config()), stream, NeverLogsIn);
+                let _ = running.await.unwrap().await;
+            });
+            let connect = SshSession::connect_within(&auth, Duration::from_millis(500));
+            let result = tokio::time::timeout(LONG, connect).await.expect("no limit");
+            assert_eq!(result.err().unwrap(), LOGIN_TIMED_OUT);
         });
     }
 

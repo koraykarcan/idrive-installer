@@ -8,6 +8,7 @@ import { getLang } from "./i18n";
 export const TURKISH: ReadonlyArray<[RegExp, string]> = [
   [/^Cannot connect to (\S+) \((.*)\)\. Check ENET.*$/s, "$1 adresine bağlanılamadı. ENET kablosunu, IP adresini ve kontağı kontrol edin. ($2)"],
   [/^SSH authentication failed\..*$/s, "SSH girişi başarısız. root parolasını kontrol edin (kilidi açılmış NBT EVO'da boş bırakın)."],
+  [/^SSH login timed out\..*$/s, "SSH girişi zamanında tamamlanmadı. Ünite bağlı, ama yanıt vermiyor."],
   [/^SSH handshake timed out$/, "Ünite SSH bağlantısına zamanında yanıt vermedi."],
   [/^SSH handshake failed \((.*?)\): (.*)$/s, "SSH bağlantısı kurulamadı ($1): $2"],
   [/^SSH command timed out after (\d+)s$/, "Ünite komuta $1 saniye içinde yanıt vermedi."],

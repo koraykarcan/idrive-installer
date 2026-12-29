@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream, UdpSocket};
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -129,6 +129,12 @@ pub fn arp_candidates() -> Vec<Ipv4Addr> {
     arp_candidates_with_locals(&locals)
 }
 
+/// How long the gateway may take for its next message.
+const ANSWER: Duration = Duration::from_secs(6);
+/// How long a reset may take in all. A busy unit says so with NRC 0x78 and may then take up to 5 seconds for
+/// its next message (P2* of ISO 14229-2), as often as it wants. A minute allows for at least ten of them.
+const RESET_LIMIT: Duration = Duration::from_secs(60);
+
 fn gateway_read_on_sock(sock: &mut TcpStream, ecu: u8, uds: &[u8]) -> Result<Vec<u8>, String> {
     let mut payload = Vec::with_capacity(2 + uds.len());
     payload.push(0xF4);
@@ -176,19 +182,27 @@ pub fn gateway_reboot_hu(gw: IpAddr) -> Result<(), String> {
     let addr = SocketAddr::new(gw, 6801);
     let mut sock = tcp_connect_car(&addr, Duration::from_secs(5))
         .map_err(|e| format!("Cannot reach HSFZ gateway {gw}:6801 ({e})"))?;
+    gateway_reset_on_sock(&mut sock, RESET_LIMIT)
+}
+
+fn gateway_reset_on_sock(sock: &mut TcpStream, limit: Duration) -> Result<(), String> {
+    let end = Instant::now() + limit;
+    let next_answer = || end.min(Instant::now() + ANSWER);
+    // A gateway that sends without reading would stop the answers below.
+    let _ = sock.set_write_timeout(Some(limit.min(ANSWER)));
     let req = hsfz_frame(0x0001, &[0xF4, 0x63, 0x11, 0x01]);
     sock.write_all(&req).map_err(|e| format!("HSFZ write error: {e}"))?;
 
-    let mut deadline = Instant::now() + Duration::from_secs(6);
+    let mut deadline = next_answer();
     let mut retries = 0u8;
     loop {
-        let hdr = read_exact_deadline(&mut sock, 6, deadline)?;
+        let hdr = read_exact_deadline(sock, 6, deadline)?;
         let len = u32::from_be_bytes([hdr[0], hdr[1], hdr[2], hdr[3]]) as usize;
         let ctrl = u16::from_be_bytes([hdr[4], hdr[5]]);
         if len > 4096 {
             return Err(format!("Invalid HSFZ frame length ({len})"));
         }
-        let body = read_exact_deadline(&mut sock, len, deadline)?;
+        let body = read_exact_deadline(sock, len, deadline)?;
         match ctrl {
             0x0002 => continue,
             0x0012 => {
@@ -202,12 +216,12 @@ pub fn gateway_reboot_hu(gw: IpAddr) -> Result<(), String> {
                 }
                 if uds.len() >= 3 && uds[0] == 0x7F && uds[1] == 0x11 {
                     match uds[2] {
-                        0x78 => deadline = Instant::now() + Duration::from_secs(6),
+                        0x78 => deadline = next_answer(),
                         0x21 if retries < 3 => {
                             retries += 1;
                             std::thread::sleep(Duration::from_millis(250));
                             sock.write_all(&req).map_err(|e| e.to_string())?;
-                            deadline = Instant::now() + Duration::from_secs(6);
+                            deadline = next_answer();
                         }
                         code => return Err(format!("Head unit refused reset (UDS NRC 0x{code:02X})")),
                     }
@@ -220,13 +234,21 @@ pub fn gateway_reboot_hu(gw: IpAddr) -> Result<(), String> {
 
 fn read_exact_deadline(sock: &mut TcpStream, n: usize, deadline: Instant) -> Result<Vec<u8>, String> {
     let mut buf = vec![0u8; n];
-    let left = deadline.saturating_duration_since(Instant::now());
-    if left.is_zero() {
-        return Err("Timed out waiting for HSFZ gateway response".into());
+    let mut have = 0;
+    // Not `read_exact`: it would wait this long for every byte.
+    while have < n {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err("Timed out waiting for HSFZ gateway response".into());
+        }
+        sock.set_read_timeout(Some(left)).map_err(|e| e.to_string())?;
+        match sock.read(&mut buf[have..]) {
+            Ok(0) => return Err("HSFZ read failed: the gateway closed the connection".into()),
+            Ok(got) => have += got,
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            Err(e) => return Err(format!("HSFZ read failed: {e}")),
+        }
     }
-    sock.set_read_timeout(Some(left)).map_err(|e| e.to_string())?;
-    sock.read_exact(&mut buf)
-        .map_err(|e| format!("HSFZ read failed: {e}"))?;
     Ok(buf)
 }
 
@@ -357,6 +379,72 @@ mod tests {
     fn hsfz_reset_frame_format() {
         let f = hsfz_frame(0x0001, &[0xF4, 0x63, 0x11, 0x01]);
         assert_eq!(f, vec![0, 0, 0, 4, 0, 1, 0xF4, 0x63, 0x11, 0x01]);
+    }
+
+    /// Then a reset without a limit ends too, and the test fails instead of hanging.
+    const CAR_GIVES_UP: Duration = Duration::from_secs(8);
+
+    /// Resets a head unit whose gateway does `car` after it has read the request. The limit is one second.
+    fn reset(car: impl FnOnce(TcpStream) + Send + 'static) -> (Result<(), String>, Duration) {
+        let gateway = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut sock = TcpStream::connect(gateway.local_addr().unwrap()).unwrap();
+        std::thread::spawn(move || {
+            let mut link = gateway.accept().unwrap().0;
+            link.read_exact(&mut [0; 10]).unwrap();
+            let _ = link.set_write_timeout(Some(CAR_GIVES_UP));
+            car(link);
+        });
+        let start = Instant::now();
+        let result = gateway_reset_on_sock(&mut sock, Duration::from_secs(1));
+        let time = start.elapsed();
+        // For a gateway that does not read. When that stops a write depends on the system.
+        assert!(sock.write_timeout().unwrap().is_some_and(|limit| limit < Duration::from_secs(2)));
+        (result, time)
+    }
+
+    fn answer(uds: &[u8]) -> Vec<u8> {
+        hsfz_frame(0x0001, &[&[0x63, 0xF4], uds].concat())
+    }
+
+    #[test]
+    fn a_busy_unit_may_take_its_time_for_a_reset() {
+        let (result, _) = reset(|mut link| {
+            for _ in 0..3 {
+                link.write_all(&answer(&[0x7F, 0x11, 0x78])).unwrap();
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            link.write_all(&answer(&[0x51, 0x01])).unwrap();
+        });
+        assert_eq!(result, Ok(()));
+    }
+
+    #[test]
+    fn a_gateway_cannot_hold_a_reset_for_ever() {
+        let cars: [fn(TcpStream); 3] = [
+            // Always busy.
+            |mut link| {
+                let start = Instant::now();
+                while start.elapsed() < CAR_GIVES_UP && link.write_all(&answer(&[0x7F, 0x11, 0x78])).is_ok() {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+            },
+            // One byte at a time.
+            |mut link| for byte in hsfz_frame(0x0002, &[0; 200]) {
+                if link.write_all(&[byte]).is_err() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            },
+            // Asks without a pause and does not read the answers.
+            |mut link| while link.write_all(&hsfz_frame(0x0012, &[])).is_ok() {},
+        ];
+        for (n, car) in cars.into_iter().enumerate() {
+            let (result, time) = reset(car);
+            let error = result.unwrap_err();
+            // The unit may have taken the reset: no error that says otherwise.
+            assert!(error.starts_with("Timed out waiting") || error.starts_with("HSFZ read failed"), "{n}: {error}");
+            assert!(time < Duration::from_secs(5), "{n}: {time:?}");
+        }
     }
 
     #[test]
