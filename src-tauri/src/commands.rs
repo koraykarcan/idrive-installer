@@ -674,15 +674,17 @@ mod tests {
         let logger = Logger::new(dir.clone());
         logger.info("cic", "Found VIN WBA1C31000V123456, phone name=\"Kermit\"");
         logger.warn("cic", "Kermit is gone, 12:34:56:ab:cd:ef too");
+        // The log keeps the colours of a tool as text. They must not hide where a value begins or ends.
+        logger.info("cic", "\u{1b}[1mpassword\u{1b}[0m: \u{1b}[33mSwordfish9\u{1b}[0m, 12:34:\u{1b}[31m56:ab:cd:ef\u{1b}[0m");
         let path = dir.join("saved.log");
         std::fs::write(&path, "an older and much longer file ".repeat(100)).unwrap();
         save_session_log(path.to_string_lossy().into_owned(), &logger).unwrap();
         let saved = std::fs::read_to_string(&path).unwrap();
-        for private in ["123456", "Kermit", "ab:cd"] {
+        for private in ["123456", "Kermit", "ab:cd", "Swordfish9", "[33m"] {
             assert!(!saved.contains(private), "{private} is in {saved}");
         }
         assert!(saved.contains("[WARN] [cic] <name> is gone, <address removed> too\n"), "{saved}");
-        assert_eq!(saved.lines().count(), 2);
+        assert_eq!(saved.lines().count(), 3);
 
         assert!(save_session_log(dir.join("missing/saved.log").to_string_lossy().into_owned(), &logger)
             .unwrap_err()
