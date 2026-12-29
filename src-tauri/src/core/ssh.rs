@@ -6,15 +6,16 @@ use std::borrow::Cow;
 use std::net::ToSocketAddrs;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use tokio::time::Instant;
 
 const SSH_PROFILES: usize = 3;
 const MAX_EXEC_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 const MAX_DOWNLOAD_BYTES: usize = 256 * 1024 * 1024;
 const UPLOAD_CHUNK_BYTES: usize = 32 * 1024;
-const UPLOAD_STREAM_TIMEOUT: Duration = Duration::from_secs(120);
-/// A link that moves less than this per second is no use for an upload.
-const SLOWEST_UPLOAD_BYTES: usize = 64 * 1024;
+const TRANSFER_TIMEOUT: Duration = Duration::from_secs(120);
+/// A link that moves less than this per second is no use for a package.
+const SLOWEST_TRANSFER_BYTES: usize = 64 * 1024;
 /// Enough of the error output of an upload to show the reason.
 const MAX_UPLOAD_STDERR_BYTES: usize = 1024;
 /// How long the last messages of a command that has ended may take: see `CommandEnd`.
@@ -119,7 +120,7 @@ impl CommandEnd {
             if Instant::now() >= until {
                 return None;
             }
-            tokio::time::timeout_at(until.into(), ch.wait()).await.ok()??
+            tokio::time::timeout_at(until, ch.wait()).await.ok()??
         } else {
             ch.wait().await?
         };
@@ -314,9 +315,9 @@ pub struct SshSession {
     lost: AtomicBool,
 }
 
-/// The time grows with the size, so a slow link is not taken for a dead one.
-fn upload_timeout(bytes: usize) -> Duration {
-    UPLOAD_STREAM_TIMEOUT + Duration::from_secs((bytes / SLOWEST_UPLOAD_BYTES) as u64)
+/// The time grows with the size, so a slow link is not taken for a dead one. In both directions.
+fn transfer_timeout(bytes: usize) -> Duration {
+    TRANSFER_TIMEOUT + Duration::from_secs((bytes / SLOWEST_TRANSFER_BYTES) as u64)
 }
 
 impl SshSession {
@@ -564,7 +565,7 @@ impl SshSession {
         let (mut rest, mut write) = (data, ">");
         loop {
             let (piece, after) = rest.split_at(rest.len().min(piece_bytes));
-            let timeout = upload_timeout(piece.len());
+            let timeout = transfer_timeout(piece.len());
             let mut stderr = Vec::new();
             let upload_code = self
                 .run(&format!("mkdir -p '{parent}' && cat {write} '{tmp_path}'"), Some(piece), timeout, |msg| {
@@ -598,7 +599,7 @@ impl SshSession {
         let parts: Vec<&str> = chk.stdout.split_whitespace().collect();
         if chk.exit_code == NOT_FOUND {
             // The unit cannot count, so the whole file comes back for the check.
-            let there = self.download_bytes(&tmp_path, UPLOAD_STREAM_TIMEOUT).await?;
+            let there = self.download_bytes(&tmp_path, transfer_timeout(want_len)).await?;
             if there != data {
                 return Err(format!(
                     "The copy of {remote_path} on the head unit is not the same as the original ({} of {want_len} bytes).",
@@ -951,6 +952,12 @@ pub(crate) mod fake {
     pub(crate) fn block_on<T>(test: impl std::future::Future<Output = T>) -> T {
         tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap().block_on(test)
     }
+
+    /// The same, but nobody waits: when all tasks sleep, the clock jumps to the next one. Only for servers
+    /// from `connect`, which are in this process: while real data is on its way everything sleeps too.
+    pub(crate) fn block_on_with_fast_clock<T>(test: impl std::future::Future<Output = T>) -> T {
+        tokio::runtime::Builder::new_current_thread().enable_all().start_paused(true).build().unwrap().block_on(test)
+    }
 }
 
 #[cfg(test)]
@@ -1039,13 +1046,15 @@ mod tests {
         assert!(upload(&[Failure]).1.unwrap_err().starts_with(COMMAND_REFUSED));
     }
 
-    use super::fake::{block_on, connect, connect_with_early_end, connect_without_input, done, Step};
+    use super::fake::{
+        block_on, block_on_with_fast_clock, connect, connect_with_early_end, connect_without_input, done, Step,
+    };
 
     const LONG: Duration = Duration::from_secs(30);
 
     #[test]
     fn a_status_shortly_after_the_end_of_output_counts() {
-        block_on(async {
+        block_on_with_fast_clock(async {
             let late = |_: &str| {
                 vec![Step::Out("x".into()), Step::Eof, Step::Wait(Duration::from_millis(300)), Step::Exit(3)]
             };
@@ -1057,7 +1066,7 @@ mod tests {
 
     #[test]
     fn a_server_without_a_status_does_not_use_up_the_whole_timeout() {
-        block_on(async {
+        block_on_with_fast_clock(async {
             let (session, seen) = connect(|_| vec![Step::Eof]).await;
             let start = Instant::now();
             let (exec, download) =
@@ -1084,7 +1093,7 @@ mod tests {
 
     #[test]
     fn a_timed_out_command_closes_its_channel() {
-        block_on(async {
+        block_on_with_fast_clock(async {
             let (session, seen) = connect(|_| vec![]).await;
             let error = session.exec("hang", Duration::from_secs(1)).await.unwrap_err();
             assert_eq!(error, "SSH command timed out after 1s");
@@ -1132,6 +1141,30 @@ mod tests {
             upload("hell", 0).0.unwrap_err(),
             "The copy of /tmp/x on the head unit is not the same as the original (4 of 5 bytes)."
         );
+    }
+
+    /// The unit sends the file back over the same slow link, so that takes as long as the upload.
+    #[test]
+    fn a_large_file_gets_more_time_on_its_way_back_too() {
+        const MB: usize = 1024 * 1024;
+        let check = |seconds: u64| {
+            block_on_with_fast_clock(async move {
+                let (session, _) = connect(move |command| match command {
+                    c if c.starts_with("cksum") => done(NOT_FOUND as u32, ""),
+                    c if c.starts_with("cat '") => {
+                        let mut steps = vec![Step::Wait(Duration::from_secs(seconds))];
+                        steps.extend(done(0, &"x".repeat(MB)));
+                        steps
+                    }
+                    _ => done(0, ""),
+                })
+                .await;
+                session.upload_verified("/tmp/x", &vec![b'x'; MB], false).await
+            })
+        };
+        assert_eq!(check(130), Ok(()));
+        // It still ends.
+        assert_eq!(check(137).unwrap_err(), "Timed out downloading /tmp/x.tmp");
     }
 
     #[test]
@@ -1220,7 +1253,7 @@ mod tests {
 
     #[test]
     fn a_unit_may_write_for_long_after_the_output_and_the_input_have_ended() {
-        block_on(async {
+        block_on_with_fast_clock(async {
             let late = EXIT_STATUS_GRACE + Duration::from_secs(1);
             let data = vec![7; 3 * 1024 * 1024];
             let sum = format!("{} {} x", posix_cksum(&data), data.len());
@@ -1246,7 +1279,7 @@ mod tests {
 
     #[test]
     fn the_reason_of_a_failed_upload_may_follow_its_status() {
-        block_on(async {
+        block_on_with_fast_clock(async {
             let failed = |last: fn() -> Step| {
                 connect(move |_| {
                     vec![Step::Exit(1), Step::Err("No space left on device\n".into()), last()]
@@ -1268,7 +1301,7 @@ mod tests {
 
     #[test]
     fn an_upload_sends_nothing_more_after_its_failure() {
-        block_on(async {
+        block_on_with_fast_clock(async {
             let data = vec![7; 20 * 1024 * 1024];
             let (session, seen) = connect_with_early_end(|_| {
                 vec![Step::Exit(1), Step::Err("No space left on device\n".into())]
@@ -1293,7 +1326,7 @@ mod tests {
 
     #[test]
     fn output_after_the_end_does_not_hold_a_command() {
-        block_on(async {
+        block_on_with_fast_clock(async {
             let (command, _) = connect(|_| talkative(Step::Eof, LONG)).await;
             let (upload, _) = connect(|_| talkative(Step::Exit(1), LONG)).await;
             let start = Instant::now();
@@ -1360,7 +1393,7 @@ mod tests {
 
     #[test]
     fn output_after_the_status_is_read_to_its_end() {
-        block_on(async {
+        block_on_with_fast_clock(async {
             let time = EXIT_STATUS_GRACE + Duration::from_secs(2);
             let (session, _) = connect(move |_| {
                 let mut steps = talkative(Step::Exit(3), time);
@@ -1453,11 +1486,11 @@ mod tests {
 
     #[test]
     fn a_large_file_gets_more_time() {
-        assert_eq!(upload_timeout(0), UPLOAD_STREAM_TIMEOUT);
-        assert_eq!(upload_timeout(64 * 1024), Duration::from_secs(121));
+        assert_eq!(transfer_timeout(0), TRANSFER_TIMEOUT);
+        assert_eq!(transfer_timeout(64 * 1024), Duration::from_secs(121));
         // The largest file of the NBT package.
-        assert_eq!(upload_timeout(5_261_550), Duration::from_secs(200));
-        assert!(upload_timeout(usize::MAX) > UPLOAD_STREAM_TIMEOUT);
+        assert_eq!(transfer_timeout(5_261_550), Duration::from_secs(200));
+        assert!(transfer_timeout(usize::MAX) > TRANSFER_TIMEOUT);
     }
 
     #[test]
