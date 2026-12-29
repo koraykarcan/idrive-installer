@@ -13,7 +13,7 @@
 //! phones. The raw texts stay in memory. Only what `Redactor` returned goes to the disk or anywhere else.
 
 use crate::core::logger::Logger;
-use crate::core::privacy::{refuse_link, write_shared_file, Redactor};
+use crate::core::privacy::{refuse_link, without_terminal_commands, write_shared_file, Redactor};
 use crate::core::ssh::{SshAuth, SshSession};
 use crate::releases::catalog::UnitFamily;
 use crate::units::nbt::{NO_HMI_DATA, PLUGIN_DIR, RT_DIR, SLOT_INFO, UPDATE_DIR};
@@ -42,6 +42,8 @@ const FILE_TIMEOUT: Duration = Duration::from_secs(45);
 const READ_LIMIT: Duration = Duration::from_secs(4 * 60);
 /// The exit code of the commands below when a file or folder is not there.
 const NOT_THERE: i32 = 44;
+/// The same when it is a link. Only the unit knows where it leads, and that can be a file with keys.
+const IS_LINK: i32 = 45;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct MissingLog {
@@ -126,6 +128,11 @@ fn known_system_line(line: &str) -> bool {
     ])
 }
 
+/// Stands before a command that reads this file.
+fn plain_file(path: &str) -> String {
+    format!("test -h '{path}' && exit {IS_LINK}; test -f '{path}' || exit {NOT_THERE};")
+}
+
 /// The logs of the packages for this unit. `prefix`: where the files of the right board are.
 fn sources(unit: UnitFamily, prefix: &str) -> Vec<Source> {
     let file = |path: &str| Source::File(format!("{prefix}{path}"));
@@ -151,7 +158,7 @@ fn sources(unit: UnitFamily, prefix: &str) -> Vec<Source> {
             Source::Folder(NATIVE_DIR.into(), nbt_ram_log),
             Source::Lines(
                 format!("{NATIVE_DIR}/knob.log"),
-                format!("test -f '{NATIVE_DIR}/knob.log' || exit {NOT_THERE}; tail -4000 '{NATIVE_DIR}/knob.log'"),
+                format!("{} tail -4000 '{NATIVE_DIR}/knob.log'", plain_file(&format!("{NATIVE_DIR}/knob.log"))),
                 no_bus_message,
             ),
             Source::Folder(format!("{RT_DIR}/logs"), nbt_kept_log),
@@ -231,6 +238,7 @@ impl Reader<'_> {
                 match out.exit_code {
                     0 => return Some(out.stdout),
                     NOT_THERE => self.found.absent.push(name.into()),
+                    IS_LINK => self.miss(name, "is a link to another place"),
                     code => self.miss(name, format!("could not be read (exit {code})")),
                 }
             }
@@ -260,19 +268,26 @@ impl Reader<'_> {
         if !path.strip_prefix('/').is_some_and(|p| p.split('/').all(safe_segment)) {
             return self.miss("a file with an unusual name", "was left out");
         }
-        let command = format!("test -f '{path}' || exit {NOT_THERE}; cat '{path}'");
+        let command = format!("{} cat '{path}'", plain_file(path));
         if let Some(text) = self.run(name, &command).await {
             self.keep(name, text, all_lines);
         }
     }
 
     async fn read_folder(&mut self, dir: &str, known: fn(&str) -> bool) {
-        // Links are left out: the unit alone knows where they lead.
+        // The folders of the system can be links. The list has its own line, because `for` hides how `ls` ended.
+        let own = [RT_DIR, NATIVE_DIR].iter().any(|package| dir.starts_with(package));
+        let link = if own { format!("test -h '{dir}' && exit {IS_LINK}; ") } else { String::new() };
         let command = format!(
-            "test -d '{dir}' || exit {NOT_THERE}; cd '{dir}' || exit 1; \
-             for F in `ls -t`; do test -f \"$F\" && test ! -h \"$F\" && echo \"$F\"; done; echo ."
+            "{link}test -d '{dir}' || exit {NOT_THERE}; cd '{dir}' || exit 1; L=`ls -t` || exit 1; \
+             for F in $L; do if test -h \"$F\"; then echo \"-> $F\"; elif test -f \"$F\"; then echo \"$F\"; fi; done; echo ."
         );
         let Some(listing) = self.run(dir, &command).await else { return };
+        for name in listing.lines().filter_map(|line| line.strip_prefix("-> ")) {
+            if safe_segment(name) && known(name) {
+                self.miss(&format!("{dir}/{name}"), "is a link to another place");
+            }
+        }
         // The names come from the unit, so only names that this app knows go into a command or the archive.
         let mut names = listing.lines().map(str::trim).filter(|name| safe_segment(name) && known(name));
         for name in names.by_ref().take(MAX_FOLDER_FILES) {
@@ -310,7 +325,9 @@ fn is_text(text: &str) -> bool {
     !text.contains('\0') && odd * 50 <= text.chars().count()
 }
 
-/// The lines to keep, from the end of the text, and whether some at the start are left out.
+/// The lines to keep, from the end of the text, and whether some at the start are left out. Colours go first:
+/// they can stand in the middle of a word that `keep_line` looks for. Other control characters stay until
+/// `Redactor::clean`, because a word ends at them.
 fn tidy(text: &str, keep_line: fn(&str) -> bool) -> (String, bool) {
     let mut start = text.len().saturating_sub(MAX_FILE_BYTES);
     while !text.is_char_boundary(start) {
@@ -322,20 +339,10 @@ fn tidy(text: &str, keep_line: fn(&str) -> bool) -> (String, bool) {
         // The first line is not whole, so the rules could miss something in it.
         part = part.split_once('\n').map_or("", |(_, rest)| rest);
     }
+    let part = without_terminal_commands(part);
     let mut out = String::with_capacity(part.len());
     for line in part.lines().filter(|line| keep_line(line)) {
-        if line.len() > MAX_LINE_BYTES {
-            out.push_str("<long line removed>\n");
-            continue;
-        }
-        // A terminal obeys control characters.
-        for c in line.chars() {
-            if c.is_control() && c != '\t' {
-                out.extend(c.escape_default());
-            } else {
-                out.push(c);
-            }
-        }
+        out.push_str(if line.len() > MAX_LINE_BYTES { "<long line removed>" } else { line });
         out.push('\n');
     }
     (out, cut)
@@ -583,7 +590,7 @@ mod tests {
     fn binary_data_long_lines_and_the_start_of_a_big_file_are_left_out() {
         assert!(is_text("a\r\n\tb \x1b[1m \u{e7}") && is_text(""));
         assert!(!is_text("ELF\0") && !is_text(&"\u{fffd}a".repeat(50)) && !is_text(&"\x01\x02ab".repeat(9)));
-        assert_eq!(tidy("a\r\nb\x07c", all_lines), ("a\nb\\u{7}c\n".into(), false));
+        assert_eq!(tidy("a\r\n\x1b[1mb\x07c\x1b[0m", all_lines), ("a\nb\x07c\n".into(), false));
         let long = format!("x\n{}\ny", "z".repeat(MAX_LINE_BYTES + 1));
         assert_eq!(tidy(&long, all_lines).0, "x\n<long line removed>\ny\n");
         let big = "0123456789\u{e7}\n".repeat(MAX_FILE_BYTES / 10);
@@ -637,7 +644,13 @@ mod tests {
         // The binary file is there, but cannot be saved.
         assert!(!saved.complete, "{saved:?}");
         let missing: Vec<(&str, &str)> = saved.missing.iter().map(|m| (m.name.as_str(), m.reason.as_str())).collect();
-        assert_eq!(missing, [("/fs/ram3/nbt-aa-native/capture-1.log", "is not a text file")]);
+        assert_eq!(
+            missing,
+            [
+                ("/fs/ram3/nbt-aa-native/switch.log", "is a link to another place"),
+                ("/fs/ram3/nbt-aa-native/capture-1.log", "is not a text file"),
+            ]
+        );
         assert!(saved.message.starts_with("Only a part of the logs was saved (files: "), "{}", saved.message);
 
         let all: String = archive.iter().map(|(name, text)| format!("{name}\n{text}\n")).collect();
@@ -735,6 +748,47 @@ mod tests {
         let error = result.unwrap_err();
         assert!(error.starts_with("Unit mismatch: expected Nbtevo") && error.ends_with("Nothing was changed."), "{error}");
         assert!(archive.is_none());
+    }
+
+    /// A link in the place of a log can lead to a key.
+    #[cfg(unix)]
+    #[test]
+    fn links_are_not_followed_and_a_folder_that_cannot_be_listed_is_not_empty() {
+        use crate::units::nbt_check::tests::FakeUnit;
+        use std::os::unix::fs::symlink;
+        let unit = FakeUnit::new("links");
+        let there = |path: &str| unit.0.join(path.trim_start_matches('/'));
+        unit.write("/fs/ram3/nbt-keygen.log", "TOP SECRET KEYGEN");
+        unit.write("/fs/sda0/elsewhere/carplay-1.log", "TOP SECRET PLACE");
+        for name in ["/fs/ram3/nbt-cluster.log".to_string(), format!("{NATIVE_DIR}/knob.log"), format!("{RT_DIR}/logs/native.log")] {
+            std::fs::create_dir_all(there(&name).parent().unwrap()).unwrap();
+            symlink(there("/fs/ram3/nbt-keygen.log"), there(&name)).unwrap();
+        }
+        symlink(there("/fs/sda0/elsewhere"), there(&format!("{RT_DIR}/logs.prev"))).unwrap();
+        // `ls` of this folder fails.
+        unit.write("/var/dump/wd_err_1.log", "cpu 99%\n");
+        let folder = std::mem::ManuallyDrop::new(FakeUnit(unit.0.clone()));
+        let (result, archive, _) = save("links", UnitFamily::Nbt, move |command| match command {
+            c if c.starts_with("uname -a; echo '---MARKER---'") => done(0, NBT),
+            c if c.contains("cd '/var/dump' ") => folder.run(&format!("ls() {{ return 2; }}; {c}")),
+            c => folder.run(c),
+        });
+        let (saved, archive) = (result.unwrap(), archive.unwrap());
+        let mut missing: Vec<(&str, &str)> = saved.missing.iter().map(|m| (m.name.as_str(), m.reason.as_str())).collect();
+        missing.sort();
+        assert_eq!(
+            missing,
+            [
+                ("/fs/ram3/nbt-aa-native/knob.log", "is a link to another place"),
+                ("/fs/ram3/nbt-cluster.log", "is a link to another place"),
+                ("/var/dump", "could not be read (exit 1)"),
+                (&format!("{RT_DIR}/logs.prev"), "is a link to another place"),
+                (&format!("{RT_DIR}/logs/native.log"), "is a link to another place"),
+            ]
+        );
+        assert!(!saved.complete);
+        let all: String = archive.iter().map(|(name, text)| format!("{name}\n{text}\n")).collect();
+        assert!(!all.contains("TOP SECRET"), "{all}");
     }
 
     /// The names in a folder come from the unit.

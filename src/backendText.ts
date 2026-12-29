@@ -243,6 +243,7 @@ export const TURKISH: ReadonlyArray<[RegExp, string]> = [
   [/^is too big$/, "çok büyük"],
   [/^no answer from the head unit$/, "ünite yanıt vermedi"],
   [/^is not a text file$/, "metin dosyası değil"],
+  [/^is a link to another place$/, "başka bir yere giden bir kısayol, okunmadı"],
   [/^the archive is full$/, "zip dosyası doldu"],
   [/^is empty$/, "boş"],
   [/^the check failed$/, "kontrol yapılamadı"],
