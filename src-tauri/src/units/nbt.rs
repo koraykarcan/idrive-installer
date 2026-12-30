@@ -2305,7 +2305,11 @@ pub(crate) mod tests {
                 None
             });
             let error = done.result.unwrap_err();
-            assert!(error.starts_with("Remote mkdir/cat failed (exit 1)"), "{error}");
+            // `/bin/sh` exits 1 (bash) or 2 (dash) on a redirection error.
+            let failed = error
+                .strip_prefix("Remote mkdir/cat failed (exit 1) for ")
+                .or_else(|| error.strip_prefix("Remote mkdir/cat failed (exit 2) for "));
+            assert!(failed.is_some_and(|rest| rest.contains("/slot/big: ")), "{error}");
             assert_eq!(done.connections, 1);
             assert!(!staging.join("request").exists() && !own_job_may_run(false));
         });
