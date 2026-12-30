@@ -66,7 +66,7 @@ Uygulama ücretli bir Apple veya Microsoft sertifikasıyla imzalı değildir, bu
 3. **Üniteyi Kontrol Et**'i seçin. Bu adım yalnızca okur. Ünite uyuşmazsa uygulama kurulumu engeller.
 4. **Paketi Kur**'u seçin, hazır olduğunuzda üniteyi yeniden başlatın. **Paketi Kaldır** da aynı sayfadadır.
 
-SSH kapalıysa NBT ve iDrive 5 veya 6'lı NBT EVO için **SSH Aç** sayfasına bakın. iDrive 4 için uygulamada SSH açan bir araç yok.
+SSH kapalıysa **SSH Aç** sayfasına bakın. NBT ve iDrive 5/6'lı NBT EVO için açma araçları var. iDrive 4'te oradaki geçici Bavarian seçeneği denenebilir; kalıcı hiçbir şey yazmadığı için üniteye zarar vermez, ancak iDrive 4'te doğrulanmış değildir.
 
 <details>
 <summary>Diğer ekran görüntüleri</summary>

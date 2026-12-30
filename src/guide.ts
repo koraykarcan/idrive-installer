@@ -553,8 +553,8 @@ export const GUIDES: Record<UnitFamily, UnitGuide> = {
         "An NBT EVO with iDrive 4 software, with a name such as \"NBTevo_E16202A\". The app checks this itself when it connects.",
       ],
       [
-        "Ünitede açık SSH ve root parolası. Paket SSH'yi açmaz. \"{navSshOpen}\" sayfasındaki NBT EVO araçları iDrive 5 ve 6 içindir.",
-        "SSH open on the head unit, and its root password. The package does not open SSH. The NBT EVO tools on the \"{navSshOpen}\" page are for iDrive 5 and 6.",
+        "Ünitede açık SSH ve root parolası. Paket SSH'yi açmaz. SSH kapalıysa \"{navSshOpen}\" sayfasındaki \"{launchBavarianBtn}\" (Seçenek A, geçici) iDrive 4'te de denenebilir: kalıcı hiçbir şey yazmaz, ünite yeniden başlayınca kapanır, bu yüzden üniteye zarar vermez. iDrive 5/6'nın kalıcı aracı iDrive 4'te çalışmaz.",
+        "SSH open on the head unit, and its root password. The package does not open SSH. If it is closed, the \"{launchBavarianBtn}\" option (A, temporary) on the \"{navSshOpen}\" page is worth trying on iDrive 4 too: it writes nothing permanent and closes when the head unit restarts, so it cannot harm the unit. The permanent iDrive 5/6 tool does not work on iDrive 4.",
       ],
       [
         "Apple CarPlay için ünitede Apple çipi olmalı. Program görmezse söyler. Android Auto çipsiz çalışır.",

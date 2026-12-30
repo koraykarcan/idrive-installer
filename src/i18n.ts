@@ -291,16 +291,16 @@ const translations = {
     writeNbtSshBtn: "NBT_SSH.BIN Dosyasını USB'ye Yaz",
     writingUsb: "USB'ye yazılıyor...",
 
-    sshEvoCardTitle: "NBT EVO (iDrive 5 / 6) — SSH Açma Seçenekleri",
+    sshEvoCardTitle: "NBT EVO — SSH Açma Seçenekleri",
     sshEvoOptATitle: "Seçenek A: Bavarian SSH Client (Geçici)",
     sshEvoOptADesc:
-      "Ünite yeniden başlatılana kadar geçici SSH erişimi açar. Windows, macOS ve Linux için SHA-256 doğrulamalı çalıştırılır.",
+      "Ünite yeniden başlatılana kadar geçici SSH erişimi açar; kalıcı hiçbir şey yazmaz. Her NBT EVO'da (iDrive 4 dâhil) denenebilir. Windows, macOS ve Linux için SHA-256 doğrulamalı çalıştırılır.",
     launchBavarianBtn: "Bavarian SSH Client'ı Başlat",
     launching: "Başlatılıyor...",
 
     sshEvoOptBTitle: "Seçenek B: NBT-Evo SSH Unlocker — Xayanix (Kalıcı + Geri Alınabilir)",
     sshEvoOptBDesc:
-      "Kalıcı SSH erişimi açar veya geri alır. Güvenlik nedeniyle yalnızca 007.xxx SVK sürümlerinde çalışacak şekilde kısıtlıdır. İşi bitince penceresini kapatın: açık kaldıkça kurulum ve kaldırma başlatılmaz.",
+      "Kalıcı SSH erişimi açar veya geri alır. Güvenlik nedeniyle yalnızca 007.xxx SVK sürümlerinde (iDrive 5/6) çalışacak şekilde kısıtlıdır; iDrive 4'te çalışmaz. İşi bitince penceresini kapatın: açık kaldıkça kurulum ve kaldırma başlatılmaz.",
     gatewayIpLabel: "Ağ Geçidi (Gateway) IP Adresi (İsteğe bağlı)",
     gatewayIpPlaceholder: "Boş bırakılırsa otomatik bulunur (örn. 169.254.199.99)",
     launchXayanixBtn: "Xayanix EVO SSH Unlocker'ı Başlat",
@@ -633,16 +633,16 @@ const translations = {
     writeNbtSshBtn: "Write NBT_SSH.BIN to USB",
     writingUsb: "Writing to USB...",
 
-    sshEvoCardTitle: "NBT EVO (iDrive 5 / 6) — SSH Unlock Options",
+    sshEvoCardTitle: "NBT EVO — SSH Unlock Options",
     sshEvoOptATitle: "Option A: Bavarian SSH Client (Temporary)",
     sshEvoOptADesc:
-      "Opens temporary SSH access until reboot. Verified via SHA-256 for Windows, macOS, and Linux.",
+      "Opens temporary SSH access until reboot; writes nothing permanent. Can be tried on any NBT EVO, iDrive 4 included. Verified via SHA-256 for Windows, macOS, and Linux.",
     launchBavarianBtn: "Launch Bavarian SSH Client",
     launching: "Launching...",
 
     sshEvoOptBTitle: "Option B: NBT-Evo SSH Unlocker — Xayanix (Permanent + Revert)",
     sshEvoOptBDesc:
-      "Permanently unlocks or reverts SSH access. Strictly gated to 007.xxx SVK firmware versions for safety. Close its window when it has finished: no installation or removal starts while it is open.",
+      "Permanently unlocks or reverts SSH access. Strictly gated to 007.xxx SVK firmware versions (iDrive 5/6) for safety; it does not work on iDrive 4. Close its window when it has finished: no installation or removal starts while it is open.",
     gatewayIpLabel: "Gateway IP Address (Optional)",
     gatewayIpPlaceholder: "Leave empty for auto-discovery (e.g. 169.254.199.99)",
     launchXayanixBtn: "Launch Xayanix EVO SSH Unlocker",
