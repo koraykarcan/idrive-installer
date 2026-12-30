@@ -294,7 +294,7 @@ const translations = {
     sshEvoCardTitle: "NBT EVO — SSH Açma Seçenekleri",
     sshEvoOptATitle: "Seçenek A: Bavarian SSH Client (Geçici)",
     sshEvoOptADesc:
-      "Ünite yeniden başlatılana kadar geçici SSH erişimi açar; kalıcı hiçbir şey yazmaz. Her NBT EVO'da (iDrive 4 dâhil) denenebilir. Windows, macOS ve Linux için SHA-256 doğrulamalı çalıştırılır.",
+      "Ünite yeniden başlatılana kadar geçici SSH erişimi açar. Geliştiricisi kalıcı bir şey yazmadığını söylüyor. iDrive 4'te çalıştığı doğrulanmadı. Windows, macOS ve Linux için SHA-256 doğrulamalı çalıştırılır.",
     launchBavarianBtn: "Bavarian SSH Client'ı Başlat",
     launching: "Başlatılıyor...",
 
@@ -636,7 +636,7 @@ const translations = {
     sshEvoCardTitle: "NBT EVO — SSH Unlock Options",
     sshEvoOptATitle: "Option A: Bavarian SSH Client (Temporary)",
     sshEvoOptADesc:
-      "Opens temporary SSH access until reboot; writes nothing permanent. Can be tried on any NBT EVO, iDrive 4 included. Verified via SHA-256 for Windows, macOS, and Linux.",
+      "Opens temporary SSH access until reboot. Its developer says that nothing is stored on the unit. Not confirmed on iDrive 4. Verified via SHA-256 for Windows, macOS, and Linux.",
     launchBavarianBtn: "Launch Bavarian SSH Client",
     launching: "Launching...",
 

@@ -66,7 +66,7 @@ First time? Open the **How to Install** page in the app. It lists what your head
 3. Choose **Probe Head Unit**. This only reads. If the unit doesn't match, the app blocks the install.
 4. Choose **Install Package**, then restart the head unit when you are ready. **Uninstall Package** is on the same page.
 
-If SSH is closed, see the **Open SSH** page. For NBT and NBT EVO with iDrive 5 or 6 it has unlock tools. For iDrive 4, the temporary Bavarian option there may work and writes nothing permanent, so it cannot harm the unit, though it is not confirmed on iDrive 4.
+If SSH is closed, see the **Open SSH** page. For NBT and NBT EVO with iDrive 5 or 6 it has unlock tools. On iDrive 4 only the temporary Bavarian option can be tried, and nobody has confirmed that it works there.
 
 ## Supported head units and packages
 

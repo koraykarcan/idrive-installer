@@ -553,8 +553,8 @@ export const GUIDES: Record<UnitFamily, UnitGuide> = {
         "An NBT EVO with iDrive 4 software, with a name such as \"NBTevo_E16202A\". The app checks this itself when it connects.",
       ],
       [
-        "Ünitede açık SSH ve root parolası. Paket SSH'yi açmaz. SSH kapalıysa \"{navSshOpen}\" sayfasındaki \"{launchBavarianBtn}\" (Seçenek A, geçici) iDrive 4'te de denenebilir: kalıcı hiçbir şey yazmaz, ünite yeniden başlayınca kapanır, bu yüzden üniteye zarar vermez. iDrive 5/6'nın kalıcı aracı iDrive 4'te çalışmaz.",
-        "SSH open on the head unit, and its root password. The package does not open SSH. If it is closed, the \"{launchBavarianBtn}\" option (A, temporary) on the \"{navSshOpen}\" page is worth trying on iDrive 4 too: it writes nothing permanent and closes when the head unit restarts, so it cannot harm the unit. The permanent iDrive 5/6 tool does not work on iDrive 4.",
+        "Ünitede açık SSH ve root parolası. Paket SSH'yi açmaz. SSH kapalıysa \"{navSshOpen}\" sayfasındaki \"{launchBavarianBtn}\" (Seçenek A, geçici) SSH'yi yeniden başlatmaya kadar açar. Geliştiricisi kalıcı bir şey yazmadığını söylüyor, ama iDrive 4'te çalıştığı doğrulanmadı. Kalıcı araç (Seçenek B) iDrive 4'te kullanılamaz.",
+        "SSH open on the head unit, and its root password. The package does not open SSH. If it is closed, the \"{launchBavarianBtn}\" option (A, temporary) on the \"{navSshOpen}\" page opens it until the next restart. Its developer says that nothing is stored on the unit, but nobody has confirmed that it works on iDrive 4. The permanent tool (option B) cannot be used on iDrive 4.",
       ],
       [
         "Apple CarPlay için ünitede Apple çipi olmalı. Program görmezse söyler. Android Auto çipsiz çalışır.",
