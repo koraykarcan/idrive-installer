@@ -22,9 +22,15 @@ const MAX_UPLOAD_STDERR_BYTES: usize = 1024;
 const EXIT_STATUS_GRACE: Duration = Duration::from_secs(5);
 /// Closing a channel must not wait for a dead link.
 const CHANNEL_CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
+/// An answer in a terminal comes in pieces. After its last one nothing follows for this time.
+const TERMINAL_QUIET: Duration = Duration::from_millis(if cfg!(test) { 20 } else { 300 });
+/// How long the programs in a terminal may take to end.
+const TERMINAL_EXIT_LIMIT: Duration = Duration::from_secs(3);
+const MAX_TERMINAL_ANSWER_BYTES: usize = 64 * 1024;
 /// For all ways to log in together. A healthy unit is faster: OpenSSH itself ends a login after this time.
 const LOGIN_LIMIT: Duration = Duration::from_secs(2 * 60);
 pub(crate) const LOGIN_TIMED_OUT: &str = "SSH login timed out. The head unit is there but does not answer.";
+const NO_RESULT: &str = "SSH connection closed before the head unit reported the result of a command";
 /// Start of the error when the SSH server answers, but does not run the command.
 pub(crate) const COMMAND_REFUSED: &str = "The head unit refused to run a command over SSH";
 
@@ -132,9 +138,7 @@ impl CommandEnd {
             return Err(format!("{COMMAND_REFUSED}."));
         }
         // Without input, a status alone is not enough: output that came after it may be lost.
-        self.exit_code.filter(|_| self.has_input || self.eof || self.closed).ok_or_else(|| {
-            "SSH connection closed before the head unit reported the result of a command".to_string()
-        })
+        self.exit_code.filter(|_| self.has_input || self.eof || self.closed).ok_or_else(|| NO_RESULT.to_string())
     }
 }
 
@@ -315,6 +319,79 @@ pub struct SshSession {
     lost: AtomicBool,
 }
 
+/// A terminal on the unit, for a program that takes its lines only from one. No exit status says there whether a
+/// line worked, so the caller has to judge every answer.
+pub struct Terminal<'a> {
+    session: &'a SshSession,
+    channel: russh::Channel<client::Msg>,
+}
+
+impl Terminal<'_> {
+    /// Sends `line` and reads until `complete` accepts what has come and nothing more follows. Returns the text, and
+    /// the reason if it did not end like that. The line may still be at work then.
+    pub async fn ask(
+        &mut self,
+        line: &str,
+        limit: Duration,
+        complete: impl Fn(&str) -> bool,
+    ) -> (String, Result<(), String>) {
+        let mut on_unit = Sent { unseen_ends: &self.session.unseen_ends.0, end_seen: false };
+        let mut text = String::new();
+        let end = tokio::time::timeout(limit, self.answer(line, &mut text, complete))
+            .await
+            .unwrap_or_else(|_| Err(format!("SSH command timed out after {}s", limit.as_secs())));
+        on_unit.end_seen = end.is_ok();
+        if end.is_err() {
+            self.session.lost.store(true, Ordering::Relaxed);
+        }
+        (text, end)
+    }
+
+    async fn answer(&mut self, line: &str, text: &mut String, complete: impl Fn(&str) -> bool) -> Result<(), String> {
+        self.channel.data(format!("{line}\n").as_bytes()).await.map_err(|_| NO_RESULT)?;
+        self.read(text, complete).await
+    }
+
+    async fn read(&mut self, text: &mut String, complete: impl Fn(&str) -> bool) -> Result<(), String> {
+        let mut bytes = Vec::new();
+        loop {
+            let done = complete(text);
+            let msg = if done {
+                match tokio::time::timeout(TERMINAL_QUIET, self.channel.wait()).await {
+                    Ok(msg) => msg,
+                    Err(_) => return Ok(()),
+                }
+            } else {
+                self.channel.wait().await
+            };
+            match msg {
+                Some(ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. }) => {
+                    bytes.extend_from_slice(&data);
+                    if bytes.len() > MAX_TERMINAL_ANSWER_BYTES {
+                        return Err("The head unit sent too much text".into());
+                    }
+                    *text = String::from_utf8_lossy(&bytes).replace('\r', "");
+                }
+                Some(ChannelMsg::Eof | ChannelMsg::Close) | None => {
+                    return if done { Ok(()) } else { Err(NO_RESULT.into()) };
+                }
+                Some(ChannelMsg::Failure) => return Err(format!("{COMMAND_REFUSED}.")),
+                Some(_) => {}
+            }
+        }
+    }
+
+    /// Ends the programs in the terminal. They have nothing left to do, so nothing counts as lost here.
+    pub async fn leave(mut self) {
+        let _ = tokio::time::timeout(TERMINAL_EXIT_LIMIT, async {
+            let _ = self.channel.data(&b"exit\nexit\n"[..]).await;
+            while !matches!(self.channel.wait().await, Some(ChannelMsg::Close) | None) {}
+        })
+        .await;
+        let _ = tokio::time::timeout(CHANNEL_CLOSE_TIMEOUT, self.channel.close()).await;
+    }
+}
+
 /// The time grows with the size, so a slow link is not taken for a dead one. In both directions.
 fn transfer_timeout(bytes: usize) -> Duration {
     TRANSFER_TIMEOUT + Duration::from_secs((bytes / SLOWEST_TRANSFER_BYTES) as u64)
@@ -424,6 +501,33 @@ impl SshSession {
         let _ = tokio::time::timeout(CHANNEL_CLOSE_TIMEOUT, bye).await;
     }
 
+    async fn open_channel(&self) -> Result<russh::Channel<client::Msg>, String> {
+        self.handle.channel_open_session().await.map_err(|e| match e {
+            russh::Error::ChannelOpenFailure(why) => format!("{COMMAND_REFUSED} ({why:?})."),
+            e => format!("Failed to open SSH channel: {e}"),
+        })
+    }
+
+    /// Starts `shell` in a terminal and waits until it is `ready` for the first line.
+    pub async fn open_terminal(
+        &self,
+        shell: &str,
+        limit: Duration,
+        ready: impl Fn(&str) -> bool,
+    ) -> Result<Terminal<'_>, String> {
+        tokio::time::timeout(limit, async {
+            let channel = self.open_channel().await?;
+            let refused = |e: russh::Error| format!("SSH exec error: {e}");
+            channel.request_pty(false, "dumb", 120, 40, 0, 0, &[]).await.map_err(refused)?;
+            channel.exec(true, format!("{ADD_QNX_PATH}{shell}")).await.map_err(refused)?;
+            let mut terminal = Terminal { session: self, channel };
+            terminal.read(&mut String::new(), ready).await?;
+            Ok(terminal)
+        })
+        .await
+        .unwrap_or_else(|_| Err(format!("SSH command timed out after {}s", limit.as_secs())))
+    }
+
     /// Runs `command`, sends it `input`, hands its messages to `on_msg` and returns the exit status.
     /// `None` means that `timeout` ran out.
     async fn run(
@@ -437,11 +541,7 @@ impl SshSession {
         let mut end = CommandEnd { has_input: input.is_some(), ..Default::default() };
 
         let result = tokio::time::timeout(timeout, async {
-            let opened = self.handle.channel_open_session().await.map_err(|e| match e {
-                russh::Error::ChannelOpenFailure(why) => format!("{COMMAND_REFUSED} ({why:?})."),
-                e => format!("Failed to open SSH channel: {e}"),
-            })?;
-            let (read, write) = channel.insert(opened.split());
+            let (read, write) = channel.insert(self.open_channel().await?.split());
             write
                 .exec(true, format!("{ADD_QNX_PATH}{command}"))
                 .await
@@ -736,7 +836,7 @@ pub(crate) mod fake {
     use super::*;
     use russh::keys::{ssh_key::private::Ed25519Keypair, PrivateKey};
     use russh::server::{self, Auth, ChannelOpenHandle, Msg, Session};
-    use russh::{Channel, ChannelId};
+    use russh::{Channel, ChannelId, Pty};
     use std::sync::Mutex;
 
     pub(crate) enum Step {
@@ -793,6 +893,8 @@ pub(crate) mod fake {
         seen: Seen,
         /// Uploads get their reply after their data.
         uploads: Vec<(ChannelId, String, Vec<u8>)>,
+        /// Terminals with the line that is on its way. `reply` answers every line.
+        terminals: Vec<(ChannelId, String)>,
         /// Uploads get their reply at once instead.
         ends_uploads_early: bool,
     }
@@ -843,6 +945,21 @@ pub(crate) mod fake {
             Ok(())
         }
 
+        async fn pty_request(
+            &mut self,
+            id: ChannelId,
+            _: &str,
+            _: u32,
+            _: u32,
+            _: u32,
+            _: u32,
+            _: &[(Pty, u32)],
+            _: &mut Session,
+        ) -> Result<(), Self::Error> {
+            self.terminals.push((id, String::new()));
+            Ok(())
+        }
+
         async fn exec_request(&mut self, id: ChannelId, data: &[u8], session: &mut Session) -> Result<(), Self::Error> {
             let command = String::from_utf8_lossy(data);
             // Every command gets it, so the replies need not know about it.
@@ -858,7 +975,19 @@ pub(crate) mod fake {
             Ok(())
         }
 
-        async fn data(&mut self, id: ChannelId, data: &[u8], _: &mut Session) -> Result<(), Self::Error> {
+        async fn data(&mut self, id: ChannelId, data: &[u8], session: &mut Session) -> Result<(), Self::Error> {
+            if let Some((_, typed)) = self.terminals.iter_mut().find(|(terminal, _)| *terminal == id) {
+                typed.push_str(&String::from_utf8_lossy(data));
+                let whole = typed.rfind('\n').map_or(0, |end| end + 1);
+                let lines: String = typed.drain(..whole).collect();
+                for line in lines.lines() {
+                    self.seen.commands.lock().unwrap().push(line.to_string());
+                    // A terminal repeats what it gets.
+                    session.data(id, format!("{line}\r\n").into_bytes())?;
+                    self.play(id, line, session);
+                }
+                return Ok(());
+            }
             *self.seen.uploaded_bytes.lock().unwrap() += data.len();
             if let Some((_, _, input)) = self.uploads.iter_mut().find(|(upload, ..)| *upload == id) {
                 input.extend_from_slice(data);
@@ -928,6 +1057,7 @@ pub(crate) mod fake {
                     reply: move |command: &str| reply(command),
                     seen: seen_there.clone(),
                     uploads: Vec::new(),
+                    terminals: Vec::new(),
                     ends_uploads_early: false,
                 };
                 tokio::spawn(async move {
@@ -955,7 +1085,7 @@ pub(crate) mod fake {
         config: server::Config,
     ) -> (SshSession, Seen) {
         let seen = Seen::default();
-        let server = Server { reply, seen: seen.clone(), uploads: Vec::new(), ends_uploads_early };
+        let server = Server { reply, seen: seen.clone(), uploads: Vec::new(), terminals: Vec::new(), ends_uploads_early };
         let (near, far) = tokio::io::duplex(64 * 1024);
         tokio::spawn(async move {
             if let Ok(running) = server::run_stream(Arc::new(config), far, server).await {

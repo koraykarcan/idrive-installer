@@ -181,7 +181,14 @@ export function isHostKeyMismatchError(errMsg: string): boolean {
   return errMsg.startsWith("HOST_KEY_MISMATCH:");
 }
 
-function buildSshParams(state: UnitViewState): SshConnectionParams {
+/** Shows the user a changed host key. Other errors change nothing here. */
+export function noteHostKeyMismatch(state: UnitViewState, errMsg: string): void {
+  if (!isHostKeyMismatchError(errMsg)) return;
+  state.tofuErrorDetail = errMsg;
+  state.tofuCandidateKey = extractHostKeyFingerprint(errMsg);
+}
+
+export function buildSshParams(state: UnitViewState): SshConnectionParams {
   const key = state.expectedHostKey.trim();
   return {
     host: state.host.trim(),
@@ -190,6 +197,36 @@ function buildSshParams(state: UnitViewState): SshConnectionParams {
     password: state.password,
     expected_host_key: key ? key : null,
   };
+}
+
+/** The confirmation of a changed host key, if there is one to confirm. */
+export function renderTofuBanner(state: UnitViewState, rerender: () => void): HTMLElement | null {
+  if (!state.tofuErrorDetail) return null;
+  const tofuBox = el("div", { className: "banner banner-danger" }, [
+    el("div", { className: "banner-title", text: t("tofuWarningTitle") }),
+    el("div", { className: "mono", text: backendText(state.tofuErrorDetail) }),
+  ]);
+  const newKey = state.tofuCandidateKey;
+  if (newKey) {
+    const acceptBtn = el("button", {
+      className: "btn btn-sm btn-primary",
+      text: t("tofuAcceptBtn"),
+      attrs: {
+        type: "button",
+        style: "align-self: flex-start; margin-top: 6px;",
+      },
+    });
+    acceptBtn.addEventListener("click", () => {
+      state.expectedHostKey = newKey;
+      state.tofuCandidateKey = null;
+      state.tofuErrorDetail = null;
+      state.probeError = null;
+      state.opError = null;
+      rerender();
+    });
+    tofuBox.appendChild(acceptBtn);
+  }
+  return tofuBox;
 }
 
 function unitHeaderTexts(unit: SshUnitFamily): { title: string; desc: string } {
@@ -515,34 +552,8 @@ export function renderUnitView(
 
   step1.appendChild(formGrid);
 
-  // TOFU confirmation banner if host key changed
-  if (state.tofuErrorDetail) {
-    const tofuBox = el("div", { className: "banner banner-danger" }, [
-      el("div", { className: "banner-title", text: t("tofuWarningTitle") }),
-      el("div", { className: "mono", text: backendText(state.tofuErrorDetail) }),
-    ]);
-    const newKey = state.tofuCandidateKey;
-    if (newKey) {
-      const acceptBtn = el("button", {
-        className: "btn btn-sm btn-primary",
-        text: t("tofuAcceptBtn"),
-        attrs: {
-          type: "button",
-          style: "align-self: flex-start; margin-top: 6px;",
-        },
-      });
-      acceptBtn.addEventListener("click", () => {
-        state.expectedHostKey = newKey;
-        state.tofuCandidateKey = null;
-        state.tofuErrorDetail = null;
-        state.probeError = null;
-        state.opError = null;
-        rerender();
-      });
-      tofuBox.appendChild(acceptBtn);
-    }
-    step1.appendChild(tofuBox);
-  }
+  const tofuBox = renderTofuBanner(state, rerender);
+  if (tofuBox) step1.appendChild(tofuBox);
 
   root.appendChild(step1);
 
@@ -571,10 +582,7 @@ export function renderUnitView(
     } catch (err) {
       const msg = formatError(err);
       state.probeError = msg;
-      if (isHostKeyMismatchError(msg)) {
-        state.tofuErrorDetail = msg;
-        state.tofuCandidateKey = extractHostKeyFingerprint(msg);
-      }
+      noteHostKeyMismatch(state, msg);
     } finally {
       state.probing = false;
       rerender();
@@ -886,10 +894,7 @@ export function renderUnitView(
       } catch (err) {
         const msg = formatError(err);
         state.opError = msg;
-        if (isHostKeyMismatchError(msg)) {
-          state.tofuErrorDetail = msg;
-          state.tofuCandidateKey = extractHostKeyFingerprint(msg);
-        }
+        noteHostKeyMismatch(state, msg);
       } finally {
         state.busyAction = null;
         rerender();
@@ -943,10 +948,7 @@ export function renderUnitView(
       } catch (err) {
         const msg = formatError(err);
         state.opError = msg;
-        if (isHostKeyMismatchError(msg)) {
-          state.tofuErrorDetail = msg;
-          state.tofuCandidateKey = extractHostKeyFingerprint(msg);
-        }
+        noteHostKeyMismatch(state, msg);
       } finally {
         state.busyAction = null;
         rerender();
@@ -1017,10 +1019,7 @@ export function renderUnitView(
         if (!state.expectedHostKey.trim()) state.expectedHostKey = fingerprint;
       },
       onError: (msg) => {
-        if (isHostKeyMismatchError(msg)) {
-          state.tofuErrorDetail = msg;
-          state.tofuCandidateKey = extractHostKeyFingerprint(msg);
-        }
+        noteHostKeyMismatch(state, msg);
       },
       rerender,
     })

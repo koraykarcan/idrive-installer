@@ -262,8 +262,8 @@ export const GUIDES: Record<UnitFamily, UnitGuide> = {
         title: ["2. yol: ENET kablosu", "Way 2: ENET cable"],
         steps: [
           [
-            "SSH kapalıysa önce onu açtırın. HU Tool ile hazırlanmış NBT_SSH.BIN dosyanız varsa \"{navSshOpen}\" sayfası onu USB belleğe yazar. Dikkat: bu dosya ünitenin güvenlik duvarını kapalı, SSH'yi açık tutar. 1. yol (USB bellek) için SSH gerekmez.",
-            "If SSH is closed, get it opened first. If you have an NBT_SSH.BIN file made with HU Tool, the \"{navSshOpen}\" page writes it to a USB stick. Be aware: this file keeps the head unit's firewall off and SSH open. Way 1 (USB stick) needs no SSH.",
+            "SSH kapalıysa önce onu açtırın. HU Tool ile hazırlanmış NBT_SSH.BIN dosyanız varsa \"{navSshOpen}\" sayfası onu USB belleğe yazar. Dikkat: bu dosya ünitenin güvenlik duvarını kapalı, SSH'yi açık tutar. 1. yol (USB bellek) için SSH gerekmez. SSH açılınca aynı sayfadaki \"{permanentBtn}\" düğmesi, SSH'nin araba uyuduktan sonra 22 numaralı porttan yanıt vermesini sağlayan ayarı kaydeder.",
+            "If SSH is closed, get it opened first. If you have an NBT_SSH.BIN file made with HU Tool, the \"{navSshOpen}\" page writes it to a USB stick. Be aware: this file keeps the head unit's firewall off and SSH open. Way 1 (USB stick) needs no SSH. When SSH is open, \"{permanentBtn}\" on the same page stores the setting with which SSH answers on port 22 after the car has slept.",
           ],
           [
             "Evde NBT sayfasında bir paket seçin. Bir sürümün yanındaki \"{preDownloadBtn}\" düğmesine basın.",

@@ -290,6 +290,10 @@ export function checkNbt(params: SshConnectionParams): Promise<NbtCheckReport> {
   return invoke<NbtCheckReport>("check_nbt_cmd", { params });
 }
 
+export function makeNbtSshPermanent(params: SshConnectionParams): Promise<OperationResult> {
+  return invoke<OperationResult>("make_nbt_ssh_permanent_cmd", { params });
+}
+
 /** Read-only on the head unit. Writes a zip without personal data to `path` on this computer. */
 export function saveUnitLogs(
   params: SshConnectionParams,

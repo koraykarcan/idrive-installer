@@ -3,6 +3,7 @@ pub mod entrynav2;
 pub mod entrynav2_job;
 pub mod nbt;
 pub mod nbt_check;
+pub mod nbt_ssh;
 pub mod nbtevo;
 pub mod nbtevo_id4;
 pub mod own_work;

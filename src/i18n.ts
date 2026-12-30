@@ -299,6 +299,11 @@ const translations = {
     nbtBinLabel: "Yerel NBT_SSH.BIN Dosyası",
     writeNbtSshBtn: "NBT_SSH.BIN Dosyasını USB'ye Yaz",
     writingUsb: "USB'ye yazılıyor...",
+    permanentTitle: "SSH'yi kalıcı yap",
+    permanentHint:
+      "Bellek SSH'yi yalnızca 31 numaralı portta açar. Bu adım üniteye bir ayar kaydeder (SYS_DEBUG = 1). Araba uyuduktan sonra SSH 22 numaralı porttan yanıt vermelidir. Yalnızca orijinal NBT içindir. SSH bellekle açıldıktan sonra, bellek ve ENET kablosu takılıyken basın.",
+    permanentBtn: "SSH'yi Kalıcı Yap",
+    permanentRunning: "Çalışıyor... Kontağı kapatmayın",
 
     sshEvoCardTitle: "NBT EVO — SSH Açma Seçenekleri",
     sshEvoOptATitle: "Seçenek A: Bavarian SSH Client (Geçici)",
@@ -653,6 +658,11 @@ const translations = {
     nbtBinLabel: "Local NBT_SSH.BIN File",
     writeNbtSshBtn: "Write NBT_SSH.BIN to USB",
     writingUsb: "Writing to USB...",
+    permanentTitle: "Make SSH permanent",
+    permanentHint:
+      "The stick opens SSH on port 31 only. This step stores a setting on the head unit (SYS_DEBUG = 1). After the car has slept, SSH should answer on port 22. Only for the original NBT. Press it after the stick has opened SSH, with the stick and the ENET cable still in.",
+    permanentBtn: "Make SSH Permanent",
+    permanentRunning: "Working... Keep the ignition on",
 
     sshEvoCardTitle: "NBT EVO — SSH Unlock Options",
     sshEvoOptATitle: "Option A: Bavarian SSH Client (Temporary)",
