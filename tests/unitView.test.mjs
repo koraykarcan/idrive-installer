@@ -140,14 +140,14 @@ test("work on another page gives a hint and leaves the buttons usable", () => {
 
 test("a click during work on another page shows why it was refused", async () => {
   const refusal =
-    "Not started: another installation or removal of this app is still running. Wait until it has ended, then try again.";
+    "Not started: another installation, removal or check of this app is still running. Wait until it has ended, then try again.";
   const asked = [];
   change = (command) => {
     asked.push(command);
     throw refusal;
   };
   try {
-    for (const [lang, text] of [["en", refusal], ["tr", "Başlatılmadı: bu uygulamanın başka bir kurulum veya kaldırma işlemi hâlâ sürüyor. Bitmesini bekleyip tekrar deneyin."]]) {
+    for (const [lang, text] of [["en", refusal], ["tr", "Başlatılmadı: bu uygulamanın başka bir kurulum, kaldırma veya kontrol işlemi hâlâ sürüyor. Bitmesini bekleyip tekrar deneyin."]]) {
       setLang(lang);
       for (const button of ["install", "remove"]) {
         const state = readyState();

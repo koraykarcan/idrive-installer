@@ -41,11 +41,25 @@ export interface LogEntry {
   message: string;
 }
 
+/** `not_ssh`: the port is open, but no SSH server answers on it. `refused`: a device is there, the port is closed. */
+export type PortState = "no_answer" | "refused" | "not_ssh" | "ssh";
+
+/** How far the way to the head unit works. */
+export type ConnectionState = "no_adapter" | "no_answer" | "gateway_only" | "ssh_closed" | "ready";
+
+export interface Discovery {
+  state: ConnectionState;
+  /** Every address that answered, also those without SSH. */
+  units: DiscoveredUnit[];
+}
+
 export interface DiscoveredUnit {
   ip: string;
   source: string;
   gateway_ip: string | null;
+  /** The ports on which SSH answers. */
   ssh_ports_open: number[];
+  ports: { port: number; state: PortState }[];
   vin: string | null;
   svk_swfl: string[];
 }
@@ -63,6 +77,7 @@ interface ReleaseAssetInfo {
   name: string;
   download_url: string;
   size: number;
+  /** What the project published; null means that the file cannot be verified. */
   sha256: string | null;
 }
 
@@ -117,6 +132,30 @@ export interface OperationResult {
   details: string[];
 }
 
+/** "unknown" means that the head unit did not say. It must never be shown like "ok". */
+export type CheckState = "ok" | "problem" | "unknown" | "note";
+
+export interface CheckItem {
+  state: CheckState;
+  text: string;
+  action: string | null;
+}
+
+export interface NbtCheckReport {
+  state: CheckState;
+  summary: string;
+  items: CheckItem[];
+  host_key_fingerprint: string;
+}
+
+export interface SavedUnitLogs {
+  /** False: some logs are there but not in the archive, see `missing`. */
+  complete: boolean;
+  message: string;
+  missing: Array<{ name: string; reason: string }>;
+  host_key_fingerprint: string;
+}
+
 export interface CicStickReport {
   has_install_log: boolean;
   status_summary: string;
@@ -146,8 +185,8 @@ export function saveLogsToFile(path: string): Promise<string> {
   return invoke<string>("save_logs_to_file", { path });
 }
 
-export function discoverUnits(): Promise<DiscoveredUnit[]> {
-  return invoke<DiscoveredUnit[]>("discover_units_cmd");
+export function discoverUnits(): Promise<Discovery> {
+  return invoke<Discovery>("discover_units_cmd");
 }
 
 const RELEASES_TTL_MS = 5 * 60 * 1000;
@@ -224,8 +263,14 @@ export function fetchReleases(
   return promise;
 }
 
-export function downloadRelease(release: ReleaseInfo): Promise<string> {
-  return invoke<string>("download_release_cmd", { release });
+export interface DownloadedRelease {
+  path: string;
+  /** Whether the file was compared with a digest that its project published. */
+  verified: boolean;
+}
+
+export function downloadRelease(release: ReleaseInfo): Promise<DownloadedRelease> {
+  return invoke<DownloadedRelease>("download_release_cmd", { release });
 }
 
 export function probeUnit(
@@ -238,6 +283,20 @@ export function probeUnit(
 /** Read-only: asks the head unit what it is, for users who do not know. */
 export function identifyUnit(params: SshConnectionParams): Promise<UnitProbeResult> {
   return invoke<UnitProbeResult>("identify_unit_cmd", { params });
+}
+
+/** Read-only: what of CarPlay / Android Auto works on an NBT and what does not. */
+export function checkNbt(params: SshConnectionParams): Promise<NbtCheckReport> {
+  return invoke<NbtCheckReport>("check_nbt_cmd", { params });
+}
+
+/** Read-only on the head unit. Writes a zip without personal data to `path` on this computer. */
+export function saveUnitLogs(
+  params: SshConnectionParams,
+  unit: UnitFamily,
+  path: string
+): Promise<SavedUnitLogs> {
+  return invoke<SavedUnitLogs>("save_unit_logs_cmd", { params, unit, path });
 }
 
 export function installSshPackage(
@@ -283,13 +342,15 @@ export function prepareNbtUsb(
   return invoke<OperationResult>("prepare_nbt_usb_cmd", { release, usbMount });
 }
 
+export type CicStickMode = "install" | "update" | "uninstall";
+
 export function prepareCicUsb(
   packageId: string,
   release: ReleaseInfo,
   usbMount: string,
   certPath: string | null,
   keyPath: string | null,
-  uninstallMode: boolean
+  mode: CicStickMode
 ): Promise<OperationResult> {
   return invoke<OperationResult>("prepare_cic_usb_cmd", {
     packageId,
@@ -297,7 +358,7 @@ export function prepareCicUsb(
     usbMount,
     certPath,
     keyPath,
-    uninstallMode,
+    mode,
   });
 }
 
@@ -356,6 +417,14 @@ export async function pickSaveLogPath(defaultName: string): Promise<string | nul
   const result = await save({
     defaultPath: defaultName,
     filters: [{ name: "Log Files", extensions: ["log", "txt"] }],
+  });
+  return typeof result === "string" ? result : null;
+}
+
+export async function pickSaveZipPath(defaultName: string): Promise<string | null> {
+  const result = await save({
+    defaultPath: defaultName,
+    filters: [{ name: "ZIP", extensions: ["zip"] }],
   });
   return typeof result === "string" ? result : null;
 }

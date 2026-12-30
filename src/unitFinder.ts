@@ -1,4 +1,26 @@
-import type { UnitFamily } from "./api";
+import type { ConnectionState, DiscoveredUnit, PortState, UnitFamily } from "./api";
+import type { TranslationKey } from "./i18n";
+
+/** What a search has shown and what to do next. `null`: SSH answers, so there is nothing to explain. */
+export const CONNECTION_HELP: Record<ConnectionState, TranslationKey | null> = {
+  no_adapter: "connNoAdapter",
+  no_answer: "connNoAnswer",
+  gateway_only: "connGatewayOnly",
+  ssh_closed: "connSshClosed",
+  ready: null,
+};
+
+export const PORT_TEXT: Record<PortState, TranslationKey> = {
+  ssh: "portSsh",
+  not_ssh: "portNotSsh",
+  refused: "portRefused",
+  no_answer: "portNoAnswer",
+};
+
+/** The car's gateway has no SSH of its own. Only an address with SSH, or another device, can be the head unit. */
+export function canBeHeadUnit(unit: DiscoveredUnit): boolean {
+  return unit.ssh_ports_open.length > 0 || unit.ip !== unit.gateway_ip;
+}
 
 /** Head units this app has no package for, listed so owners get a clear "no" instead of a guess. */
 export type UnsupportedUnit = "entrynav" | "champ2" | "ccc" | "mgu";

@@ -26,6 +26,25 @@ const HOST_KEY_MISMATCH =
 
 // The English texts are the ones in src-tauri/src.
 const cases = [
+  [
+    "No HSFZ gateway found. Hold the head unit power button for ~30 seconds to restart manually. If the button does nothing, lock the car, keep the key away for 10 to 30 minutes, then switch the ignition on.",
+    "Araç ağ geçidi bulunamadı. Üniteyi elle yeniden başlatmak için güç düğmesini yaklaşık 30 saniye basılı tutun. Düğme işe yaramazsa arabayı kilitleyin, anahtarı 10 ile 30 dakika uzakta tutun, sonra kontağı açın.",
+  ],
+  [
+    "NBT package 2026.12.20 uploaded and verified. Reboot the head unit: it installs the package at its next start. After an update, plug the phone in, hold BACK and tick the phone once under OPTION > Settings > Connections.",
+    "NBT paketi 2026.12.20 yüklendi ve doğrulandı. Üniteyi yeniden başlatın: paket bir sonraki açılışta kurulur. Güncellemeden sonra telefonu takın, BACK düğmesini basılı tutun ve OPTION > Settings > Connections altında telefonu bir kez işaretleyin.",
+  ],
+  [
+    "Wrote and verified NBT_SSH.BIN on /Volumes/MY.STICK. Eject safely, insert in the NBT USB port, and run iDrive > Settings > Software Update (an error at the end is normal). Leave the stick in for 10 minutes with the ignition on, then restart the head unit with the stick still in: SSH opens on port 31. One owner needed 30 minutes, and some NBT software does not take the stick.",
+    "NBT_SSH.BIN dosyası /Volumes/MY.STICK belleğine yazıldı ve doğrulandı. Belleği güvenle çıkarıp NBT'nin USB girişine takın, iDrive > Ayarlar > Yazılım güncelleme'yi açın (sonunda hata çıkması normaldir). Kontak açıkken belleği 10 dakika takılı bırakın, sonra bellek takılıyken üniteyi yeniden başlatın: SSH 31 numaralı portta açılır. Bir araç sahibinde 30 dakika gerekti, bazı NBT yazılımları ise belleği kabul etmiyor.",
+  ],
+  ["No license stated", "Lisans belirtilmemiş"],
+  ["Freeware, non-commercial", "Ücretsiz, ticari olmayan kullanım için"],
+  ["GPL-3.0-or-later, parts PolyForm Noncommercial 1.0.0", "GPL-3.0-or-later, bazı bölümleri PolyForm Noncommercial 1.0.0"],
+  [
+    "No license for the whole project; parts GPL-3.0 and PolyForm Noncommercial 1.0.0",
+    "Projenin tümü için lisans belirtilmemiş; bölümleri GPL-3.0 ve PolyForm Noncommercial 1.0.0",
+  ],
   [HOST_KEY_MISMATCH, "Ünitenin SSH anahtarı değişmiş. Beklenen: SHA256:abc, gelen: SHA256:def."],
   ["The head unit refused to run a command over SSH.", "Ünite SSH üzerinden komut çalıştırmayı reddetti."],
   ["The head unit refused to run a command over SSH (ConnectFailed).", "Ünite SSH üzerinden komut çalıştırmayı reddetti."],
@@ -42,8 +61,46 @@ const cases = [
   ["Could not tell yet whether this is an NBT or an NBT EVO (node hu-jacinto: no hu-intel and no hu-omap board seen). Wait until iDrive has fully started (about 2 minutes after ignition) and try again. Nothing was written.", "Ünitenin NBT mi NBT EVO mu olduğu henüz anlaşılamadı (hu-jacinto: hu-intel ve hu-omap kartı görülmedi). iDrive tamamen açılana kadar bekleyin (kontak açıldıktan sonra yaklaşık 2 dakika) ve yeniden deneyin. Hiçbir şey yazılmadı."],
   ["This is an NBT, but the board that answers over SSH has no HMI data folder (/var/opt/hmi/data/rw). If iDrive is still starting, wait 2 minutes and try again. Nothing was changed.", "Bu bir NBT, ancak SSH üzerinden yanıt veren kartta HMI veri klasörü (/var/opt/hmi/data/rw) yok. iDrive hâlâ açılıyorsa 2 dakika bekleyip tekrar deneyin. Hiçbir şey değiştirilmedi."],
   ["Could not read the head unit's CarPlay library (Timed out downloading /opt/x.so). Nothing was written.", "Ünitenin CarPlay kütüphanesi okunamadı (Timed out downloading /opt/x.so). Hiçbir şey yazılmadı."],
+  ["The downloaded file carplay-1.0.zip is damaged: its SHA-256 is not the one from the download. It was not used. Connect to the internet, refresh the releases and download it again.", "İndirilen carplay-1.0.zip dosyası bozulmuş: SHA-256 değeri indirildiği zamankiyle aynı değil. Dosya kullanılmadı."],
+  ["The copy of /tmp/x on the head unit is not the same as the original (4 of 5 bytes).", "Üniteye yazılan /tmp/x dosyası aslıyla aynı değil (5 bayttan 4 bayt okundu)."],
+  ["EntryNav2 Android Auto detected", "EntryNav2 Android Auto bulundu"],
+  ["EntryNav2 Apple CarPlay detected", "EntryNav2 Apple CarPlay bulundu"],
+  ["EntryNav2 Apple CarPlay and Android Auto detected", "EntryNav2 Apple CarPlay ve Android Auto bulundu"],
+  ["NBT CarPlay/AA detected", "NBT CarPlay/AA bulundu"],
+  ["NBT-AAD detected", "NBT-AAD bulundu"],
   ["Unexpected NBT EVO board 'hu-x' (HMI folder found). Nothing was written.", "Beklenmeyen NBT EVO kartı: hu-x."],
   ["Could not locate iDrive 5/6 HMI folder on QNX node 'hu'. Nothing was written.", "Ünitede iDrive 5/6 klasörü bulunamadı (hu)."],
+  ["The upload did not finish: this app lost contact with the head unit (SSH command timed out after 20s). Nothing was installed: the head unit ignores an incomplete upload. Keep the ignition on for 5 minutes, then start the installation again: it sends only the missing files.", "Yükleme tamamlanmadı: üniteyle bağlantı koptu (SSH command timed out after 20s)."],
+  [`The upload did not finish: after the connection was lost, another head unit answered (${HOST_KEY_MISMATCH}). Nothing was written to that one, and nothing was installed. Connect the right head unit and keep its ignition on for 5 minutes, then start the installation again.`, `Yükleme tamamlanmadı: bağlantı koptuktan sonra başka bir ünite yanıt verdi (${HOST_KEY_MISMATCH}). O üniteye hiçbir şey yazılmadı ve hiçbir şey kurulmadı. Doğru üniteyi bağlayın ve kontağını 5 dakika açık tutun, sonra kurulumu yeniden başlatın.`],
+  ["Android Auto install stopped: nbt-aad did not copy (storage full?). Nothing was changed.", "Android Auto kurulumu durdu: nbt-aad kopyalanamadı (bellek dolu olabilir)."],
+  ["Android Auto install stopped: nbt-aad could not be compared with its copy (the head unit has neither cksum nor cmp). Nothing was changed.", "Android Auto kurulumu durdu: nbt-aad dosyasının doğru kopyalandığı kontrol edilemedi"],
+  ["Android Auto install stopped: nbt-aad could not be compared with its copy (read error). Nothing was changed.", "Android Auto kurulumu durdu: nbt-aad dosyasının doğru kopyalandığı kontrol edilemedi, çünkü ünite dosyayı veya kopyasını okuyamadı."],
+  // The update of this app. What stands after "failed: " is from tauri-plugin-updater and minisign-verify.
+  ["Check for updates first.", "Önce güncellemeleri denetleyin."],
+  ["Invalid update address http://x: relative URL without a base", "Güncelleme adresi geçersiz (http://x): "],
+  ["GitHub answered HTTP 502 Bad Gateway to the update check.", "GitHub güncelleme denetimine yanıt vermedi (HTTP 502 Bad Gateway)."],
+  ["Invalid GitHub API response for koraykarcan/idrive-installer: EOF while parsing a value", "GitHub'ın koraykarcan/idrive-installer için verdiği yanıt okunamadı: "],
+  ["Update check failed: Could not fetch a valid release JSON from the remote", "Güncelleme bilgisi okunamadı. "],
+  ["Update check failed: None of the fallback platforms `[\"linux-x86_64-rpm\"]` were found in the response `platforms` object", "Yeni sürümde bu bilgisayar için bir dosya yok."],
+  ["Update check failed: the platform `windows-aarch64` was not found in the response `platforms` object", "Yeni sürümde bu bilgisayar için bir dosya yok."],
+  ["Update check failed: Unsupported OS, expected one of `linux`, `darwin` or `windows`.", "Güncellemeler denetlenemedi: Unsupported OS"],
+  ["Update failed: The signature verification failed", "Güncelleme kurulmadı: imzası doğrulanamadı."],
+  ["Update failed: The signature was created with a different key than the one provided", "Güncelleme kurulmadı: imzası doğrulanamadı."],
+  ["Update failed: The update was signed for version 1.0.0 but the update endpoint announced version 1.0.1. The endpoint response may have been tampered with to force installing a different release.", "Güncelleme kurulmadı: imzası doğrulanamadı."],
+  ["Update failed: `Download request failed with status: 404 Not Found`", "Güncelleme indirilemedi (404 Not Found)."],
+  ["Update failed: error sending request for url (https://github.com/x)", "Güncelleme indirilemedi."],
+  ["Update failed: error decoding response body", "Güncelleme indirilemedi."],
+  ["Update failed: request or response body error", "Güncelleme indirilemedi."],
+  ["Update failed: Authentication failed or was cancelled", "Güncelleme kurulmadı: yönetici izni verilmedi."],
+  ["Update failed: Failed to install .deb package", "Güncelleme kurulamadı: sistem paketi kuramadı."],
+  ["Update failed: Failed to install package", "Güncelleme kurulamadı: sistem paketi kuramadı."],
+  ["Update failed: failed to install the update and to restore the previous app, which was left at /tmp/x/app", "Güncelleme kurulamadı ve eski uygulama yerine geri konamadı. Eski uygulama şurada: /tmp/x/app"],
+  ["Update failed: Permission denied (os error 13)", "Güncelleme kurulamadı: Permission denied (os error 13)"],
+  ["is a link to another place", "başka bir yere giden bir kısayol, okunmadı"],
+  ["The upload did not finish: 2 of 46 files are not complete on the head unit. Nothing was installed. Start the installation again: it sends only the missing files.", "Yükleme tamamlanmadı: ünitede 46 dosyadan 2 tanesi eksik veya hatalı. Hiçbir şey kurulmadı. Kurulumu yeniden başlatın: yalnızca eksik dosyalar gönderilir."],
+  ["The upload did not finish: 2 of 46 files are not complete on the head unit. Nothing was installed. Keep the ignition on for 5 minutes, then start the installation again: it sends only the missing files.", "Yükleme tamamlanmadı: ünitede 46 dosyadan 2 tanesi eksik veya hatalı. Hiçbir şey kurulmadı. Kontağı 5 dakika açık tutun, sonra kurulumu yeniden başlatın: yalnızca eksik dosyalar gönderilir."],
+  ["Refused saving logs through symlink: /x/a.log", "Kaydedilmedi: seçilen dosya başka bir yere giden bir kısayol (/x/a.log)."],
+  ["Failed to save logs to C:\\x\\a.log: Access is denied. (os error 5)", "Kayıtlar kaydedilemedi (C:\\x\\a.log): Access is denied."],
 ];
 
 test("restart and SSH messages are shown in Turkish", () => {
@@ -73,6 +130,8 @@ const WITH_SPECIAL_CASES = [
   "Failed to prepare staging directory ",
   "Unsupported CIC DSP image for this AAPlugin release.",
   "Android Auto installation failed.",
+  "Update check failed: ",
+  "Update failed: ",
 ];
 
 test("no message has two translations", () => {

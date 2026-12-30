@@ -40,7 +40,7 @@ const CPA_REQUIRED_PLUGIN_FILES: [&str; 3] = [
 ];
 
 // --- Head unit paths ---
-const HMI_VERSION: &str = "/opt/hmi/ID5/data/ro/version.txt";
+pub(super) const HMI_VERSION: &str = "/opt/hmi/ID5/data/ro/version.txt";
 const HMI_BIN: &str = "/opt/hmi/bin/zipped/HmiMain3D";
 const HMI_BIN_PLAIN: &str = "/opt/hmi/bin/HmiMain3D";
 const CONN_LIB: &str = "/opt/conn/lib/carplay/devctrl/libconn_carplay.so";
@@ -95,7 +95,7 @@ pub(crate) struct OmapTarget {
     /// Empty when directly on `hu-omap`, or `"on -f hu-omap "` when SSH is on `hu-jacinto`.
     on_prefix: String,
     /// Empty when directly on `hu-omap`, or `"/net/hu-omap"` when SSH is on `hu-jacinto`.
-    fs_prefix: String,
+    pub(super) fs_prefix: String,
 }
 
 impl OmapTarget {
@@ -952,11 +952,18 @@ async fn install_carplay_adv(
     })
 }
 
-/// Shared QNX `ksh` header for NBT-AAD install/uninstall scripts (fixed text, matches upstream `evoaa.rs`).
+/// Shared QNX `ksh` header for NBT-AAD install/uninstall scripts (matches upstream `evoaa.rs`, but for
+/// `same_file`). `same_file` returns 0 if both files are the same and 1 if not. It returns 2 if the unit has
+/// no tool to tell, and 3 if it has one that cannot read them: upstream takes both for the same.
 const AA_SCRIPT_ROOT: &str = r#"trap '' HUP
 say() { echo "$*"; }
 fail() { say "ERROR: $*"; exit 1; }
-same_file() { a=$(cksum < $1 2>/dev/null); [ -n "$a" ] || return 0; [ "$a" = "$(cksum < $2 2>/dev/null)" ]; }
+same_file() {
+  a=$(cksum < $1 2>/dev/null) && b=$(cksum < $2 2>/dev/null) && [ -n "$a" ] && { [ "$a" = "$b" ]; return; }
+  cmp -s $1 $2 2>/dev/null; a=$?; [ $a -le 1 ] && return $a
+  case $a in 126|127) cksum < /dev/null >/dev/null 2>&1 || return 2;; esac
+  return 3
+}
 read_only() { mount -ur $R/fs/sda0 2>/dev/null || { sleep 3; mount -ur $R/fs/sda0; } || say "WARN_RW"; }
 case "$0" in */fs/sda1/opt/nbt-aad-upload/run.sh) R=${0%/fs/sda1/opt/nbt-aad-upload/run.sh};; *) fail "started the wrong way ($0). Nothing was changed.";; esac"#;
 
@@ -973,14 +980,25 @@ aside_failed() {{
   [ -d $B/NbtAad ] && [ ! -e $P ] && mv $B/NbtAad $P
   rm -rf $N; fail "the old files could not be moved aside (in use?): they are back as they were. Restart the head unit and try again."
 }}
+new_file() {{
+  why="did not copy (storage full?)"
+  if cp $1 $2; then
+    same_file $1 $2; case $? in
+      0) return;;
+      2) why="could not be compared with its copy (the head unit has neither cksum nor cmp)";;
+      3) why="could not be compared with its copy (read error)";;
+    esac
+  fi
+  rm -rf $N; fail "${{1##*/}} $why. Nothing was changed."
+}}
 slay -f nbt-aad >/dev/null 2>&1; slay -f kombi-player >/dev/null 2>&1
 mount -uw $R/fs/sda0 || fail "the system partition could not be made writable. Nothing was changed."
 trap read_only 0
 rm -rf $R/opt/aa.removed
 mkdir -p $A ${{P%/*}} || fail "no room for the Android Auto folder. Nothing was changed."
 rm -rf $N; mkdir -p $N/NbtAad || fail "no room for the new files. Nothing was changed."
-for f in nbt-aad kombi-player; do cp $U/$f $N/$f && same_file $U/$f $N/$f || {{ rm -rf $N; fail "$f did not copy (storage full?). Nothing was changed."; }}; done
-for f in $U/plugin/*; do cp $f $N/NbtAad/ && same_file $f $N/NbtAad/${{f##*/}} || {{ rm -rf $N; fail "${{f##*/}} did not copy (storage full?). Nothing was changed."; }}; done
+for f in nbt-aad kombi-player; do new_file $U/$f $N/$f; done
+for f in $U/plugin/*; do new_file $f $N/NbtAad/${{f##*/}}; done
 chmod 755 $N/nbt-aad $N/kombi-player; chmod 644 $N/NbtAad/*; chmod 755 $N/NbtAad/libNbtAad.so
 rm -rf $B; mkdir $B || fail "no room for the backup. Nothing was changed."
 for f in nbt-aad kombi-player; do [ ! -f $A/$f ] || mv $A/$f $B/$f || aside_failed; done
@@ -1847,6 +1865,88 @@ pub(crate) mod tests {
         let error = result.unwrap_err();
         assert!(error.starts_with("Could not read the head unit's CarPlay library"), "{error}");
         assert!(commands.last().unwrap().starts_with("cat "), "{commands:?}");
+    }
+
+    /// The real script in a folder of this computer, with only the tools that it gets here.
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_that_nobody_can_check_replaces_nothing() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let base = std::env::temp_dir().join(format!("idi-aa-copy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let install = |name: &str, checks: &[&str], fakes: &[(&str, &str)]| {
+            let (root, tools) = (base.join(name), base.join(name).join("tools"));
+            let put = |path: &str, text: &str| {
+                let path = root.join(path.trim_start_matches('/'));
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(&path, text).unwrap();
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            };
+            for file in ["nbt-aad", "kombi-player", "plugin/libNbtAad.so"] {
+                put(&format!("{AA_UPLOAD}/{file}"), "#!/bin/sh\nexit 0 # new\n");
+            }
+            put(&format!("{AA_UPLOAD}/run.sh"), &aa_install_script());
+            for file in ["nbt-aad", "kombi-player"] {
+                put(&format!("{AA_APP}/{file}"), "#!/bin/sh\nexit 0 # old\n");
+            }
+            put(&format!("{AA_PLUGIN}/libNbtAad.so"), "old");
+            for tool in ["slay", "mount"] {
+                put(&format!("tools/{tool}"), "#!/bin/sh\nexit 0\n");
+            }
+            for (tool, program) in fakes {
+                put(&format!("tools/{tool}"), program);
+            }
+            for tool in ["rm", "mkdir", "mv", "chmod", "cp"].iter().chain(checks) {
+                if tools.join(tool).exists() {
+                    continue;
+                }
+                let place = ["/bin", "/usr/bin"].iter().map(|dir| Path::new(dir).join(tool)).find(|p| p.exists());
+                symlink(place.unwrap(), tools.join(tool)).unwrap();
+            }
+            let out = std::process::Command::new("/bin/sh")
+                .arg(root.join(&AA_UPLOAD[1..]).join("run.sh"))
+                .env("PATH", &tools)
+                .output()
+                .unwrap();
+            let text = String::from_utf8(out.stdout).unwrap();
+            let is_new = |path: String| std::fs::read_to_string(root.join(&path[1..])).unwrap().contains("new");
+            let there = [format!("{AA_APP}/nbt-aad"), format!("{AA_APP}/kombi-player"), format!("{AA_PLUGIN}/libNbtAad.so")];
+            let new: Vec<bool> = there.into_iter().map(is_new).collect();
+            assert!(new.iter().all(|n| *n == new[0]), "{name}: {text}");
+            assert_eq!(new[0], out.status.success() && text.contains("INSTALL_DONE"), "{name}: {text}");
+            (new[0], last_script_error(&text))
+        };
+
+        const NOT_COPIED: &str = "did not copy (storage full?)";
+        const NO_TOOL: &str = "could not be compared with its copy (the head unit has neither cksum nor cmp)";
+        const NOT_READ: &str = "could not be compared with its copy (read error)";
+        let half = ("cp", "#!/bin/sh\nprintf half > \"$2\"\n");
+        // The exit codes that these tools have for an error.
+        let cp_fails = ("cp", "#!/bin/sh\nexit 2\n");
+        let cmp_fails = ("cmp", "#!/bin/sh\nexit 2\n");
+        // It works, but not with these files.
+        let cksum_fails = ("cksum", "#!/bin/sh\nread line && exit 1\necho 4294967295 0\n");
+        for checks in [&["cksum"][..], &["cmp"], &["cksum", "cmp"]] {
+            assert!(install(&checks.concat(), checks, &[]).0, "{checks:?}");
+        }
+        // One of the two is enough.
+        assert!(install("cksum-fails-cmp", &["cmp"], &[cksum_fails]).0);
+        assert!(install("cksum-cmp-fails", &["cksum"], &[cmp_fails]).0);
+        for (name, checks, fakes, why) in [
+            ("cksum-half", &["cksum"][..], &[half][..], NOT_COPIED),
+            ("cmp-half", &["cmp"], &[half], NOT_COPIED),
+            ("cp-fails", &["cksum"], &[cp_fails], NOT_COPIED),
+            ("cp-fails-none", &[], &[cp_fails], NOT_COPIED),
+            ("none", &[], &[], NO_TOOL),
+            ("none-half", &[], &[half], NO_TOOL),
+            ("cmp-fails", &[], &[cmp_fails], NOT_READ),
+            ("cksum-fails", &[], &[cksum_fails], NOT_READ),
+            ("both-fail", &[], &[cksum_fails, cmp_fails], NOT_READ),
+        ] {
+            let (new, error) = install(name, checks, fakes);
+            assert!(!new && error == format!("nbt-aad {why}. Nothing was changed."), "{name}: {error}");
+        }
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

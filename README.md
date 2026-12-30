@@ -86,10 +86,12 @@ If SSH is closed, see the **Open SSH** page for NBT and NBT EVO.
 - **Finds your head unit** by map name or over the cable.
 - **Checks before writing:** a package for another head unit is refused.
 - **Choice of versions:** lists stable, beta and pre-release versions of each project.
+- **Survives a short interruption (NBT, valinet):** if the connection drops while the files are sent, the app waits and sends only the missing ones.
 - **Works offline:** downloaded packages are kept on your computer for use in the car.
-- **Verified downloads:** checks SHA-256 whenever the project publishes it.
+- **Verified downloads:** checks SHA-256 whenever the project publishes it, also later without internet. A file that cannot be checked is marked **Not verified**.
 - **SSH helpers:** writes your own `NBT_SSH.BIN` to USB for NBT, and starts `bavarian-ssh-client` or `Xayanix/nbt-evo-ssh-unlocker` for NBT EVO. The second one opens only on `007.xxx` software.
-- **Logs:** shows every step and saves it to a file.
+- **Logs:** shows every step and saves it to a file. Also saves the logs of an NBT, NBT EVO or EntryNav2 as a zip file. The app removes the personal data that it knows and sends nothing to anybody.
+- **Check (NBT):** reads what works, what does not and what to do next. Changes nothing on the head unit.
 - **Updates itself,** beta versions included, with signed updates.
 
 ## Troubleshooting
@@ -101,7 +103,7 @@ If SSH is closed, see the **Open SSH** page for NBT and NBT EVO.
 | Connection refused on port 22 | Try port 31, which the NBT unlock file opens |
 | USB stick not accepted | Format it as FAT32 |
 
-Still stuck? [Open an issue](https://github.com/koraykarcan/idrive-installer/issues/new/choose) and attach the file from **Logs > Save Logs**. Remove your VIN and other personal details first.
+Still stuck? [Open an issue](https://github.com/koraykarcan/idrive-installer/issues/new/choose) and attach the file from **Save Head Unit Logs** on the page of your head unit, or from **Logs > Save Logs**. Look through it first: the app removes only the personal data that it knows.
 
 ## Development
 

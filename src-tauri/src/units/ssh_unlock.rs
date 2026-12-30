@@ -155,7 +155,7 @@ pub fn write_user_nbt_ssh_bin_to_usb(
     Ok(OperationResult {
         success: true,
         message: format!(
-            "Wrote and verified {} on {}. Eject safely, insert in the NBT USB port, and run iDrive > Settings > Software Update (an error at the end is normal; SSH then opens on port 31).",
+            "Wrote and verified {} on {}. Eject safely, insert in the NBT USB port, and run iDrive > Settings > Software Update (an error at the end is normal). Leave the stick in for 10 minutes with the ignition on, then restart the head unit with the stick still in: SSH opens on port 31. One owner needed 30 minutes, and some NBT software does not take the stick.",
             NBT_USB_STICK_NAME,
             usb_mount.display()
         ),
@@ -607,7 +607,7 @@ mod tests {
                     launch_xayanix_evo_ssh_unlocker(&client, &dir, Some("no address"), &logger).await.unwrap_err()
                 };
                 let operation = Operation::start(UnitFamily::Nbtevo).unwrap();
-                assert!(launch().await.starts_with("Not started: another installation or removal"));
+                assert!(launch().await.starts_with("Not started: another installation, removal or check"));
                 drop(operation);
                 assert!(launch().await.starts_with("Invalid gateway IP 'no address'"));
             })

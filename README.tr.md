@@ -95,10 +95,12 @@ SSH kapalıysa NBT ve NBT EVO için **SSH Aç** sayfasına bakın.
 - **Ünitenizi bulur:** harita adından veya kabloyla.
 - **Yazmadan önce denetler:** başka bir ünitenin paketini kurmaz.
 - **Sürüm seçimi:** her projenin normal, beta ve deneme sürümlerini listeler.
+- **Kısa kesintide sürdürür (NBT, valinet):** dosyalar gönderilirken bağlantı koparsa program bekler ve yalnızca eksik olanları gönderir.
 - **İnternetsiz çalışır:** indirilen paketler araçta kullanılmak üzere bilgisayarınızda kalır.
-- **Doğrulanmış indirme:** proje yayımladığında SHA-256 değerini denetler.
+- **Doğrulanmış indirme:** proje yayımladığında SHA-256 değerini denetler, sonra internet olmadan da. Denetlenemeyen dosyanın yanında **Doğrulanmadı** yazar.
 - **SSH yardımcıları:** NBT için kendi `NBT_SSH.BIN` dosyanızı USB belleğe yazar. NBT EVO için `bavarian-ssh-client` veya `Xayanix/nbt-evo-ssh-unlocker` aracını başlatır. İkincisi yalnızca `007.xxx` yazılımda açılır.
-- **Kayıtlar:** her adımı gösterir ve dosyaya kaydeder.
+- **Kayıtlar:** her adımı gösterir ve dosyaya kaydeder. NBT, NBT EVO ve EntryNav2 ünitelerinin kayıtlarını da zip dosyası olarak kaydeder. Program tanıdığı kişisel verileri çıkarır ve hiç kimseye bir şey göndermez.
+- **Kontrol (NBT):** neyin çalıştığını, neyin çalışmadığını ve ne yapmanız gerektiğini gösterir. Ünitede hiçbir şeyi değiştirmez.
 - **Kendini günceller:** beta sürümler dahil, imzalı güncellemelerle.
 
 ## Sorun giderme
@@ -110,7 +112,7 @@ SSH kapalıysa NBT ve NBT EVO için **SSH Aç** sayfasına bakın.
 | 22 numaralı porta bağlanılamıyor | 31 numaralı portu deneyin; NBT açma dosyası bu portu açar |
 | USB bellek kabul edilmiyor | Belleği FAT32 olarak biçimlendirin |
 
-Çözülmediyse [sorun bildirin](https://github.com/koraykarcan/idrive-installer/issues/new/choose) ve **Kayıtlar > Kayıtları Kaydet** ile aldığınız dosyayı ekleyin. Önce şasi numaranızı ve diğer kişisel bilgileri silin.
+Çözülmediyse [sorun bildirin](https://github.com/koraykarcan/idrive-installer/issues/new/choose) ve ünitenizin sayfasındaki **Ünite Kayıtlarını Kaydet** veya **Kayıtlar > Kayıtları Kaydet** ile aldığınız dosyayı ekleyin. Önce dosyaya göz atın: program yalnızca tanıdığı kişisel verileri çıkarır.
 
 ## Geliştirme
 

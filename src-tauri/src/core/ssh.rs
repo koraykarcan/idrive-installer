@@ -4,15 +4,18 @@ use russh::keys::{Algorithm, HashAlg, PublicKeyOrCertificate};
 use russh::{cipher, kex, mac, ChannelMsg, ChannelReadHalf, Preferred};
 use std::borrow::Cow;
 use std::net::ToSocketAddrs;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use tokio::time::Instant;
 
 const SSH_PROFILES: usize = 3;
 const MAX_EXEC_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 const MAX_DOWNLOAD_BYTES: usize = 256 * 1024 * 1024;
 const UPLOAD_CHUNK_BYTES: usize = 32 * 1024;
-const UPLOAD_STREAM_TIMEOUT: Duration = Duration::from_secs(120);
+const TRANSFER_TIMEOUT: Duration = Duration::from_secs(120);
+/// A link that moves less than this per second is no use for a package.
+const SLOWEST_TRANSFER_BYTES: usize = 64 * 1024;
 /// Enough of the error output of an upload to show the reason.
 const MAX_UPLOAD_STDERR_BYTES: usize = 1024;
 /// How long the last messages of a command that has ended may take: see `CommandEnd`.
@@ -24,6 +27,13 @@ const LOGIN_LIMIT: Duration = Duration::from_secs(2 * 60);
 pub(crate) const LOGIN_TIMED_OUT: &str = "SSH login timed out. The head unit is there but does not answer.";
 /// Start of the error when the SSH server answers, but does not run the command.
 pub(crate) const COMMAND_REFUSED: &str = "The head unit refused to run a command over SSH";
+
+/// Stands before every command. The SSH server that an unlock stick starts on an NBT can come without the
+/// folders of QNX, and then tools such as `head` are not found. They go to the end: what was found before
+/// is still found in the same place. Only QNX has `/proc/boot`, so nothing changes on an EntryNav2.
+const ADD_QNX_PATH: &str = "[ -d /proc/boot ] && PATH=${PATH:-/usr/bin:/bin:/usr/sbin:/sbin}:/proc/boot:/boot/bin:/opt/sys/bin && export PATH; ";
+/// The exit status of a shell that does not find a command.
+const NOT_FOUND: i32 = 127;
 
 static SSH_CONFIGS: OnceLock<[Arc<client::Config>; 3]> = OnceLock::new();
 
@@ -110,7 +120,7 @@ impl CommandEnd {
             if Instant::now() >= until {
                 return None;
             }
-            tokio::time::timeout_at(until.into(), ch.wait()).await.ok()??
+            tokio::time::timeout_at(until, ch.wait()).await.ok()??
         } else {
             ch.wait().await?
         };
@@ -287,10 +297,27 @@ impl Drop for Sent<'_> {
     }
 }
 
+/// How many commands and uploads of a session ended for this app before anybody saw their end. It stays
+/// after the session.
+#[derive(Clone, Default)]
+pub struct UnseenEnds(Arc<AtomicUsize>);
+
+impl UnseenEnds {
+    pub fn count(&self) -> usize {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
 pub struct SshSession {
     handle: client::Handle<HostKeyHandler>,
     pub host_key_fingerprint: String,
-    unseen_ends: AtomicUsize,
+    unseen_ends: UnseenEnds,
+    lost: AtomicBool,
+}
+
+/// The time grows with the size, so a slow link is not taken for a dead one. In both directions.
+fn transfer_timeout(bytes: usize) -> Duration {
+    TRANSFER_TIMEOUT + Duration::from_secs((bytes / SLOWEST_TRANSFER_BYTES) as u64)
 }
 
 impl SshSession {
@@ -374,14 +401,27 @@ impl SshSession {
         Ok(Self {
             handle,
             host_key_fingerprint: fingerprint,
-            unseen_ends: AtomicUsize::new(0),
+            unseen_ends: UnseenEnds::default(),
+            lost: AtomicBool::new(false),
         })
     }
 
     /// How many commands and uploads ended for this app before anybody saw their end: the link dropped, the
     /// time ran out or nobody waited any more. They may still run on the unit. Never goes down.
-    pub fn unseen_ends(&self) -> usize {
-        self.unseen_ends.load(Ordering::Relaxed)
+    pub fn unseen_ends(&self) -> &UnseenEnds {
+        &self.unseen_ends
+    }
+
+    /// Whether the unit left a command without an answer, also one that never reached it. Another connection
+    /// can still work. A command that failed or was refused is an answer.
+    pub fn is_lost(&self) -> bool {
+        self.lost.load(Ordering::Relaxed)
+    }
+
+    /// Ends the connection, so that nothing on the unit waits for the rest of an upload.
+    pub async fn close(&self) {
+        let bye = self.handle.disconnect(russh::Disconnect::ByApplication, "", "");
+        let _ = tokio::time::timeout(CHANNEL_CLOSE_TIMEOUT, bye).await;
     }
 
     /// Runs `command`, sends it `input`, hands its messages to `on_msg` and returns the exit status.
@@ -403,10 +443,10 @@ impl SshSession {
             })?;
             let (read, write) = channel.insert(opened.split());
             write
-                .exec(true, command)
+                .exec(true, format!("{ADD_QNX_PATH}{command}"))
                 .await
                 .map_err(|e| format!("SSH exec error: {e}"))?;
-            let mut on_unit = Sent { unseen_ends: &self.unseen_ends, end_seen: false };
+            let mut on_unit = Sent { unseen_ends: &self.unseen_ends.0, end_seen: false };
             let send = async {
                 for chunk in input.unwrap_or_default().chunks(UPLOAD_CHUNK_BYTES) {
                     write.data(chunk).await?;
@@ -442,7 +482,13 @@ impl SshSession {
             drop(read);
             let _ = tokio::time::timeout(CHANNEL_CLOSE_TIMEOUT, write.close()).await;
         }
-        result.ok()
+        let result = result.ok();
+        match &result {
+            Some(Ok(_)) => {}
+            Some(Err(e)) if e.starts_with(COMMAND_REFUSED) => {}
+            _ => self.lost.store(true, Ordering::Relaxed),
+        }
+        result
     }
 
     pub async fn exec(&self, command: &str, timeout: Duration) -> Result<ExecOutput, String> {
@@ -474,7 +520,8 @@ impl SshSession {
         })
     }
 
-    /// Uploads `data` to `remote_path` safely via `.tmp`, verifies with POSIX `cksum`, then atomically renames.
+    /// Uploads `data` to `remote_path` safely via `.tmp`, verifies with POSIX `cksum` (or, on a unit without
+    /// it, by reading the file back), then atomically renames.
     pub async fn upload_verified(
         &self,
         remote_path: &str,
@@ -493,6 +540,18 @@ impl SshSession {
         data: &[u8],
         mode: Option<&str>,
     ) -> Result<(), String> {
+        self.upload_in_pieces(remote_path, data, mode, usize::MAX).await
+    }
+
+    /// The same, but no command takes more than `piece_bytes`. After a lost link a large file can stop at the
+    /// same place again and again when it goes in one piece.
+    pub async fn upload_in_pieces(
+        &self,
+        remote_path: &str,
+        data: &[u8],
+        mode: Option<&str>,
+        piece_bytes: usize,
+    ) -> Result<(), String> {
         validate_remote_path(remote_path)?;
         if let Some(m) = mode {
             if m.len() < 3 || m.len() > 4 || !m.bytes().all(|b| matches!(b, b'0'..=b'7')) {
@@ -503,33 +562,32 @@ impl SshSession {
         let tmp_path = format!("{remote_path}.tmp");
         let parent = remote_path.rsplit_once('/').map(|(p, _)| p).unwrap_or("/");
 
-        let mut stderr = Vec::new();
-        let upload_code = self
-            .run(
-                &format!("mkdir -p '{parent}' && cat > '{tmp_path}'"),
-                Some(data),
-                UPLOAD_STREAM_TIMEOUT,
-                |msg| {
+        let (mut rest, mut write) = (data, ">");
+        loop {
+            let (piece, after) = rest.split_at(rest.len().min(piece_bytes));
+            let timeout = transfer_timeout(piece.len());
+            let mut stderr = Vec::new();
+            let upload_code = self
+                .run(&format!("mkdir -p '{parent}' && cat {write} '{tmp_path}'"), Some(piece), timeout, |msg| {
                     if let ChannelMsg::ExtendedData { data, .. } = msg {
                         let room = MAX_UPLOAD_STDERR_BYTES.saturating_sub(stderr.len());
                         stderr.extend(data.iter().take(room));
                     }
                     Ok(())
-                },
-            )
-            .await
-            .ok_or_else(|| {
-                format!(
-                    "Upload to {remote_path} timed out after {}s",
-                    UPLOAD_STREAM_TIMEOUT.as_secs()
-                )
-            })??;
+                })
+                .await
+                .ok_or_else(|| format!("Upload to {remote_path} timed out after {}s", timeout.as_secs()))??;
 
-        if upload_code != 0 {
-            return Err(format!(
-                "Remote mkdir/cat failed (exit {upload_code}) for {remote_path}: {}",
-                String::from_utf8_lossy(&stderr).trim()
-            ));
+            if upload_code != 0 {
+                return Err(format!(
+                    "Remote mkdir/cat failed (exit {upload_code}) for {remote_path}: {}",
+                    String::from_utf8_lossy(&stderr).trim()
+                ));
+            }
+            if after.is_empty() {
+                break;
+            }
+            (rest, write) = (after, ">>");
         }
 
         // Verify with POSIX cksum
@@ -538,11 +596,19 @@ impl SshSession {
         let chk = self
             .exec(&format!("cksum '{tmp_path}'"), Duration::from_secs(20))
             .await?;
-        if chk.exit_code != 0 {
-            return Err(format!("cksum failed on {tmp_path}: {}", chk.stderr));
-        }
         let parts: Vec<&str> = chk.stdout.split_whitespace().collect();
-        if parts.len() < 2
+        if chk.exit_code == NOT_FOUND {
+            // The unit cannot count, so the whole file comes back for the check.
+            let there = self.download_bytes(&tmp_path, transfer_timeout(want_len)).await?;
+            if there != data {
+                return Err(format!(
+                    "The copy of {remote_path} on the head unit is not the same as the original ({} of {want_len} bytes).",
+                    there.len()
+                ));
+            }
+        } else if chk.exit_code != 0 {
+            return Err(format!("cksum failed on {tmp_path}: {}", chk.stderr));
+        } else if parts.len() < 2
             || parts[0].parse::<u32>().ok() != Some(want_crc)
             || parts[1].parse::<usize>().ok() != Some(want_len)
         {
@@ -674,7 +740,22 @@ pub(crate) mod fake {
     /// Runs a read-only script in the shell of this computer.
     #[cfg(unix)]
     pub(crate) fn run_here(command: &str) -> Vec<Step> {
-        let out = std::process::Command::new("/bin/sh").args(["-c", command]).output().unwrap();
+        run_here_with(command, b"")
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn run_here_with(command: &str, input: &[u8]) -> Vec<Step> {
+        use std::process::{Command, Stdio};
+        let mut shell = Command::new("/bin/sh")
+            .args(["-c", command])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // A command that does not read it has ended.
+        let _ = std::io::Write::write_all(&mut shell.stdin.take().unwrap(), input);
+        let out = shell.wait_with_output().unwrap();
         done(out.status.code().unwrap() as u32, &String::from_utf8_lossy(&out.stdout))
     }
 
@@ -684,13 +765,15 @@ pub(crate) mod fake {
         pub commands: Arc<Mutex<Vec<String>>>,
         pub closed_by_client: Arc<Mutex<usize>>,
         pub uploaded_bytes: Arc<Mutex<usize>>,
+        /// What the upload sent that is answered now.
+        pub last_input: Arc<Mutex<Vec<u8>>>,
     }
 
     struct Server<F> {
         reply: F,
         seen: Seen,
         /// Uploads get their reply after their data.
-        uploads: Vec<(ChannelId, String)>,
+        uploads: Vec<(ChannelId, String, Vec<u8>)>,
         /// Uploads get their reply at once instead.
         ends_uploads_early: bool,
     }
@@ -742,26 +825,32 @@ pub(crate) mod fake {
         }
 
         async fn exec_request(&mut self, id: ChannelId, data: &[u8], session: &mut Session) -> Result<(), Self::Error> {
-            let command = String::from_utf8_lossy(data).into_owned();
+            let command = String::from_utf8_lossy(data);
+            // Every command gets it, so the replies need not know about it.
+            let command = command.strip_prefix(ADD_QNX_PATH).expect("a command without the QNX folders").to_string();
             self.seen.commands.lock().unwrap().push(command.clone());
-            if command.contains("cat > ") && !self.ends_uploads_early {
+            if command.contains("cat >") && !self.ends_uploads_early {
                 // Some servers end the output here already, because `cat > file` does not use it.
                 session.eof(id)?;
-                self.uploads.push((id, command));
+                self.uploads.push((id, command, Vec::new()));
             } else {
                 self.play(id, &command, session);
             }
             Ok(())
         }
 
-        async fn data(&mut self, _: ChannelId, data: &[u8], _: &mut Session) -> Result<(), Self::Error> {
+        async fn data(&mut self, id: ChannelId, data: &[u8], _: &mut Session) -> Result<(), Self::Error> {
             *self.seen.uploaded_bytes.lock().unwrap() += data.len();
+            if let Some((_, _, input)) = self.uploads.iter_mut().find(|(upload, ..)| *upload == id) {
+                input.extend_from_slice(data);
+            }
             Ok(())
         }
 
         async fn channel_eof(&mut self, id: ChannelId, session: &mut Session) -> Result<(), Self::Error> {
-            if let Some(at) = self.uploads.iter().position(|(upload, _)| *upload == id) {
-                let (_, command) = self.uploads.remove(at);
+            if let Some(at) = self.uploads.iter().position(|(upload, ..)| *upload == id) {
+                let (_, command, input) = self.uploads.remove(at);
+                *self.seen.last_input.lock().unwrap() = input;
                 self.play(id, &command, session);
             }
             Ok(())
@@ -798,12 +887,23 @@ pub(crate) mod fake {
     pub(crate) async fn listen(
         reply: impl Fn(&str) -> Vec<Step> + Send + Sync + 'static,
     ) -> (u16, Seen) {
+        let seen = Seen::default();
+        (listen_as(|_| 7, seen.clone(), reply).await, seen)
+    }
+
+    /// Like `listen`, but the host key depends on the number of the connection, and `reply` can look at `seen`.
+    pub(crate) async fn listen_as(
+        host_key: impl Fn(usize) -> u8 + Send + 'static,
+        seen_there: Seen,
+        reply: impl Fn(&str) -> Vec<Step> + Send + Sync + 'static,
+    ) -> u16 {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
-        let seen = Seen::default();
-        let (reply, seen_there) = (Arc::new(reply), seen.clone());
+        let reply = Arc::new(reply);
         tokio::spawn(async move {
-            while let Ok((stream, _)) = listener.accept().await {
+            for number in 0.. {
+                let Ok((stream, _)) = listener.accept().await else { break };
+                let config = Arc::new(server::Config { keys: vec![key(host_key(number))], ..config() });
                 let reply = reply.clone();
                 let server = Server {
                     reply: move |command: &str| reply(command),
@@ -812,20 +912,22 @@ pub(crate) mod fake {
                     ends_uploads_early: false,
                 };
                 tokio::spawn(async move {
-                    if let Ok(running) = server::run_stream(Arc::new(config()), stream, server).await {
+                    if let Ok(running) = server::run_stream(config, stream, server).await {
                         let _ = running.await;
                     }
                 });
             }
         });
-        (port, seen)
+        port
+    }
+
+    fn key(seed: u8) -> PrivateKey {
+        PrivateKey::from(Ed25519Keypair::from_seed(&[seed; 32]))
     }
 
     pub(super) fn config() -> server::Config {
-        server::Config {
-            keys: vec![PrivateKey::from(Ed25519Keypair::from_seed(&[7; 32]))],
-            ..Default::default()
-        }
+        // By default the server takes a second for each refused login, such as the first question without a password.
+        server::Config { keys: vec![key(7)], auth_rejection_time: Duration::ZERO, ..Default::default() }
     }
 
     async fn start(
@@ -844,11 +946,18 @@ pub(crate) mod fake {
         let handler = HostKeyHandler { expected: None, seen: Default::default(), rejection: Default::default() };
         let mut handle = client::connect_stream(ssh_config(0), near, handler).await.unwrap();
         assert!(handle.authenticate_none("root").await.unwrap().success());
-        (SshSession { handle, host_key_fingerprint: String::new(), unseen_ends: Default::default() }, seen)
+        let host_key_fingerprint = String::new();
+        (SshSession { handle, host_key_fingerprint, unseen_ends: Default::default(), lost: Default::default() }, seen)
     }
 
     pub(crate) fn block_on<T>(test: impl std::future::Future<Output = T>) -> T {
         tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap().block_on(test)
+    }
+
+    /// The same, but nobody waits: when all tasks sleep, the clock jumps to the next one. Only for servers
+    /// from `connect`, which are in this process: while real data is on its way everything sleeps too.
+    pub(crate) fn block_on_with_fast_clock<T>(test: impl std::future::Future<Output = T>) -> T {
+        tokio::runtime::Builder::new_current_thread().enable_all().start_paused(true).build().unwrap().block_on(test)
     }
 }
 
@@ -938,13 +1047,15 @@ mod tests {
         assert!(upload(&[Failure]).1.unwrap_err().starts_with(COMMAND_REFUSED));
     }
 
-    use super::fake::{block_on, connect, connect_with_early_end, connect_without_input, done, Step};
+    use super::fake::{
+        block_on, block_on_with_fast_clock, connect, connect_with_early_end, connect_without_input, done, Step,
+    };
 
     const LONG: Duration = Duration::from_secs(30);
 
     #[test]
     fn a_status_shortly_after_the_end_of_output_counts() {
-        block_on(async {
+        block_on_with_fast_clock(async {
             let late = |_: &str| {
                 vec![Step::Out("x".into()), Step::Eof, Step::Wait(Duration::from_millis(300)), Step::Exit(3)]
             };
@@ -956,7 +1067,7 @@ mod tests {
 
     #[test]
     fn a_server_without_a_status_does_not_use_up_the_whole_timeout() {
-        block_on(async {
+        block_on_with_fast_clock(async {
             let (session, seen) = connect(|_| vec![Step::Eof]).await;
             let start = Instant::now();
             let (exec, download) =
@@ -983,7 +1094,7 @@ mod tests {
 
     #[test]
     fn a_timed_out_command_closes_its_channel() {
-        block_on(async {
+        block_on_with_fast_clock(async {
             let (session, seen) = connect(|_| vec![]).await;
             let error = session.exec("hang", Duration::from_secs(1)).await.unwrap_err();
             assert_eq!(error, "SSH command timed out after 1s");
@@ -1005,6 +1116,105 @@ mod tests {
             let error = session.upload_verified("/tmp/x", b"hello", false).await.unwrap_err();
             assert!(error.contains("before the head unit reported"), "{error}");
         });
+    }
+
+    #[test]
+    fn a_unit_without_cksum_sends_the_file_back_for_the_check() {
+        let upload = |there: &'static str, read_code: u32| {
+            block_on(async {
+                let (session, seen) = connect(move |command| match command {
+                    c if c.starts_with("cksum") => done(127, ""),
+                    c if c.starts_with("cat '/tmp/x.tmp'") => done(read_code, there),
+                    _ => done(0, ""),
+                })
+                .await;
+                let result = session.upload_verified("/tmp/x", b"hello", false).await;
+                let moved = seen.commands.lock().unwrap().iter().any(|c| c.starts_with("mv "));
+                (result, moved)
+            })
+        };
+        assert_eq!(upload("hello", 0), (Ok(()), true));
+        for (there, read_code) in [("hellp", 0), ("hell", 0), ("", 0), ("hello", 1)] {
+            let (result, moved) = upload(there, read_code);
+            assert!(result.is_err() && !moved, "{there} {read_code}: {result:?}");
+        }
+        assert_eq!(
+            upload("hell", 0).0.unwrap_err(),
+            "The copy of /tmp/x on the head unit is not the same as the original (4 of 5 bytes)."
+        );
+    }
+
+    /// The unit sends the file back over the same slow link, so that takes as long as the upload.
+    #[test]
+    fn a_large_file_gets_more_time_on_its_way_back_too() {
+        const MB: usize = 1024 * 1024;
+        let check = |seconds: u64| {
+            block_on_with_fast_clock(async move {
+                let (session, _) = connect(move |command| match command {
+                    c if c.starts_with("cksum") => done(NOT_FOUND as u32, ""),
+                    c if c.starts_with("cat '") => {
+                        let mut steps = vec![Step::Wait(Duration::from_secs(seconds))];
+                        steps.extend(done(0, &"x".repeat(MB)));
+                        steps
+                    }
+                    _ => done(0, ""),
+                })
+                .await;
+                session.upload_verified("/tmp/x", &vec![b'x'; MB], false).await
+            })
+        };
+        assert_eq!(check(130), Ok(()));
+        // It still ends.
+        assert_eq!(check(137).unwrap_err(), "Timed out downloading /tmp/x.tmp");
+    }
+
+    #[test]
+    fn a_failed_cksum_is_no_missing_cksum() {
+        block_on(async {
+            let (session, seen) =
+                connect(|c| if c.starts_with("cksum") { done(1, "") } else { done(0, "hello") }).await;
+            let error = session.upload_verified("/tmp/x", b"hello", false).await.unwrap_err();
+            assert!(error.starts_with("cksum failed on /tmp/x.tmp"), "{error}");
+            assert_eq!(seen.commands.lock().unwrap().len(), 2);
+        });
+    }
+
+    /// Runs the real start of every command in the shell of this computer, with a folder in place of
+    /// `/proc/boot`.
+    #[cfg(unix)]
+    #[test]
+    fn the_folders_of_qnx_come_last_and_only_on_qnx() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("idi-path-{}", std::process::id()));
+        let (first, boot) = (dir.join("first"), dir.join("boot"));
+        for (folder, tool) in [(&first, "both"), (&boot, "both"), (&boot, "head_of_qnx")] {
+            std::fs::create_dir_all(folder).unwrap();
+            let file = folder.join(tool);
+            std::fs::write(&file, format!("#!/bin/sh\necho {}\n", folder.file_name().unwrap().to_str().unwrap())).unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let run = |boot: &std::path::Path, path: Option<&std::path::Path>, command: &str| {
+            // Some shells fill in a missing PATH when they start.
+            let start = path.map_or("unset PATH; ".to_string(), |p| format!("PATH='{}'; ", p.display()));
+            let add = ADD_QNX_PATH.replace("/proc/boot", boot.to_str().unwrap());
+            let out = std::process::Command::new("/bin/sh").args(["-c", &format!("{start}{add}{command}")]).output().unwrap();
+            (out.status.code().unwrap(), String::from_utf8(out.stdout).unwrap().trim().to_string())
+        };
+        let not_there = dir.join("none");
+        assert_eq!(run(&boot, Some(&first), "both; head_of_qnx"), (0, "first\nboot".into()));
+        assert_eq!(
+            run(&boot, Some(&first), "/bin/sh -c 'echo $PATH'").1,
+            format!("{}:{}:/boot/bin:/opt/sys/bin", first.display(), boot.display())
+        );
+        // Without a PATH the usual folders stay, and never the current one.
+        assert_eq!(run(&boot, None, "echo $PATH").1, format!("/usr/bin:/bin:/usr/sbin:/sbin:{}:/boot/bin:/opt/sys/bin", boot.display()));
+        // Another system keeps what it had, and the status is that of the command.
+        assert_eq!(run(&not_there, Some(&first), "echo $PATH").1, first.display().to_string());
+        assert_eq!(run(&not_there, Some(&first), "head_of_qnx").0, NOT_FOUND);
+        for boot in [&boot, &not_there] {
+            assert_eq!(run(boot, Some(&first), "# A script can start like this.\nexit 3").0, 3);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1044,7 +1254,7 @@ mod tests {
 
     #[test]
     fn a_unit_may_write_for_long_after_the_output_and_the_input_have_ended() {
-        block_on(async {
+        block_on_with_fast_clock(async {
             let late = EXIT_STATUS_GRACE + Duration::from_secs(1);
             let data = vec![7; 3 * 1024 * 1024];
             let sum = format!("{} {} x", posix_cksum(&data), data.len());
@@ -1070,7 +1280,7 @@ mod tests {
 
     #[test]
     fn the_reason_of_a_failed_upload_may_follow_its_status() {
-        block_on(async {
+        block_on_with_fast_clock(async {
             let failed = |last: fn() -> Step| {
                 connect(move |_| {
                     vec![Step::Exit(1), Step::Err("No space left on device\n".into()), last()]
@@ -1092,7 +1302,7 @@ mod tests {
 
     #[test]
     fn an_upload_sends_nothing_more_after_its_failure() {
-        block_on(async {
+        block_on_with_fast_clock(async {
             let data = vec![7; 20 * 1024 * 1024];
             let (session, seen) = connect_with_early_end(|_| {
                 vec![Step::Exit(1), Step::Err("No space left on device\n".into())]
@@ -1117,7 +1327,7 @@ mod tests {
 
     #[test]
     fn output_after_the_end_does_not_hold_a_command() {
-        block_on(async {
+        block_on_with_fast_clock(async {
             let (command, _) = connect(|_| talkative(Step::Eof, LONG)).await;
             let (upload, _) = connect(|_| talkative(Step::Exit(1), LONG)).await;
             let start = Instant::now();
@@ -1184,7 +1394,7 @@ mod tests {
 
     #[test]
     fn output_after_the_status_is_read_to_its_end() {
-        block_on(async {
+        block_on_with_fast_clock(async {
             let time = EXIT_STATUS_GRACE + Duration::from_secs(2);
             let (session, _) = connect(move |_| {
                 let mut steps = talkative(Step::Exit(3), time);
@@ -1222,6 +1432,90 @@ mod tests {
             assert_eq!(others.join_all().await.len(), OTHERS);
             tokio::time::sleep(Duration::from_millis(200)).await;
             assert_eq!(*seen.closed_by_client.lock().unwrap(), OTHERS + 1);
+        });
+    }
+
+    #[test]
+    fn an_upload_in_pieces_arrives_completely() {
+        let run = |data: Vec<u8>, piece: usize, fails_at: usize| {
+            block_on(async move {
+                let there = Arc::new(std::sync::Mutex::new((Vec::new(), 0)));
+                let (file, seen) = (there.clone(), fake::Seen::default());
+                let input = seen.last_input.clone();
+                let port = fake::listen_as(|_| 7, seen.clone(), move |command| {
+                    let (file, uploads) = &mut *file.lock().unwrap();
+                    let input = std::mem::take(&mut *input.lock().unwrap());
+                    if command.starts_with("cksum ") {
+                        return done(0, &format!("{} {} /tmp/x.tmp\n", posix_cksum(file), file.len()));
+                    }
+                    if command.contains("cat >") {
+                        if command.ends_with("cat > '/tmp/x.tmp'") {
+                            file.clear();
+                        } else {
+                            assert!(command.ends_with("cat >> '/tmp/x.tmp'"), "{command}");
+                        }
+                        file.extend(input);
+                        *uploads += 1;
+                    }
+                    done((*uploads == fails_at) as u32, "")
+                })
+                .await;
+                let auth = SshAuth {
+                    host: "127.0.0.1".into(),
+                    port,
+                    user: "root".into(),
+                    password: String::new(),
+                    expected_host_key: None,
+                };
+                let session = SshSession::connect(&auth).await.unwrap();
+                let result = session.upload_in_pieces("/tmp/x", &data, Some("644"), piece).await;
+                let (file, uploads) = there.lock().unwrap().clone();
+                let moved = seen.commands.lock().unwrap().iter().any(|c| c.contains("mv -f"));
+                assert_eq!(moved, result.is_ok());
+                (result, file == data, uploads)
+            })
+        };
+        let data: Vec<u8> = (0..200_000u32).map(|n| (n % 251) as u8).collect();
+        assert_eq!(run(data.clone(), usize::MAX, 0), (Ok(()), true, 1));
+        assert_eq!(run(data.clone(), 64 * 1024, 0), (Ok(()), true, 4));
+        assert_eq!(run(data[..128 * 1024].to_vec(), 64 * 1024, 0), (Ok(()), true, 2));
+        assert_eq!(run(Vec::new(), 64 * 1024, 0), (Ok(()), true, 1));
+        let (result, complete, uploads) = run(data, 64 * 1024, 2);
+        assert!(result.unwrap_err().starts_with("Remote mkdir/cat failed (exit 1) for /tmp/x"));
+        assert!(!complete && uploads == 2);
+    }
+
+    #[test]
+    fn a_large_file_gets_more_time() {
+        assert_eq!(transfer_timeout(0), TRANSFER_TIMEOUT);
+        assert_eq!(transfer_timeout(64 * 1024), Duration::from_secs(121));
+        // The largest file of the NBT package.
+        assert_eq!(transfer_timeout(5_261_550), Duration::from_secs(200));
+        assert!(transfer_timeout(usize::MAX) > TRANSFER_TIMEOUT);
+    }
+
+    #[test]
+    fn only_a_missing_answer_shows_a_lost_link() {
+        let lost = |reply: fn() -> Vec<Step>| {
+            block_on(async {
+                let (session, _) = connect(move |_| reply()).await;
+                let _ = session.exec("x", Duration::from_millis(500)).await;
+                session.is_lost()
+            })
+        };
+        assert!(!lost(|| done(0, "")));
+        assert!(!lost(|| done(1, "")));
+        assert!(!lost(|| vec![Step::Refuse]));
+        assert!(lost(Vec::new));
+        assert!(lost(|| vec![Step::Disconnect]));
+        assert!(lost(|| vec![Step::Eof, Step::Close]));
+        block_on(async {
+            // A command that never reached the unit does not run there, but the link is gone.
+            let (session, seen) = connect(|_| done(0, "")).await;
+            session.close().await;
+            assert!(session.exec("x", LONG).await.is_err());
+            assert!(session.is_lost() && session.unseen_ends().count() == 0);
+            assert!(seen.commands.lock().unwrap().is_empty());
         });
     }
 

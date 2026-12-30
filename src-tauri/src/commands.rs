@@ -1,5 +1,6 @@
 use crate::core::logger::{LogEntry, Logger};
-use crate::core::net::{discover_head_units, discover_gateway_udp, gateway_reboot_hu, DiscoveredUnit};
+use crate::core::privacy::{write_shared_file, Redactor};
+use crate::core::net::{discover_head_units, discover_gateway_udp, gateway_reboot_hu, Discovery, PortState};
 use crate::core::ssh::{SshAuth, SshSession};
 use crate::core::usb::{eject_drive, list_removable_drives, validate_removable_mount, UsbDrive};
 use crate::releases::catalog::{PackageCatalogItem, UnitFamily, CATALOG};
@@ -7,15 +8,17 @@ use crate::releases::{
     ensure_release_cached_with_client, latest_updater_manifest_url, list_releases_cached,
     ReleaseCache, ReleaseInfo, APP_REPO,
 };
-use crate::units::cic::{prepare_cic_usb, read_cic_usb_logs, CicStickReport};
+use crate::units::cic::{prepare_cic_usb, read_cic_usb_logs, CicStickMode, CicStickReport};
 use crate::units::entrynav2::{install_entrynav2, uninstall_entrynav2};
 use crate::units::nbt::{install_nbt, prepare_nbt_valinet_usb, uninstall_nbt};
+use crate::units::nbt_check::{check_nbt, NbtCheckReport};
 use crate::units::nbtevo::{install_nbtevo, uninstall_nbtevo};
-use crate::units::own_work::{own_job_may_run, Operation, Restarting, OWN_JOB_MAY_RUN};
+use crate::units::own_work::{may_start_a_job, own_job_may_run, Operation, Restarting, OWN_JOB_MAY_RUN};
 use crate::units::reboot::{restart_over_ssh, SshRestart, CIC_HAS_NO_SSH};
 use crate::units::ssh_unlock::{
     launch_bavarian_ssh_client, launch_xayanix_evo_ssh_unlocker, write_user_nbt_ssh_bin_to_usb,
 };
+use crate::units::unit_logs::{save_unit_logs, SavedUnitLogs};
 use crate::units::{identify_ssh_unit, probe_ssh_unit, OperationResult, SshConnectionParams, UnitProbeResult};
 use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
@@ -76,27 +79,53 @@ pub fn clear_logs(state: State<'_, AppState>) {
 }
 
 #[tauri::command]
-pub fn save_logs_to_file(path: String, state: State<'_, AppState>) -> Result<String, String> {
-    let p = std::path::Path::new(&path);
-    if let Ok(meta) = std::fs::symlink_metadata(p) {
-        if meta.file_type().is_symlink() {
-            return Err(format!("Refused saving logs through symlink: {path}"));
-        }
-    }
-    let text = state.logger.export_text();
-    std::fs::write(p, text).map_err(|e| format!("Failed to save logs to {path}: {e}"))?;
-    state.logger.info("logs", format!("Saved session logs to {path}"));
-    Ok(path)
+pub async fn save_logs_to_file(path: String, state: State<'_, AppState>) -> Result<String, String> {
+    save_session_log(path, state.logger.clone()).await
+}
+
+/// Users attach this file to public reports, so it goes out without personal data. That takes a moment for a long
+/// log, and the window must not wait for it.
+async fn save_session_log(path: String, logger: Logger) -> Result<String, String> {
+    /// Two at the same time could write into the same file.
+    static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _one = ONE_AT_A_TIME.lock().await;
+    let shown = path.clone();
+    tokio::task::spawn_blocking(move || {
+        let text = logger.export_text();
+        let mut redactor = Redactor::new();
+        redactor.learn(&text);
+        write_shared_file(std::path::Path::new(&path), redactor.clean(&text).as_bytes())?;
+        logger.info("logs", format!("Saved session logs to {path}"));
+        Ok(path)
+    })
+    .await
+    .map_err(|e| format!("Failed to save logs to {shown}: {e}"))?
 }
 
 #[tauri::command]
-pub async fn discover_units_cmd(state: State<'_, AppState>) -> Result<Vec<DiscoveredUnit>, String> {
+pub async fn discover_units_cmd(state: State<'_, AppState>) -> Result<Discovery, String> {
     state.logger.info("net", "Scanning ENET / HSFZ / ARP for BMW head units...");
-    let units = tokio::task::spawn_blocking(discover_head_units)
+    let found = tokio::task::spawn_blocking(discover_head_units)
         .await
         .map_err(|e| format!("Discovery task failed: {e}"))?;
-    state.logger.info("net", format!("Discovery finished: {} candidate(s) found.", units.len()));
-    Ok(units)
+    for unit in &found.units {
+        let ports: Vec<String> = unit
+            .ports
+            .iter()
+            .map(|p| {
+                let says = match p.state {
+                    PortState::Ssh => "SSH answers",
+                    PortState::NotSsh => "open, but not SSH",
+                    PortState::Refused => "closed",
+                    PortState::NoAnswer => "no answer",
+                };
+                format!("port {} {says}", p.port)
+            })
+            .collect();
+        state.logger.info("net", format!("{} ({}): {}", unit.ip, unit.source, ports.join(", ")));
+    }
+    state.logger.info("net", format!("Discovery finished: {:?}, {} address(es) answered.", found.state, found.units.len()));
+    Ok(found)
 }
 
 #[tauri::command]
@@ -152,11 +181,20 @@ pub async fn fetch_releases_cmd(
     Ok(ReleaseListResponse { releases, offline })
 }
 
+#[derive(Debug, Serialize)]
+pub struct DownloadedRelease {
+    pub path: String,
+    /// Whether the file was compared with a digest that its project published.
+    pub verified: bool,
+}
+
+const NOT_VERIFIED: &str = "not verified: no SHA-256 of its project is known for this file";
+
 #[tauri::command]
 pub async fn download_release_cmd(
     release: ReleaseInfo,
     state: State<'_, AppState>,
-) -> Result<String, String> {
+) -> Result<DownloadedRelease, String> {
     state.logger.info(
         "releases",
         format!("Downloading {} ({})...", release.asset.name, release.tag_name),
@@ -166,10 +204,20 @@ pub async fn download_release_cmd(
     match (from_cache, digest_verified) {
         (true, true) => state.logger.success("releases", format!("Verified cached package (SHA-256: {sha}).")),
         (false, true) => state.logger.success("releases", format!("Downloaded & verified package (SHA-256: {sha}).")),
-        (true, false) => state.logger.warn("releases", format!("Using cached package (no upstream SHA-256 published; local SHA-256: {sha}).")),
-        (false, false) => state.logger.warn("releases", format!("Downloaded package (no upstream SHA-256 published; local SHA-256: {sha}).")),
+        (true, false) => state.logger.warn("releases", format!("Using cached package ({NOT_VERIFIED}; local SHA-256: {sha}).")),
+        (false, false) => state.logger.warn("releases", format!("Downloaded package ({NOT_VERIFIED}; local SHA-256: {sha}).")),
     }
-    Ok(path.to_string_lossy().into_owned())
+    Ok(DownloadedRelease { path: path.to_string_lossy().into_owned(), verified: digest_verified })
+}
+
+/// The package for a USB stick. The log says if nothing is known to compare it with.
+async fn package_for_usb(release: &ReleaseInfo, state: &AppState) -> Result<PathBuf, String> {
+    let (path, sha, _, digest_verified) =
+        ensure_release_cached_with_client(&state.http_client, &state.cache_dir, release).await?;
+    if !digest_verified {
+        state.logger.warn("usb", format!("{} is {NOT_VERIFIED} (local SHA-256: {sha}).", release.asset.name));
+    }
+    Ok(path)
 }
 
 #[tauri::command]
@@ -231,6 +279,39 @@ pub async fn identify_unit_cmd(
     Ok(report)
 }
 
+/// Says what of CarPlay / Android Auto works on an NBT. Changes nothing there.
+#[tauri::command]
+pub async fn check_nbt_cmd(
+    params: SshConnectionParams,
+    state: State<'_, AppState>,
+) -> Result<NbtCheckReport, String> {
+    check_installed(&params, &state.logger).await
+}
+
+async fn check_installed(params: &SshConnectionParams, logger: &Logger) -> Result<NbtCheckReport, String> {
+    let operation = start_reading(UnitFamily::Nbt)?;
+    check_nbt(&operation, params, logger).await
+}
+
+/// Saves the logs of a head unit in a zip on this computer. Changes nothing on the unit.
+#[tauri::command]
+pub async fn save_unit_logs_cmd(
+    params: SshConnectionParams,
+    unit: UnitFamily,
+    path: PathBuf,
+    state: State<'_, AppState>,
+) -> Result<SavedUnitLogs, String> {
+    let operation = start_reading(unit)?;
+    save_unit_logs(&operation, &params, unit, &path, &state.logger).await
+}
+
+/// Reading a head unit counts as an operation, see `Operation`. A unit that this app restarts would only give
+/// half an answer.
+fn start_reading(unit: UnitFamily) -> Result<Operation, String> {
+    may_start_a_job()?;
+    Operation::start(unit)
+}
+
 #[tauri::command]
 pub async fn install_ssh_package_cmd(
     params: SshConnectionParams,
@@ -252,7 +333,7 @@ async fn install_ssh_package(
     let operation = Operation::start(unit)?;
     let (archive_path, sha, _, digest_verified) =
         ensure_release_cached_with_client(&state.http_client, &state.cache_dir, &release).await?;
-    let status = if digest_verified { "SHA-256 verified" } else { "no upstream SHA-256" };
+    let status = if digest_verified { "SHA-256 verified" } else { NOT_VERIFIED };
     state.logger.info(
         "install",
         format!("Starting install of {package_id} {} ({status}: {sha})...", release.tag_name),
@@ -392,7 +473,7 @@ async fn reboot_unit(
             .await
             .map_err(|e| e.to_string())?
             .map(IpAddr::V4)
-            .ok_or_else(|| "No HSFZ gateway found. Hold the head unit power button for ~30 seconds to restart manually.".to_string())?,
+            .ok_or_else(|| "No HSFZ gateway found. Hold the head unit power button for ~30 seconds to restart manually. If the button does nothing, lock the car, keep the key away for 10 to 30 minutes, then switch the ignition on.".to_string())?,
     };
     tokio::task::spawn_blocking(move || restarting.over_gateway(|| gateway_reboot_hu(gw)))
         .await
@@ -414,8 +495,7 @@ pub async fn prepare_nbt_usb_cmd(
     usb_mount: String,
     state: State<'_, AppState>,
 ) -> Result<OperationResult, String> {
-    let (archive_path, _, _, _) =
-        ensure_release_cached_with_client(&state.http_client, &state.cache_dir, &release).await?;
+    let archive_path = package_for_usb(&release, &state).await?;
     let logger = state.logger.clone();
     tokio::task::spawn_blocking(move || {
         let mount = std::path::Path::new(&usb_mount);
@@ -433,15 +513,14 @@ pub async fn prepare_cic_usb_cmd(
     usb_mount: String,
     cert_path: Option<String>,
     key_path: Option<String>,
-    uninstall_mode: bool,
+    mode: CicStickMode,
     state: State<'_, AppState>,
 ) -> Result<OperationResult, String> {
     let mut release = release;
-    if let Some(asset) = release.uninstall_asset.take().filter(|_| uninstall_mode) {
+    if let Some(asset) = release.uninstall_asset.take().filter(|_| mode == CicStickMode::Uninstall) {
         release.asset = asset;
     }
-    let (archive_path, _, _, _) =
-        ensure_release_cached_with_client(&state.http_client, &state.cache_dir, &release).await?;
+    let archive_path = package_for_usb(&release, &state).await?;
     let logger = state.logger.clone();
     tokio::task::spawn_blocking(move || {
         let mount = std::path::Path::new(&usb_mount);
@@ -452,7 +531,7 @@ pub async fn prepare_cic_usb_cmd(
             mount,
             cert_path.as_deref().map(std::path::Path::new),
             key_path.as_deref().map(std::path::Path::new),
-            uninstall_mode,
+            mode,
             &logger,
         )
     })
@@ -533,9 +612,9 @@ pub async fn check_app_update_cmd(
     let update = app
         .updater_builder()
         .endpoints(vec![endpoint])
-        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("Update check failed: {e}"))?
         .build()
-        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("Update check failed: {e}"))?
         .check()
         .await
         .map_err(|e| format!("Update check failed: {e}"))?;
@@ -595,6 +674,66 @@ mod tests {
             assert_eq!(result.unwrap_err(), "CIC HIGH has no SSH.");
         }
         assert!(logger.snapshot().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_saved_session_log_holds_no_personal_data() {
+        let dir = std::env::temp_dir().join(format!("idi-save-log-{}", std::process::id()));
+        let logger = Logger::new(dir.clone());
+        logger.info("cic", "Found VIN WBA1C31000V123456, phone name=\"Kermit\"");
+        logger.warn("cic", "Kermit is gone, 12:34:56:ab:cd:ef too");
+        // The log keeps the colours of a tool as text. They must not hide where a value begins or ends.
+        logger.info("cic", "\u{1b}[1mpassword\u{1b}[0m: \u{1b}[33mSwordfish9\u{1b}[0m, 12:34:\u{1b}[31m56:ab:cd:ef\u{1b}[0m");
+        let path = dir.join("saved.log");
+        std::fs::write(&path, "an older and much longer file ".repeat(100)).unwrap();
+        let save = |path: std::path::PathBuf| block_on(save_session_log(path.to_string_lossy().into_owned(), logger.clone()));
+        save(path.clone()).unwrap();
+        let saved = std::fs::read_to_string(&path).unwrap();
+        for private in ["123456", "Kermit", "ab:cd", "Swordfish9", "[33m"] {
+            assert!(!saved.contains(private), "{private} is in {saved}");
+        }
+        assert!(saved.contains("[WARN] [cic] <name> is gone, <address removed> too\n"), "{saved}");
+        assert_eq!(saved.lines().count(), 3);
+
+        assert!(save(dir.join("missing/saved.log")).unwrap_err().starts_with("Failed to save logs to "));
+        #[cfg(unix)]
+        {
+            let link = dir.join("link.log");
+            std::os::unix::fs::symlink(&path, &link).unwrap();
+            let refused = save(link).unwrap_err();
+            assert!(refused.starts_with("Refused saving logs through symlink: "), "{refused}");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), saved);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// One thread, like that of the window: it goes on with its work while the log is cleaned and written.
+    #[test]
+    fn saving_a_long_session_log_does_not_stop_the_window() {
+        let dir = std::env::temp_dir().join(format!("idi-save-long-{}", std::process::id()));
+        let logger = Logger::new(dir.clone());
+        for n in 0..3000 {
+            logger.info("nbt", format!("usb: a transfer ended, {n} bytes moved, ssid=Froschteich{n} ch=6"));
+        }
+        let path = dir.join("saved.log");
+        let save = || save_session_log(path.to_string_lossy().into_owned(), logger.clone());
+        let window = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        window.block_on(async {
+            // The first one also prepares the rules.
+            save().await.unwrap();
+            let (start, mut last, mut longest) = (Instant::now(), Instant::now(), Duration::ZERO);
+            let saving = tokio::spawn(save());
+            while !saving.is_finished() {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+                longest = longest.max(last.elapsed());
+                last = Instant::now();
+            }
+            saving.await.unwrap().unwrap();
+            assert!(longest < start.elapsed() / 2, "it stood still for {longest:?} of {:?}", start.elapsed());
+        });
+        // The log and the line about the first saving.
+        assert_eq!(std::fs::read_to_string(&path).unwrap().lines().count(), 3001);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -899,6 +1038,65 @@ mod tests {
     }
 
     #[test]
+    fn a_check_and_work_on_a_unit_keep_each_other_away() {
+        let (app, dir) = app("check");
+        let busy = "Not started: another installation, removal or check";
+        with_own_work(OwnWork::NONE, || {
+            block_on(async {
+                for check_first in [true, false] {
+                    let asked = std::sync::Arc::new(tokio::sync::Notify::new());
+                    let there = asked.clone();
+                    let (at_work, _) = listen(move |command| {
+                        there.notify_one();
+                        let mut steps = vec![Step::Wait(Duration::from_millis(50))];
+                        steps.extend(empty_unit(UnitFamily::Nbt, command));
+                        steps
+                    })
+                    .await;
+                    let (other, seen) = listen(|command| empty_unit(UnitFamily::Nbt, command)).await;
+                    let params = |port| at_port(port).unwrap();
+                    let meanwhile = async {
+                        asked.notified().await;
+                        let check = check_installed(&params(other), &app.logger).await;
+                        assert!(check.unwrap_err().starts_with(busy));
+                        for refused in [install(&app, other, UnitFamily::Nbt, false).await, uninstall(&app, other, UnitFamily::Nbt).await] {
+                            assert!(refused.unwrap_err().starts_with(busy));
+                        }
+                    };
+                    let work = async {
+                        if check_first {
+                            check_installed(&params(at_work), &app.logger).await.map(|_| ())
+                        } else {
+                            uninstall(&app, at_work, UnitFamily::Nbt).await.map(|_| ())
+                        }
+                    };
+                    let (done, ()) = tokio::join!(work, meanwhile);
+                    done.unwrap();
+                    assert!(seen.commands.lock().unwrap().is_empty());
+                }
+            });
+        });
+        // A unit that goes down gives half an answer.
+        with_own_work(OwnWork { restarts: 1, ..OwnWork::NONE }, || {
+            let refused = block_on(check_installed(&at_port(1).unwrap(), &app.logger)).unwrap_err();
+            assert_eq!(refused, crate::units::own_work::UNIT_RESTARTS);
+        });
+        // A check that lost its unit has changed nothing, so nothing has to wait for it.
+        with_own_work(OwnWork::NONE, || {
+            block_on(async {
+                let (port, _) = listen(|command| match command {
+                    c if c.starts_with("uname") => empty_unit(UnitFamily::Nbt, c),
+                    _ => vec![Step::Disconnect],
+                })
+                .await;
+                assert!(check_installed(&at_port(port).unwrap(), &app.logger).await.is_err());
+                assert!(!own_job_may_run(false) && Operation::start(UnitFamily::Nbt).is_ok());
+            });
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_second_operation_is_refused_from_the_first_command_of_the_first_one() {
         let (app, dir) = app("second-operation");
         let all = SSH_FAMILIES.iter().flat_map(|unit| [(*unit, true), (*unit, false)]);
@@ -921,7 +1119,7 @@ mod tests {
                             asked.notified().await;
                             for refused in [install(&app, other, second, false).await, uninstall(&app, other, second).await] {
                                 let error = refused.unwrap_err();
-                                assert!(error.starts_with("Not started: another installation or removal"), "{pages}: {error}");
+                                assert!(error.starts_with("Not started: another installation, removal or check"), "{pages}: {error}");
                             }
                             assert!(seen.commands.lock().unwrap().is_empty(), "{pages}");
                         };

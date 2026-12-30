@@ -79,7 +79,7 @@ const cases = [
     "3 dakika",
   ],
   [
-    "Not started: another installation or removal of this app is still running. Wait until it has ended, then try again.",
+    "Not started: another installation, removal or check of this app is still running. Wait until it has ended, then try again.",
     "Başlatılmadı",
     "hâlâ sürüyor",
   ],

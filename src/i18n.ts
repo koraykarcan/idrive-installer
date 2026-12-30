@@ -79,10 +79,19 @@ const translations = {
     identifyHostPlaceholder: "Taramada bulunur",
     identifyManualBtn: "Tanı",
     identifyPickOne: "Birden fazla cihaz bulundu. Ünitenizi seçin:",
-    identifySshClosed:
-      "Araç yanıt verdi ama SSH kapalı, bu yüzden ünite kabloyla tanınamadı. Üniteyi harita adından bulun, ardından gerekiyorsa SSH'yi açın.",
-    identifyNothingFound:
-      "Araç bulunamadı. ENET kablosunu, kontağı ve bilgisayarınızın kablolu ağ bağlantısını kontrol edin.",
+    identifyUseMapName: "Üniteyi yukarıdaki harita adından da bulabilirsiniz.",
+    connNoAdapter:
+      "Bilgisayarda arabaya giden bir kablo bağlantısı bulunamadı. ENET kablosunun iki ucunu takın, kontağı açın, bir dakika bekleyip yeniden tarayın. Değişmezse başka bir kablo veya USB ağ adaptörü deneyin.",
+    connNoAnswer:
+      "Bilgisayarda kablo için uygun bir bağlantı var ama arabadan yanıt gelmedi. Kontağı açın, ENET kablosunun iki ucunu kontrol edin ve VPN açıksa kapatın. Bir dakika bekleyip yeniden tarayın.",
+    connGatewayOnly:
+      "Araba yanıt verdi, yani kablo ve kontak tamam. Ama ünite yanıt vermedi. iDrive tamamen açılana kadar bekleyip yeniden tarayın. Yine olmazsa ünitede SSH kapalı olabilir veya ünite başka bir adreste olabilir.",
+    connSshClosed:
+      "Bir cihaz yanıt verdi ama SSH kapalı. Bu, üniteniz veya ağdaki başka bir cihaz olabilir. iDrive yeni açıldıysa 2 dakika bekleyip yeniden tarayın. NBT ve NBT EVO için \"SSH Aç\" sayfasına bakın. EntryNav2'de bu uygulama SSH açamaz, BMW kodlaması yapan birine açtırın.",
+    portSsh: "SSH yanıt veriyor",
+    portNotSsh: "açık ama SSH değil",
+    portRefused: "kapalı",
+    portNoAnswer: "yanıt yok",
     identifyConfirmed: "Ünitenin kendisinden okundu:",
     identifyUnknownSystem: "Bağlantı kuruldu ancak desteklenen bir ünite değil:",
     identifyNoNavTitle: "Araçta navigasyon yok mu?",
@@ -96,6 +105,7 @@ const translations = {
     // Badges
     badgeBeta: "Beta",
     badgeCached: "Çevrimdışı hazır",
+    badgeNotVerified: "Doğrulanmadı",
     badgeStable: "Normal (Stable)",
     badgePrerelease: "Deneme sürümü (Pre-release)",
     badgeRecommended: "Önerilen",
@@ -122,7 +132,7 @@ const translations = {
     discoverBtn: "Üniteyi Otomatik Bul",
     discovering: "Ağ taranıyor...",
     discoveredEmpty: "Henüz ünite bulunamadı. ENET kablosunu bağlayıp tekrar tarayın veya IP adresini elle girin.",
-    discoveredCount: "aday ünite bulundu",
+    discoveredCount: "cihazda SSH yanıt verdi",
     useCandidate: "Seç",
     hostLabel: "Ünite IP Adresi",
     portLabel: "SSH Portu",
@@ -171,11 +181,15 @@ const translations = {
     preDownloadBtn: "Önceden İndir (Çevrimdışı için)",
     downloading: "İndiriliyor...",
     downloadedOk: "Paket indirildi ve SHA-256 doğrulandı.",
+    downloadedNotVerified:
+      "Paket hazır ama doğrulanmadı: projenin bu dosya için yayımladığı bir SHA-256 değeri bilinmiyor.",
+    releaseShaUnknown: "Bilinmiyor. Dosya doğrulanamaz.",
     releaseSha: "SHA-256",
     releaseSize: "Boyut",
     releaseNotesTitle: "Sürüm Notları",
     noReleaseNotes: "Sürüm notu bulunmuyor.",
     openOnGithub: "GitHub'da Aç",
+    openWebsite: "Web sitesini aç",
     repoLinksTitle: "Geliştirici depoları",
 
     // Step 4: Install / Uninstall / Reboot
@@ -197,6 +211,30 @@ const translations = {
     riskCheckRequiredHint: "Devam etmek için yukarıdaki risk onay kutusunu işaretleyin.",
     busyElsewhereHint: "Başka bir ünite sayfasında kurulum veya kaldırma sürüyor. Bitmesini bekleyin.",
 
+    // Check
+    checkTitle: "Sorun mu var? Kontrol et",
+    checkHint:
+      "Uygulama yalnızca okur, ünitede hiçbir şey değiştirmez. Neyin çalıştığını, neyin çalışmadığını ve ne yapmanız gerektiğini gösterir. iDrive açıldıktan sonra en az 2 dakika bekleyin.",
+    checkBtn: "Kontrol Et",
+    checking: "Kontrol ediliyor...",
+    checkStateOk: "Tamam",
+    checkStateProblem: "Sorun",
+    checkStateUnknown: "Bilinmiyor",
+    checkStateNote: "Bilgi",
+
+    // Logs of the head unit
+    unitLogsTitle: "Sorun mu var? Kayıtları kaydet",
+    unitLogsHint:
+      "Uygulama ünitenin kayıtlarını bu bilgisayara zip dosyası olarak kaydeder. Kimseye göndermez, ünitede hiçbir şey değiştirmez. Tanıdığı kişisel verileri siler (şasi numarası, telefon adları, numaralar, adresler, parolalar). Paylaşmadan önce zip dosyasına yine de bakın.",
+    unitLogsHintEvo:
+      "Android Auto'da \"Save logs to USB\" veya \"Disable logging\" işaretliyse burada kaydı bulunmaz.",
+    unitLogsHintEntrynav2:
+      "Android Auto yalnızca kendi menüsünde \"Keep logs\" işaretliyken kayıt tutar.",
+    unitLogsBtn: "Ünite Kayıtlarını Kaydet",
+    unitLogsSaving: "Kayıtlar okunuyor...",
+    unitLogsLook: "Paylaşmadan önce zip dosyasına bakın.",
+    unitLogsMissing: "Zip dosyasında olmayanlar:",
+
     // USB Picker
     usbTitle: "USB Bellek Seçimi",
     usbRefreshBtn: "USB Sürücüleri Yenile",
@@ -214,7 +252,9 @@ const translations = {
     cicCertAaNote:
       "AAPlugin için üçüncü taraf paketlerdeki gömülü sertifikalar asla kopyalanmaz. Kurulum için kendi sertifika ve özel anahtar dosyalarınızı seçmeniz gerekir.",
     cicCertCpNote:
-      "CPPlugin (Apple CarPlay) için kendi MFi sertifika ve özel anahtar dosyalarınızı seçmeniz gerekir.",
+      "CPPlugin (Apple CarPlay) için kendi MFi sertifika ve özel anahtar dosyalarınızı seçmeniz gerekir. CarPlay bu araçta zaten kuruluysa 3. adımda güncellemeyi seçin: o zaman dosya gerekmez.",
+    cicUpdateNote:
+      "Güncellemede dosya gerekmez. Araçtaki sertifika dosyaları ve ayarlarınız (direksiyon tarafı, isim, düğmeler) olduğu gibi kalır. Bunu yalnızca CarPlay bu araçta zaten kuruluysa seçin.",
     certPathLabel: "Sertifika Dosyası",
     keyPathLabel: "Özel Anahtar Dosyası",
     browseBtn: "Gözat...",
@@ -223,6 +263,7 @@ const translations = {
     cicStep3Title: "3. USB Bellek Hazırlama",
     cicModeLabel: "İşlem Türü",
     cicModeInstall: "Kurulum USB'si Hazırla",
+    cicModeUpdate: "Güncelleme USB'si Hazırla (CarPlay zaten kurulu)",
     cicModeUninstall: "Kaldırma USB'si Hazırla",
     prepareCicUsbBtn: "CIC USB Belleğini Hazırla",
     cicStep4Title: "4. Araçtan Dönünce Kayıtları Oku",
@@ -261,7 +302,8 @@ const translations = {
 
     // Logs View
     logsTitle: "Oturum Kayıtları",
-    logsDesc: "Uygulamanın tüm ağ, USB, SSH ve paket doğrulama kayıtları.",
+    logsDesc:
+      "Uygulamanın tüm ağ, USB, SSH ve paket doğrulama kayıtları. Kaydederken uygulama tanıdığı kişisel verileri siler. Paylaşmadan önce dosyaya yine de bakın.",
     logsFilterAll: "Tümü",
     logsSearchPlaceholder: "Kayıtlarda ara...",
     logsClearBtn: "Temizle",
@@ -291,11 +333,12 @@ const translations = {
     updaterInstalling: "Güncelleme indiriliyor ve kuruluyor...",
     updaterRelaunchBtn: "Uygulamayı Yeniden Başlat",
     updaterReadyRelaunch: "Güncelleme kuruldu. Değişikliklerin geçerli olması için yeniden başlatın.",
+    updaterRelaunchFailed: "Uygulama yeniden başlatılamadı. Kapatıp kendiniz açın.",
     updaterUnavailable: "Güncelleme denetlenemedi (çevrimdışı veya imzasız geliştirme derlemesi olabilir).",
 
     creditsTitle: "Üçüncü Taraf Katkıda Bulunanlar & Bildirimler",
     creditsIntro:
-      "Bu araç aşağıdaki açık kaynak projelere ve topluluk geliştiricilerine güvenir. Her paket kendi upstream lisansına tabidir ve kullanıcı adına doğrudan ilgili depodan indirilir.",
+      "Bu araç aşağıdaki projelere ve topluluk geliştiricilerine güvenir. Her paket kendi lisansına tabidir ve kullanıcı adına doğrudan ilgili depodan indirilir.",
     disclaimerText:
       "Bu uygulama bağımsız bir açık kaynak araçtır; BMW AG, MINI veya Apple Inc. ile hiçbir bağlantısı veya onayı yoktur.",
   },
@@ -375,10 +418,19 @@ const translations = {
     identifyHostPlaceholder: "Found by scanning",
     identifyManualBtn: "Identify",
     identifyPickOne: "More than one device was found. Choose your head unit:",
-    identifySshClosed:
-      "The car answered but SSH is closed, so the unit can't be identified by cable. Find it by map name, then open SSH if you need it.",
-    identifyNothingFound:
-      "No car found. Check the ENET cable, the ignition and your computer's wired network connection.",
+    identifyUseMapName: "You can also find the unit by its map name above.",
+    connNoAdapter:
+      "No cable connection to a car was found on this computer. Plug in both ends of the ENET cable, turn the ignition on, wait a minute and scan again. If nothing changes, try another cable or USB network adapter.",
+    connNoAnswer:
+      "This computer has a connection that fits the cable, but the car did not answer. Turn the ignition on, check both ends of the ENET cable and turn off any VPN. Wait a minute and scan again.",
+    connGatewayOnly:
+      "The car answered, so the cable and the ignition are fine. But the head unit did not answer. Wait until iDrive has fully started and scan again. If that does not help, SSH may be closed on the unit, or the unit may have another address.",
+    connSshClosed:
+      "A device answered, but SSH is closed on it. It may be your head unit or another device on the network. If iDrive has only just started, wait 2 minutes and scan again. For NBT and NBT EVO, see the \"Open SSH\" page. This app cannot open SSH on EntryNav2: have someone who codes BMWs open it.",
+    portSsh: "SSH answers",
+    portNotSsh: "open, but not SSH",
+    portRefused: "closed",
+    portNoAnswer: "no answer",
     identifyConfirmed: "Read from the unit itself:",
     identifyUnknownSystem: "Connected, but this is not a supported head unit:",
     identifyNoNavTitle: "No navigation in the car?",
@@ -392,6 +444,7 @@ const translations = {
     // Badges
     badgeBeta: "Beta",
     badgeCached: "Cached offline",
+    badgeNotVerified: "Not verified",
     badgeStable: "Stable",
     badgePrerelease: "Pre-release",
     badgeRecommended: "Recommended",
@@ -418,7 +471,7 @@ const translations = {
     discoverBtn: "Auto-Discover Unit",
     discovering: "Scanning network...",
     discoveredEmpty: "No head units found yet. Connect your ENET cable and scan again, or enter the IP manually.",
-    discoveredCount: "candidate unit(s) found",
+    discoveredCount: "device(s) answered with SSH",
     useCandidate: "Select",
     hostLabel: "Head Unit IP Address",
     portLabel: "SSH Port",
@@ -467,11 +520,15 @@ const translations = {
     preDownloadBtn: "Pre-download (For Offline Use)",
     downloading: "Downloading...",
     downloadedOk: "Package downloaded and SHA-256 verified.",
+    downloadedNotVerified:
+      "The package is ready but not verified: no SHA-256 published by its project is known for this file.",
+    releaseShaUnknown: "Unknown. The file cannot be verified.",
     releaseSha: "SHA-256",
     releaseSize: "Size",
     releaseNotesTitle: "Release Notes",
     noReleaseNotes: "No release notes provided.",
     openOnGithub: "Open on GitHub",
+    openWebsite: "Open website",
     repoLinksTitle: "Developer repositories",
 
     // Step 4: Install / Uninstall / Reboot
@@ -493,6 +550,29 @@ const translations = {
     riskCheckRequiredHint: "Tick the risk acknowledgement checkbox above to continue.",
     busyElsewhereHint: "An installation or removal is running on the page of another head unit. Wait until it ends.",
 
+    // Check
+    checkTitle: "Something wrong? Check",
+    checkHint:
+      "The app only reads and changes nothing on the head unit. It shows what works, what does not and what to do. Wait at least 2 minutes after iDrive has started.",
+    checkBtn: "Check",
+    checking: "Checking...",
+    checkStateOk: "OK",
+    checkStateProblem: "Problem",
+    checkStateUnknown: "Not known",
+    checkStateNote: "Info",
+
+    // Logs of the head unit
+    unitLogsTitle: "Something wrong? Save the logs",
+    unitLogsHint:
+      "The app saves the logs of the head unit as a zip file on this computer. It sends them to nobody and changes nothing on the head unit. It removes the personal data that it knows (VIN, phone names, numbers, addresses, passwords). Still look through the zip file before you share it.",
+    unitLogsHintEvo:
+      "Android Auto has no logs here while \"Save logs to USB\" or \"Disable logging\" is ticked.",
+    unitLogsHintEntrynav2: "Android Auto keeps logs only while \"Keep logs\" is ticked in its menu.",
+    unitLogsBtn: "Save Head Unit Logs",
+    unitLogsSaving: "Reading the logs...",
+    unitLogsLook: "Look through the zip file before you share it.",
+    unitLogsMissing: "Not in the zip file:",
+
     // USB Picker
     usbTitle: "USB Drive Selection",
     usbRefreshBtn: "Refresh USB Drives",
@@ -510,7 +590,9 @@ const translations = {
     cicCertAaNote:
       "For AAPlugin, bundled third-party certificates are never copied. You must select your own certificate and key files to install.",
     cicCertCpNote:
-      "For CPPlugin (Apple CarPlay), you must provide your own MFi certificate and private key files.",
+      "For CPPlugin (Apple CarPlay), you must provide your own MFi certificate and private key files. If CarPlay is already installed in this car, choose the update in step 3: then no files are needed.",
+    cicUpdateNote:
+      "An update needs no files. The certificate files and your settings in the car (steering side, name, buttons) stay as they are. Choose this only if CarPlay is already installed in this car.",
     certPathLabel: "Certificate File",
     keyPathLabel: "Private Key File",
     browseBtn: "Browse...",
@@ -519,6 +601,7 @@ const translations = {
     cicStep3Title: "3. Prepare USB Stick",
     cicModeLabel: "Operation Mode",
     cicModeInstall: "Prepare Install USB",
+    cicModeUpdate: "Prepare Update USB (CarPlay is already installed)",
     cicModeUninstall: "Prepare Uninstall USB",
     prepareCicUsbBtn: "Prepare CIC USB Stick",
     cicStep4Title: "4. Read Logs After Returning From Car",
@@ -557,7 +640,8 @@ const translations = {
 
     // Logs View
     logsTitle: "Session Logs",
-    logsDesc: "All network, USB, SSH, and package verification logs for this session.",
+    logsDesc:
+      "All network, USB, SSH, and package verification logs for this session. Saving removes the personal data that the app knows. Still look through the file before you share it.",
     logsFilterAll: "All",
     logsSearchPlaceholder: "Search logs...",
     logsClearBtn: "Clear",
@@ -587,11 +671,12 @@ const translations = {
     updaterInstalling: "Downloading and installing update...",
     updaterRelaunchBtn: "Restart Application",
     updaterReadyRelaunch: "Update installed. Restart the application to apply changes.",
+    updaterRelaunchFailed: "The app could not restart. Close it and open it again.",
     updaterUnavailable: "Could not check for updates (you may be offline or running an unsigned dev build).",
 
     creditsTitle: "Third-Party Credits & Notices",
     creditsIntro:
-      "This utility builds upon the work of the open-source projects and community contributors below. Each package remains subject to its upstream license and is downloaded directly from its repository.",
+      "This utility builds upon the work of the projects and community contributors below. Each package remains subject to its own license and is downloaded directly from its repository.",
     disclaimerText:
       "This is an independent open-source tool and is not affiliated with, endorsed by, or sponsored by BMW AG, MINI, or Apple Inc.",
   },
