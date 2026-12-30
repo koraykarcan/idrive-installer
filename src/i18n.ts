@@ -298,9 +298,12 @@ const translations = {
     launchBavarianBtn: "Bavarian SSH Client'ı Başlat",
     launching: "Başlatılıyor...",
 
-    sshEvoOptBTitle: "Seçenek B: NBT-Evo SSH Unlocker — Xayanix (Kalıcı + Geri Alınabilir)",
+    sshEvoOptBTitle: "Seçenek B: NBT-Evo SSH Unlocker — Xayanix (Kalıcı, riskli)",
     sshEvoOptBDesc:
-      "Kalıcı SSH erişimi açar veya geri alır. Güvenlik nedeniyle yalnızca 007.xxx SVK sürümlerinde (iDrive 5/6) çalışacak şekilde kısıtlıdır; iDrive 4'te çalışmaz. İşi bitince penceresini kapatın: açık kaldıkça kurulum ve kaldırma başlatılmaz.",
+      "Üniteye yazarak SSH'yi kalıcı açar veya yeniden kapatır. Bazı araç sahiplerinde yarım kalan bir denemeden sonra ekran karardı ve ses kesildi, 007.xxx yazılımlı ünitelerde de. Program bu aracı yalnızca 007.xxx yazılımda (iDrive 5/6) açar, ama bu bir güvence değildir. iDrive 4'te kullanılamaz. Önce Test düğmesine basın ve yalnızca Test ünitenin durumunu normal bulursa devam edin. İşi bitince penceresini kapatın: açık kaldıkça kurulum ve kaldırma başlatılmaz.",
+    sshEvoOptBBlackTitle: "Bu araçtan sonra ekran karardıysa veya ses yoksa",
+    sshEvoOptBBlackBody:
+      "Unlock SSH veya Restore factory düğmesine yeniden basmayın, ikisi de üniteye yazar. Aküyü şarj cihazına, ENET kablosunu bilgisayara bağlı tutun. Araçta Detect, sonra Test düğmesine basın. Test etkin 026300 hatası veya energy=03 gösterirse Exit transport mode düğmesine basıp EXIT yazın. Ünite yeniden başlayabilir. Aracın geliştiricisi bu düğmeyi henüz gerçek bir ünitede doğrulamadı. Düğme işe yaramazsa durun ve BMW ISTA ile \"Delete transport mode\" işlemini yaptırın.",
     gatewayIpLabel: "Ağ Geçidi (Gateway) IP Adresi (İsteğe bağlı)",
     gatewayIpPlaceholder: "Boş bırakılırsa otomatik bulunur (örn. 169.254.199.99)",
     launchXayanixBtn: "Xayanix EVO SSH Unlocker'ı Başlat",
@@ -640,9 +643,12 @@ const translations = {
     launchBavarianBtn: "Launch Bavarian SSH Client",
     launching: "Launching...",
 
-    sshEvoOptBTitle: "Option B: NBT-Evo SSH Unlocker — Xayanix (Permanent + Revert)",
+    sshEvoOptBTitle: "Option B: NBT-Evo SSH Unlocker — Xayanix (Permanent, with a risk)",
     sshEvoOptBDesc:
-      "Permanently unlocks or reverts SSH access. Strictly gated to 007.xxx SVK firmware versions (iDrive 5/6) for safety; it does not work on iDrive 4. Close its window when it has finished: no installation or removal starts while it is open.",
+      "Writes to the head unit to open SSH permanently or to close it again. Some owners had a black screen and no sound after a failed attempt, also on 007.xxx software. The app opens this tool only on 007.xxx software (iDrive 5/6), but that is no guarantee. It cannot be used on iDrive 4. Press Test first and go on only if Test finds the head unit in its normal state. Close its window when it has finished: no installation or removal starts while it is open.",
+    sshEvoOptBBlackTitle: "If the screen is black or there is no sound after using this tool",
+    sshEvoOptBBlackBody:
+      "Do not press Unlock SSH or Restore factory again: both write to the head unit. Keep the battery on a charger and the ENET cable connected. In the tool press Detect, then Test. If Test shows an active fault 026300 or energy=03, press Exit transport mode and type EXIT. The head unit may restart. The tool's developer has not confirmed this button on a real unit yet. If it does not help, stop and have \"Delete transport mode\" done with BMW ISTA.",
     gatewayIpLabel: "Gateway IP Address (Optional)",
     gatewayIpPlaceholder: "Leave empty for auto-discovery (e.g. 169.254.199.99)",
     launchXayanixBtn: "Launch Xayanix EVO SSH Unlocker",

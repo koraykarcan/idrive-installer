@@ -222,6 +222,10 @@ export function renderSshOpenView(
     [
       el("div", { className: "list-row-title", text: t("sshEvoOptBTitle") }),
       el("div", { className: "field-hint", text: t("sshEvoOptBDesc") }),
+      el("div", { className: "banner banner-warn" }, [
+        el("div", { className: "banner-title", text: t("sshEvoOptBBlackTitle") }),
+        el("div", { text: t("sshEvoOptBBlackBody") }),
+      ]),
     ]
   );
 

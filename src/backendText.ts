@@ -52,6 +52,7 @@ export const TURKISH: ReadonlyArray<[RegExp, string]> = [
   [/^Offline mode: package is not cached locally\.$/, "İnternet yok ve bu paket daha önce indirilmemiş."],
   [/^No HSFZ gateway found\..*$/s, "Araç ağ geçidi bulunamadı. Üniteyi elle yeniden başlatmak için güç düğmesini yaklaşık 30 saniye basılı tutun. Düğme işe yaramazsa arabayı kilitleyin, anahtarı 10 ile 30 dakika uzakta tutun, sonra kontağı açın."],
   [/^No BMW HSFZ gateway found on ENET\..*$/s, "ENET üzerinde araç bulunamadı. Kabloyu takıp kontağı açın veya ağ geçidi IP adresini elle girin. Hiçbir şey indirilmedi."],
+  [/^NBT-Evo SSH Unlocker started\. In its window press Detect, .*$/s, "NBT-Evo SSH Unlocker başlatıldı. Penceresinde Detect, sonra Test düğmesine basın. Yalnızca Test ünitenin durumunu normal bulursa devam edin. 007.xxx yazılım bir güvence değildir: bazı araç sahiplerinde ekran karardı. Böyle olursa yeniden Unlock veya Restore yapmayın: önce Test, sonra Exit transport mode düğmesine basın."],
   [/^BRICK PREVENTION REFUSAL: (.*)$/s, "Üniteyi bozmamak için durduruldu: $1"],
   [/^This release does not protect this head unit against a restart loop\. Choose (\S+) or newer\..*$/s, "Bu sürüm, üniteniz sürekli yeniden başlarsa onu koruyamaz. $1 veya daha yenisini seçin. Hiçbir şey kurulmadı."],
   [/^The chosen release is older than the installed one.*$/s, "Seçilen sürüm kurulu olandan eski ve geride dosya bırakır. Kurulu sürümü veya daha yenisini seçin. Hiçbir şey değiştirilmedi."],
