@@ -386,8 +386,8 @@ export const GUIDES: Record<UnitFamily, UnitGuide> = {
       {
         problem: ["iDrive düzgün açılmıyor", "iDrive does not start properly"],
         answer: [
-          "Telefonu çıkarın. FAT32 bir USB belleğe disable_aacp.txt adında boş bir dosya koyup araca takın ve üniteyi yeniden başlatın. Bellek takılıyken paket çalışmaz. Bu sırada kodlama veya yazılım yüklemesi yapmayın.",
-          "Unplug the phone. Put an empty file named disable_aacp.txt on a FAT32 stick, plug it into the car and restart the head unit. The package stays off while the stick is in. Do not code or flash the car meanwhile.",
+          "Telefonu çıkarın. NBT sayfasının sonundaki \"{offStickOpenBtn}\" ile acil durum USB belleği hazırlayın (içinde disable_aacp.txt adında boş bir dosya olan FAT32 bellek). Belleği araca takıp üniteyi yeniden başlatın. Bellek takılıyken paket çalışmaz. Bu sırada kodlama veya yazılım yüklemesi yapmayın.",
+          "Unplug the phone. Make an emergency USB stick with \"{offStickOpenBtn}\" at the end of the NBT page (a FAT32 stick with an empty file named disable_aacp.txt). Plug it into the car and restart the head unit. The package stays off while the stick is in. Do not code or flash the car meanwhile.",
         ],
       },
       PROBLEM_CONNECTION_LOST_NBT,

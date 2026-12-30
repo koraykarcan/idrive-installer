@@ -2,7 +2,7 @@ use crate::core::archive::{extract_archive_from_path, ArchiveEntry};
 use crate::core::http::sha256_hex;
 use crate::core::logger::Logger;
 use crate::core::ssh::{posix_cksum, SshAuth, SshSession};
-use crate::core::usb::write_verified_file;
+use crate::core::usb::{write_verified_file, UsbDrive};
 use crate::releases::catalog::UnitFamily;
 use crate::units::own_work::{Changing, Operation};
 use crate::units::{
@@ -11,6 +11,7 @@ use crate::units::{
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
+use std::io::ErrorKind;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -35,6 +36,8 @@ pub(super) const SLOT_MARK: &str = "unproven";
 const SLOT_PROVEN: &str = "proven";
 pub(super) const MARGIN_KB: u64 = 30 * 1024;
 const MAX_USB_BIN_BYTES: usize = 64 * 1024 * 1024;
+/// The packages are not loaded while a USB stick with this file is in the head unit.
+const OFF_STICK_FILE: &str = "disable_aacp.txt";
 
 #[derive(Debug, Clone)]
 struct ManifestFile {
@@ -1472,6 +1475,51 @@ fn write_and_verify_usb_file(
     })
 }
 
+/// Makes the stick for a head unit that keeps restarting. Adds one empty file and touches nothing else on it.
+/// After `off_stick` in src/sshopen.rs of kdrcoding/bmw-headunit-carplay (GPL-3.0-only).
+pub fn write_nbt_off_stick(drive: &UsbDrive, logger: &Logger) -> Result<OperationResult, String> {
+    let mount = &drive.mount_point;
+    if !drive.is_fat32 {
+        return Err(format!(
+            "USB drive {mount} is not FAT32 ({}). The head unit reads only FAT32. Nothing was written.",
+            drive.filesystem
+        ));
+    }
+    let file = Path::new(mount).join(OFF_STICK_FILE);
+    match fs::symlink_metadata(&file) {
+        Ok(meta) if meta.is_file() => {}
+        Ok(_) => return Err(format!("{} is a link or a folder and not a file. Nothing was written.", file.display())),
+        Err(e) if e.kind() == ErrorKind::NotFound => {
+            // Never opens what is there already, a link included.
+            fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&file)
+                .and_then(|new| new.sync_all())
+                .map_err(|e| format!("Cannot write {}: {e}", file.display()))?;
+            if fs::read(&file).ok().as_deref() != Some(&[]) {
+                return Err(format!("{} could not be read back. Try another USB stick.", file.display()));
+            }
+        }
+        Err(e) => return Err(format!("Cannot read {}: {e}. Nothing was written.", file.display())),
+    }
+
+    logger.success(LOG_SRC, format!("Emergency USB stick ready: {}", file.display()));
+    Ok(OperationResult {
+        success: true,
+        message: format!("Emergency USB stick ready: the file {OFF_STICK_FILE} is on {mount}. Nothing else on the stick was changed."),
+        verified: true,
+        requires_reboot: false,
+        host_key_fingerprint: None,
+        details: vec![
+            "1. Eject the stick safely. Unplug the phone in the car and plug the stick into the USB port of the head unit.".into(),
+            "2. Restart the head unit. The restart button on this page needs only the ENET cable, no SSH. Or hold the power button of the head unit for about 30 seconds.".into(),
+            "3. CarPlay / Android Auto stays off while the stick is in. Now remove the package or install it again. Do not code or flash the car while the head unit keeps restarting.".into(),
+            "4. Take the stick out and restart the head unit again. If the package is still installed, it starts again.".into(),
+        ],
+    })
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -1839,6 +1887,54 @@ pub(crate) mod tests {
         fs::write(&py_zip, make_zip(&[("installer.py", b"print('hi')\n")])).unwrap();
         let err = prepare_nbt_valinet_usb(&py_zip, &usb, &logger).unwrap_err();
         assert!(err.contains("Python"));
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn the_emergency_stick_gets_one_empty_file_and_keeps_the_rest() {
+        let base = std::env::temp_dir().join(format!("nbt-off-stick-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let usb = base.join("usb");
+        fs::create_dir_all(&usb).unwrap();
+        fs::write(usb.join("UPD12345.BIN"), b"update").unwrap();
+        fs::write(base.join("elsewhere"), b"mine").unwrap();
+        let logger = Logger::new(base.join("logs"));
+        let file = usb.join(OFF_STICK_FILE);
+        let write = |is_fat32: bool| {
+            let mount_point = usb.display().to_string();
+            let filesystem = if is_fat32 { "FAT32" } else { "exFAT" }.to_string();
+            let drive = UsbDrive { id: "x".into(), label: "x".into(), mount_point, filesystem, size_bytes: 1, is_fat32 };
+            write_nbt_off_stick(&drive, &logger)
+        };
+        let names = || fs::read_dir(&usb).unwrap().flatten().map(|e| e.file_name()).collect::<BTreeSet<_>>();
+
+        assert!(write(false).unwrap_err().contains("is not FAT32 (exFAT)"));
+        assert_eq!(names(), BTreeSet::from(["UPD12345.BIN".into()]));
+
+        assert!(write(true).unwrap().verified);
+        assert_eq!(fs::read(&file).unwrap(), b"");
+        assert_eq!(names(), BTreeSet::from(["UPD12345.BIN".into(), OFF_STICK_FILE.into()]));
+        assert_eq!(fs::read(usb.join("UPD12345.BIN")).unwrap(), b"update");
+
+        // The file is there already, with a note of its owner in it.
+        fs::write(&file, b"note").unwrap();
+        assert!(write(true).unwrap().success);
+        assert_eq!(fs::read(&file).unwrap(), b"note");
+
+        fs::remove_file(&file).unwrap();
+        fs::create_dir(&file).unwrap();
+        assert!(write(true).unwrap_err().contains("is a link or a folder"));
+        fs::remove_dir(&file).unwrap();
+
+        #[cfg(unix)]
+        for target in [base.join("elsewhere"), base.join("nothing")] {
+            std::os::unix::fs::symlink(&target, &file).unwrap();
+            assert!(write(true).unwrap_err().contains("is a link or a folder"));
+            fs::remove_file(&file).unwrap();
+        }
+        assert_eq!(fs::read(base.join("elsewhere")).unwrap(), b"mine");
+        assert!(!base.join("nothing").exists());
 
         let _ = fs::remove_dir_all(&base);
     }

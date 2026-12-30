@@ -21,6 +21,7 @@ import {
 import { backendText } from "../backendText";
 import { renderOperationBanner, renderSafetyBanner } from "../components/banners";
 import { renderCheckCard } from "../components/checkCard";
+import { renderOffStickCard } from "../components/offStickCard";
 import {
   createReleasePickerState,
   loadReleasesForState,
@@ -71,7 +72,7 @@ export interface UnitViewState extends ReleasePickerState, UsbPickerState {
 
   // Step 4: Actions
   riskAccepted: boolean;
-  busyAction: "install" | "uninstall" | "reboot" | "usb" | "check" | "logs" | null;
+  busyAction: "install" | "uninstall" | "reboot" | "usb" | "check" | "logs" | "off_stick" | null;
   opResult: OperationResult | null;
   opError: string | null;
 
@@ -79,6 +80,11 @@ export interface UnitViewState extends ReleasePickerState, UsbPickerState {
   checkReport: NbtCheckReport | null;
   savedLogs: SavedUnitLogs | null;
   checkError: string | null;
+
+  // Emergency USB stick (NBT)
+  offStickOpen: boolean;
+  offStickResult: OperationResult | null;
+  offStickError: string | null;
 }
 
 /** Fills a unit page with a connection that was already made and identified elsewhere. */
@@ -158,6 +164,10 @@ export function createUnitViewState(
     checkReport: null,
     savedLogs: null,
     checkError: null,
+
+    offStickOpen: false,
+    offStickResult: null,
+    offStickError: null,
   };
 }
 
@@ -1015,5 +1025,6 @@ export function renderUnitView(
       rerender,
     })
   );
+  if (state.unit === "nbt") root.appendChild(renderOffStickCard(state, rerender));
   container.appendChild(root);
 }

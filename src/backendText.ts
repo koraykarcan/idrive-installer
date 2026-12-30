@@ -279,6 +279,17 @@ export const TURKISH: ReadonlyArray<[RegExp, string]> = [
   [/^Note: CICVER dump folder detected.*$/s, "Not: Bellekte CICVER klasörü var. fs0.img dosyasını kimseyle paylaşmayın, aracınıza özel bilgiler içerir."],
   [/^NBT package (.+?) uploaded and verified\. Reboot the head unit: .*$/s, "NBT paketi $1 yüklendi ve doğrulandı. Üniteyi yeniden başlatın: paket bir sonraki açılışta kurulur. Güncellemeden sonra telefonu takın, BACK düğmesini basılı tutun ve OPTION > Settings > Connections altında telefonu bir kez işaretleyin."],
   [/^Wrote and verified (\S+) on (.+?)\. Eject safely, .*$/s, "$1 dosyası $2 belleğine yazıldı ve doğrulandı. Belleği güvenle çıkarıp NBT'nin USB girişine takın, iDrive > Ayarlar > Yazılım güncelleme'yi açın (sonunda hata çıkması normaldir). Kontak açıkken belleği 10 dakika takılı bırakın, sonra bellek takılıyken üniteyi yeniden başlatın: SSH 31 numaralı portta açılır. Bir araç sahibinde 30 dakika gerekti, bazı NBT yazılımları ise belleği kabul etmiyor."],
+  // Emergency USB stick (units/nbt.rs)
+  [/^Emergency USB stick ready: the file (\S+) is on (.+)\. Nothing else on the stick was changed\.$/s, "Acil durum USB belleği hazır: $1 dosyası $2 belleğinde. Bellekteki başka hiçbir şey değiştirilmedi."],
+  [/^1\. Eject the stick safely\..*$/s, "1. Belleği güvenle çıkarın. Arabada telefonu çıkarıp belleği ünitenin USB girişine takın."],
+  [/^2\. Restart the head unit\. The restart button .*$/s, "2. Üniteyi yeniden başlatın. Bu sayfadaki yeniden başlatma düğmesi yalnızca ENET kablosu ister, SSH gerekmez. Ya da ünitenin güç düğmesini yaklaşık 30 saniye basılı tutun."],
+  [/^3\. CarPlay \/ Android Auto stays off while the stick is in\..*$/s, "3. Bellek takılıyken CarPlay / Android Auto kapalı kalır. Şimdi paketi kaldırın veya yeniden kurun. Ünite sürekli yeniden başlarken kodlama veya yazılım yüklemesi yapmayın."],
+  [/^4\. Take the stick out and restart the head unit again\..*$/s, "4. Belleği çıkarıp üniteyi yeniden başlatın. Paket hâlâ kuruluysa yeniden çalışır."],
+  [/^USB drive (.+) is not FAT32 \((.*)\)\. .*$/s, "$1 belleği FAT32 değil ($2). Ünite yalnızca FAT32 okur. Hiçbir şey yazılmadı."],
+  [/^(.+) is a link or a folder and not a file\. Nothing was written\.$/s, "$1 bir dosya değil, bir kısayol veya klasör. Hiçbir şey yazılmadı."],
+  [/^Cannot read (.+?): (.*)\. Nothing was written\.$/s, "$1 okunamadı: $2. Hiçbir şey yazılmadı."],
+  [/^Cannot write (.+?): (.*)$/s, "$1 yazılamadı: $2"],
+  [/^(.+) could not be read back\. Try another USB stick\.$/s, "$1 geri okunamadı. Başka bir USB bellek deneyin."],
   // The update of this app (commands.rs, releases/mod.rs). After "failed: " stands a text of the updater plugin.
   [/^Check for updates first\.$/, "Önce güncellemeleri denetleyin."],
   [/^Invalid update address (.+?): (.*)$/s, "Güncelleme adresi geçersiz ($1): $2"],
