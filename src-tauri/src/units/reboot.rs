@@ -44,6 +44,7 @@ impl SshRestart {
 
 pub const CIC_HAS_NO_SSH: &str = "CIC HIGH has no SSH.";
 const NO_ANSWER: &str = "The head unit did not answer over SSH before the restart.";
+const UPDATE_RUNS: &str = "Not restarted: a software update of the car is running. Let it finish, and do not switch the head unit off meanwhile.";
 const JOB_RUNS: &str = "Not restarted: the head unit is still installing or removing a package. Wait a few minutes, then try again.";
 
 /// The unit is there, but gave no answer that can be used. An EntryNav2 may be busy with a job, which any
@@ -124,8 +125,8 @@ async fn restart(session: &SshSession, unit: UnitFamily, pause: Duration, taken:
         return SshRestart::Failed(NO_ANSWER.into());
     }
     *taken = true;
-    // The script on an iDrive 4 unit first stops its programs, which can take minutes.
-    let timeout = Duration::from_secs(if unit == UnitFamily::NbtevoId4 { 330 } else { 60 });
+    // The script on an iDrive 4 unit first stops its programs, which can take minutes, and may have to do it twice.
+    let timeout = Duration::from_secs(if unit == UnitFamily::NbtevoId4 { 540 } else { 60 });
     let reply = session
         .exec(&command, timeout)
         .await
@@ -146,14 +147,20 @@ async fn restart(session: &SshSession, unit: UnitFamily, pause: Duration, taken:
 
 /// Why the script on an iDrive 4 unit did not restart it. It refuses during a software update of the car, and
 /// while the hotspot has other settings than the car's own. Then the gateway must not reset the unit either.
+/// So this is the answer to everything but the few replies that show that nothing speaks against a reset.
 fn id4_refusal(reply: &Result<(i32, String), String>) -> Option<SshRestart> {
     let reason = match reply {
         Err(e) if e.starts_with(COMMAND_REFUSED) => return None,
         Err(e) => e.as_str(),
-        Ok((_, out)) => out.lines().map(str::trim).find(|l| l.contains("no reboot") && !l.contains("not found"))?,
+        Ok((_, out)) if [NO_TOOL, nbtevo_id4::RESTART_ASKED, "OnOffDSICommander not found"].iter().any(|ok| out.contains(ok)) => {
+            return None;
+        }
+        Ok((_, out)) if out.contains(nbtevo_id4::UPDATE_RUNS) => return Some(SshRestart::Refused(UPDATE_RUNS.into())),
+        Ok((_, out)) => out.lines().map(str::trim).rfind(|l| !l.is_empty()).unwrap_or("no reason given"),
     };
     Some(SshRestart::Refused(format!(
-        "Not restarted: the package on the head unit did not allow it ({reason}). Wait a few minutes, then try again."
+        "Not restarted: the package on the head unit did not allow it ({reason}). Wait a few minutes, then try again. \
+         If it says the same again, hold the head unit power button for about 30 seconds."
     )))
 }
 
@@ -299,8 +306,14 @@ mod tests {
     /// The gateway resets a unit after `Failed`, but not after `Refused`.
     #[test]
     fn the_script_on_an_idrive_4_unit_can_refuse_the_restart() {
-        let refusals: [fn() -> Vec<Step>; 4] = [
-            || done(1, "a software update is running: no reboot\n"),
+        let update = run(UnitFamily::NbtevoId4, ID4_PROBE, || done(1, "a software update is running: no reboot\n"), 0).0;
+        assert_eq!(update, SshRestart::Refused(UPDATE_RUNS.into()));
+        let refusals: [fn() -> Vec<Step>; 7] = [
+            // It waited for another start or stop.
+            || done(1, "another start or stop has not ended after 150 s\n"),
+            || done(1, "Killed\n"),
+            || done(1, ""),
+            || done(0, ""),
             || done(1, "stopped\nstop failed: no reboot\n"),
             || done(1, "the car's hotspot settings are not back: no reboot\n"),
             // It may still be stopping its programs.
@@ -310,17 +323,16 @@ mod tests {
             let (result, _) = run(UnitFamily::NbtevoId4, ID4_PROBE, reply, 0);
             assert!(matches!(&result, SshRestart::Refused(e) if e.starts_with("Not restarted: the package")), "{result:?}");
         }
-        let failures: [fn() -> Vec<Step>; 5] = [
+        let failures: [fn() -> Vec<Step>; 4] = [
             || done(1, "OnOffDSICommander not found: no reboot\n"),
             || done(0, NO_TOOL),
-            || done(1, ""),
             || done(0, "reboot: /opt/car/bin/OnOffDSICommander ecureset\nIDI_STILL_UP\n"),
             || vec![Step::Refuse],
         ];
         for (n, reply) in failures.into_iter().enumerate() {
             let (result, _, taken) = run_and_mark(UnitFamily::NbtevoId4, ID4_PROBE, reply, 0);
-            // Number 3 took the restart and may still go down.
-            assert!(matches!(result, SshRestart::Failed(_)) && taken == (n == 3), "{n}: {result:?}");
+            // Number 2 took the restart and may still go down.
+            assert!(matches!(result, SshRestart::Failed(_)) && taken == (n == 2), "{n}: {result:?}");
         }
     }
 

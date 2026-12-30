@@ -44,7 +44,7 @@ const cases = [
     "Proje bu ünite yazılımını henüz listelemedi: NBTevo_Z99999X.",
   ],
   [
-    "The data disk of the head unit (/fs/sda1) is full: 1000 KB are free, 2025 KB are needed. Nothing was changed. Trips that the navigation has recorded can fill it. Ask on the project's page before you delete anything there.",
+    "The data disk of the head unit (/fs/sda1) is full: 1000 KB are free, 2025 KB are needed. Nothing was changed. Trips that the navigation has recorded can fill it. Read \"A full disk\" in INSTALL.md on the project's page before you delete anything there.",
     "Ünitenin veri diski (/fs/sda1) dolu: 1000 KB boş, 2025 KB gerekli.",
   ],
   [
@@ -56,9 +56,17 @@ const cases = [
     "iDrive 4 için Apple CarPlay ve Android Auto kuruldu (1.7.4 beta).",
   ],
   [
-    "Not restarted: the package on the head unit did not allow it (a software update is running: no reboot). Wait a few minutes, then try again.",
-    "Yeniden başlatılmadı: ünitedeki paket izin vermedi (a software update is running: no reboot).",
+    "Not restarted: the package on the head unit did not allow it (stop failed: no reboot). Wait a few minutes, then try again. If it says the same again, hold the head unit power button for about 30 seconds.",
+    "Yeniden başlatılmadı: ünitedeki paket izin vermedi (stop failed: no reboot).",
   ],
+  [
+    "This app lost contact with the head unit while changing it (The installation is not complete (exit 1). Do not restart the head unit. Install again.). The last step may still be running there: keep the ignition on for 5 minutes, then check the unit and try again.",
+    "Kurulum tamamlanmadı, çünkü ünitede değişiklik yapılırken bağlantı koptu (exit 1). Üniteyi yeniden başlatmayın.",
+  ],
+  ["Not restarted: a software update of the car is running. Let it finish, and do not switch the head unit off meanwhile.", "Yeniden başlatılmadı: araçta yazılım güncellemesi sürüyor."],
+  ["Payload damaged: the iDrive 4 package has an empty NbtAad4/NbtAad4.xml. Nothing was sent to the car.", "iDrive 4 paketi bozuk (has an empty NbtAad4/NbtAad4.xml)."],
+  ["The iDrive 4 software of this NBT EVO was not found. If the head unit was only just switched on, wait 2 minutes and check again. Nothing was written.", "Bu NBT EVO'nun iDrive 4 yazılımı bulunamadı."],
+  ["The data folder of iDrive 4 is not there. If the head unit was only just switched on, wait 2 minutes and try again. Nothing was changed.", "iDrive 4'ün veri klasörü bulunamadı."],
   ["No license stated", "Lisans belirtilmemiş"],
   ["Freeware, non-commercial", "Ücretsiz, ticari olmayan kullanım için"],
   ["GPL-3.0-or-later, parts PolyForm Noncommercial 1.0.0", "GPL-3.0-or-later, bazı bölümleri PolyForm Noncommercial 1.0.0"],

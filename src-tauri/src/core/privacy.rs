@@ -807,7 +807,7 @@ fn is_hex(text: &str) -> bool {
 const SERVICES: [&str; 2] = ["-0000-1000-8000-00805f9b34fb", "-deca-fade-deca-deafdecacafe"];
 
 /// Things that belong to somebody: "Bob's iPhone".
-const OWNED: &str = "iPhone|iPad|iPod|Galaxy|Pixel|phone|Handy|telefon|Samsung|Xiaomi|Redmi|Huawei|OnePlus|MacBook|AirPods|BMW|MINI";
+const OWNED: &str = "iPhone|iPad|iPod|Galaxy|Pixel|phone|Handy|telefon|Samsung|Xiaomi|Redmi|Huawei|OnePlus|MacBook|AirPods|BMW|MINI|Rolls-Royce";
 /// The names of secrets in a sentence: "passphrase from /x/wfd: 'home1234'", "the link key is ...".
 const SECRET_NAME: &str = concat!(
     "passw(?:or[dt]|d)|passphrase|kennwort|passkey|passcode|(?:^|[^a-z0-9])(?:pass|pwd|psk|pin|secret|token|credentials?",
@@ -868,7 +868,7 @@ static RULES: LazyLock<Vec<Step>> = LazyLock::new(|| {
             has_digit(&c[3]).then(|| format!("{}{}<VIN removed>", &c[1], &c[2]))
         })),
         // The car's own name ends in the last five of its VIN.
-        words(when(r"(?i)((?:BMW|MINI)[ _-]?)([a-hj-npr-z0-9]{5})", |c| {
+        words(when(r"(?i)((?:BMW|MINI|Rolls-Royce)[ _-]?)([a-hj-npr-z0-9]{5})", |c| {
             (c[2].bytes().filter(u8::is_ascii_digit).count() >= 3).then(|| format!("{}xxxxx", &c[1]))
         })),
         // Serial numbers without `=` or `:`.
@@ -1467,6 +1467,7 @@ mod tests {
             ("part WTEST000000012345 ok", "12345"),
             ("bluetooth: BMW 54321 visible", "54321"),
             ("DIRECT-xy-BMW 54321", "54321"),
+            ("hotspot 'Rolls-Royce AB123' is on", "AB123"),
             // Device addresses
             ("joined mac=12:34:56:ab:cd:ef.", "ab:cd"),
             ("wireless: iPhone 12-34-56-AB-CD-EF over Bluetooth", "AB-CD"),

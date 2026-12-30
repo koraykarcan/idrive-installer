@@ -58,7 +58,7 @@ const translations = {
     identifyOpenPage: "{unit} sayfasını aç",
     identifyMapHint:
       "Kurulumdan önce uygulama üniteye bağlanıp bunu bir kez daha doğrular; uyuşmazsa hiçbir şey yazmaz.",
-    identifyEvoHint: "NBT EVO'nun iki sayfası var: biri iDrive 5 ve 6, diğeri iDrive 4 için. iDrive 4, 2014-2015 yapımı bazı araçlarda bulunur ve paketi ayrıdır. Emin değilseniz ENET kablosuyla kontrol edin, uyumsuzsa program kurulumu durdurur.",
+    identifyEvoHint: "NBT EVO'nun iki sayfası var: biri iDrive 5 ve 6, diğeri iDrive 4 için. iDrive 4 çoğunlukla 2015-2016 yapımı araçlarda bulunur ve paketi ayrıdır. Emin değilseniz ENET kablosuyla kontrol edin, uyumsuzsa program kurulumu durdurur.",
     identifyCicHint:
       "CIC HIGH kurulumu USB bellekle yapılır. Araçtaki kurulum dosyası yazılım sürümünüzü ayrıca denetler.",
     identifyUnsupportedTitle: "Bu ünite desteklenmiyor",
@@ -402,7 +402,7 @@ const translations = {
     identifyOpenPage: "Open the {unit} page",
     identifyMapHint:
       "Before installing, the app connects to the unit and checks this again. If it doesn't match, nothing is written.",
-    identifyEvoHint: "NBT EVO has two pages: one for iDrive 5 and 6, and one for iDrive 4, which is found in some 2014-2015 cars and has a package of its own. If you are not sure, check with the ENET cable; the app stops if it does not fit.",
+    identifyEvoHint: "NBT EVO has two pages: one for iDrive 5 and 6, and one for iDrive 4, which is mostly found in cars from 2015 and 2016 and has a package of its own. If you are not sure, check with the ENET cable; the app stops if it does not fit.",
     identifyCicHint:
       "CIC HIGH is installed from a USB stick. The installer in the car also checks your software version.",
     identifyUnsupportedTitle: "This head unit is not supported",

@@ -99,11 +99,11 @@ fn nbt_kept_log(name: &str) -> bool {
         || ["states.txt", "nbt-aa-boot.log", "nbt-aa-plugin.log", "cluster-tail.log"].contains(&name)
 }
 
-/// `-ap` in a name stands for files with the settings of the hotspot.
+/// `-ap.` in a name stands for files with the settings of the hotspot.
 fn id4_log(name: &str) -> bool {
     let log = name.strip_suffix(".a").or(name.strip_suffix(".b")).unwrap_or(name);
     name == "nbt-aad-state"
-        || (name.starts_with("nbt-") && !name.contains("-ap") && (log.ends_with(".log") || name.ends_with(".state")))
+        || (name.starts_with("nbt-") && !name.contains("-ap.") && (log.ends_with(".log") || name.ends_with(".state")))
 }
 
 /// The report of the watchdog: the time each program used before a freeze.
@@ -302,7 +302,7 @@ impl Reader<'_> {
 
     async fn read_folder(&mut self, dir: &str, known: fn(&str) -> bool) {
         // The folders of the system can be links. The list has its own line, because `for` hides how `ls` ended.
-        let own = [RT_DIR, NATIVE_DIR].iter().any(|package| dir.starts_with(package));
+        let own = [RT_DIR, NATIVE_DIR].iter().any(|package| dir.starts_with(package)) || dir.contains(nbtevo_id4::PLUGINS);
         let link = if own { format!("test -h '{dir}' && exit {IS_LINK}; ") } else { String::new() };
         let command = format!(
             "{link}test -d '{dir}' || exit {NOT_THERE}; cd '{dir}' || exit 1; L=`ls -t` || exit 1; \
@@ -552,7 +552,7 @@ mod tests {
 
     #[test]
     fn the_logs_of_idrive_4_come_without_the_files_of_the_hotspot() {
-        for log in ["nbt-aad-id4.log", "nbt-carplay.log.a", "nbt-wifi.log.b", "nbt-x.state", "nbt-aad-state"] {
+        for log in ["nbt-aad-id4.log", "nbt-carplay.log.a", "nbt-wifi.log.b", "nbt-x.state", "nbt-aad-state", "nbt-aad4-app.log", "nbt-cp4-app.log.a"] {
             assert!(id4_log(log), "{log}");
         }
         for other in ["nbt-aad-id4-ap.log", "nbt-aad-id4-ap.conf", "nbt-aad-id4-cp.cfg", "ap.bak", "ap.key", "stick.cfg", "other.log", "nbt-x.log.c"] {

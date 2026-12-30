@@ -35,6 +35,8 @@ const VERSION: &str = "NbtAad4/VERSION";
 const SCRIPT: &str = "NbtAad4/aa.sh";
 /// The car's own hotspot settings, there as long as they are not back.
 const HOTSPOT_COPY: &str = "NbtAad4/ap.bak";
+/// The project's installer leaves this when the user does not want the files in `WIFI`.
+const NO_WIFI: &str = "NbtAad4/no-wifi-files";
 
 /// Every file of a package, in the order in which they are switched over. iDrive looks for a `.manifest`, so
 /// those two come last.
@@ -109,13 +111,30 @@ pub(super) fn untried_software(name: Option<&str>) -> Option<String> {
 }
 
 /// The restart of the project. Its script first stops both programs and puts the car's hotspot settings back,
-/// then it asks BMW's own tool for a planned restart. It refuses while a software update runs.
+/// then it asks BMW's own tool for a planned restart. It refuses while a software update runs, which is asked
+/// here too, because without the script the gateway resets the unit.
+///
+/// After a power loss the hotspot settings can still be changed with no program running that puts them back.
+/// Then the script refuses every restart until its `restore` has run.
+///
+/// The planned restart saves the settings of the car first, so it gets a minute.
 pub(super) fn restart_command() -> String {
     format!(
-        "[ -e {OMAP}{PLUGINS}/{SCRIPT} ] || {{ echo IDI_NO_TOOL; exit 0; }}; \
-         on -f {OMAP} sh {PLUGINS}/{SCRIPT} reboot </dev/null 2>&1 || exit 1; sleep 20; echo IDI_STILL_UP"
+        "on -f {OMAP} pidin ar 2>/dev/null | grep -i '[s]wdl' >/dev/null && {{ echo '{UPDATE_RUNS}: no reboot'; exit 1; }}; \
+         F={OMAP}{PLUGINS}; [ -e $F/{SCRIPT} ] && [ -e $F/{AA_FOLDER}/{MARKER} ] && [ ! -h $F/{AA_FOLDER} ] || {{ echo IDI_NO_TOOL; exit 0; }}; \
+         R() {{ on -f {OMAP} sh {PLUGINS}/{SCRIPT} $1 </dev/null 2>&1; }}; \
+         O=`R reboot`; echo \"$O\"; \
+         case \"$O\" in *'stop failed'*|*'settings are not back'*) \
+         if [ -e $F/{HOTSPOT_COPY} ]; then R restore; [ -e $F/{HOTSPOT_COPY} ] || {{ O=`R reboot`; echo \"$O\"; }}; fi;; esac; \
+         case \"$O\" in *{RESTART_ASKED}*) ;; *) exit 1;; esac; \
+         N=0; while [ $N -lt 12 ]; do sleep 5; on -f {OMAP} sh -c true || exit 0; N=$((N+1)); done; echo IDI_STILL_UP"
     )
 }
+
+/// What the script says while a software update of the car runs.
+pub(super) const UPDATE_RUNS: &str = "a software update is running";
+/// The command of BMW's tool. The script names it when all its checks are passed.
+pub(super) const RESTART_ASKED: &str = "ecureset";
 
 #[derive(Debug)]
 struct PackageFile {
@@ -158,8 +177,8 @@ fn parse_package(entries: Vec<ArchiveEntry>) -> Result<Package, String> {
         // A file that is left out here would be missing in the car.
         let Some(known) = FILES.iter().find(|known| **known == name) else {
             return Err(format!(
-                "This release has a file that this app does not know ({name}). Choose release 1.7.1 or newer, update this app, \
-                 or use the project's own installer. Nothing was sent to the car."
+                "This release has a file that this app does not know ({name}). It is older than 1.7.1 or newer than this app. \
+                 Choose another release, update this app, or use the project's own installer. Nothing was sent to the car."
             ));
         };
         if found.iter().any(|f| f.name == *known) {
@@ -201,13 +220,18 @@ impl UnitState {
         let command = format!(
             "P={OMAP}{PLUGINS}; [ -d {OMAP}/fs/sda1/opt/hmi/data/ID4 ] && echo HAS_DATA; \
              [ -e {OMAP}/fs/sda0/lib/libdce.so.1 ] && echo HAS_DECODER; \
-             for F in {AA_FOLDER} {CARPLAY_FOLDER}; do \
-             [ -e $P/$F ] && echo THERE_$F; [ -e $P/$F/{MARKER} ] && echo OURS_$F; done; \
+             for D in $P $P/{AA_FOLDER} $P/{CARPLAY_FOLDER} $P/{AA_FOLDER}/wifi; do \
+             if [ -h $D ]; then echo HAS_LINK; elif [ -e $D ] && [ ! -d $D ]; then echo HAS_LINK; fi; done; \
+             for F in {AA_FOLDER} {CARPLAY_FOLDER}; do if [ -d $P/$F ]; then \
+             if [ -e $P/$F/{MARKER} ] && [ ! -h $P/$F/{MARKER} ]; then echo OURS_$F; \
+             elif L=`ls -A $P/$F` && [ -z \"$L\" ]; then echo EMPTY_$F; else echo FOREIGN_$F; fi; fi; done; \
              for F in {SCRIPT} {HOTSPOT_COPY} {}; do [ -e $P/$F ] && echo FILE_$F; done; \
+             for F in {}; do if [ -e $P/$F.new ] || [ -h $P/$F.new ]; then echo HAS_COPIES; fi; done; \
              on -f {OMAP} ls /dev/i2c/i2c_1/acp >/dev/null 2>&1 && echo HAS_APPLE_CHIP; \
              echo '---DF---'; on -f {OMAP} df -k 2>/dev/null; \
              echo '---SOFTWARE---'; cat {OMAP}{SOFTWARE} 2>/dev/null; echo; echo IDI_ANSWER_END",
-            WIFI[0]
+            WIFI[0],
+            FILES.join(" ")
         );
         let out = session.exec(&command, Duration::from_secs(30)).await.and_then(complete_answer)?;
         Ok(Self { answer: out.stdout })
@@ -229,12 +253,32 @@ impl UnitState {
         software_name(self.part("---SOFTWARE---"))
     }
 
-    fn there(&self, folder: &str) -> bool {
-        self.has(&format!("THERE_{folder}"))
-    }
-
     fn ours(&self, folder: &str) -> bool {
         self.has(&format!("OURS_{folder}"))
+    }
+
+    /// Left by a removal or an installation that lost its power between the folder and its marker.
+    fn empty(&self, folder: &str) -> bool {
+        self.has(&format!("EMPTY_{folder}"))
+    }
+
+    /// Whether this app may change something in the folders of the package.
+    fn may_change(&self) -> Result<(), String> {
+        if !self.has("HAS_DATA") {
+            return Err("The data folder of iDrive 4 is not there. If the head unit was only just switched on, wait 2 minutes \
+                 and try again. Nothing was changed."
+                .into());
+        }
+        // The other board would follow a link to another place than this one.
+        if self.has("HAS_LINK") {
+            return Err("A folder for the plugins on the head unit is a link or no folder. Nothing was changed.".into());
+        }
+        match FOLDERS.iter().find(|f| self.has(&format!("FOREIGN_{f}"))) {
+            Some(folder) => Err(format!(
+                "The folder {folder} is on the head unit already, but it is not from this project. Nothing was changed."
+            )),
+            None => Ok(()),
+        }
     }
 
     fn has_file(&self, name: &str) -> bool {
@@ -311,7 +355,8 @@ fn fits(free_kb: u64, new: &[&PackageFile], may_leave_out_wifi: bool) -> Result<
     }
     Err(format!(
         "The data disk of the head unit ({DISK}) is full: {free_kb} KB are free, {least} KB are needed. Nothing was changed. \
-         Trips that the navigation has recorded can fill it. Ask on the project's page before you delete anything there."
+         Trips that the navigation has recorded can fill it. Read \"A full disk\" in INSTALL.md on the project's page \
+         before you delete anything there."
     ))
 }
 
@@ -327,14 +372,10 @@ pub async fn install_nbtevo_id4(
     }
     let package = parse_package(extract_archive_from_path(archive_path)?)?;
     let session = connect(params, logger).await?;
-    let state = UnitState::read(&session).await?;
-    if !state.has("HAS_DATA") || !state.has("HAS_DECODER") {
-        return Err("This head unit lacks the data folder of iDrive 4 or the video decoder. Nothing was changed.".into());
-    }
-    if let Some(folder) = FOLDERS.iter().find(|f| state.there(f) && !state.ours(f)) {
-        return Err(format!(
-            "The folder {folder} is on the head unit already, but it is not from this project. Nothing was changed."
-        ));
+    let mut state = UnitState::read(&session).await?;
+    state.may_change()?;
+    if !state.has("HAS_DECODER") {
+        return Err("This head unit lacks the video decoder that the package needs. Nothing was changed.".into());
     }
 
     let mut details = Vec::new();
@@ -352,6 +393,15 @@ pub async fn install_nbtevo_id4(
 
     let mut files: Vec<&PackageFile> = package.files.iter().collect();
     let mut new = unlike(&session, &files).await?;
+    let work = Changing::start(operation, &session)?;
+    if state.has("HAS_COPIES") {
+        // Left by an installation that lost the link. They take the room that is counted below, and one that is
+        // a link would be written through.
+        step(&session, &remove_copies(), 30).await.map_err(|e| {
+            work.explain(format!("The copies of an earlier installation could not be removed ({e}). Nothing else was changed."))
+        })?;
+        state = UnitState::read(&session).await.map_err(|e| work.explain(e))?;
+    }
     if !new.is_empty() {
         match state.free_kb() {
             None => note(format!("The head unit did not say how much space is free on {DISK}.")),
@@ -366,13 +416,11 @@ pub async fn install_nbtevo_id4(
         }
     }
 
-    let work = Changing::start(operation, &session)?;
     logger.info(LOG_SRC, format!("Copying {} of {} files next to the installed ones...", new.len(), files.len()));
     if let Err(e) = copy(&session, &new).await {
-        // What was installed is untouched. The next installation writes over what stays behind.
+        // What was installed is untouched. The next installation removes what stays behind.
         if !session.is_lost() {
-            let copies: Vec<String> = new.iter().map(|f| format!("{OMAP}{PLUGINS}/{}.new", f.name)).collect();
-            let _ = step(&session, &format!("rm -f {}", copies.join(" ")), 30).await;
+            let _ = step(&session, &remove_copies(), 30).await;
         }
         return Err(work.explain(format!("Copying the files failed ({e}). What was installed before is still there. Try again.")));
     }
@@ -413,12 +461,22 @@ fn unfinished(why: &str) -> String {
     format!("The installation is not complete ({why}). Do not restart the head unit. Install again.")
 }
 
+/// Every copy that an installation can leave next to the installed files.
+fn remove_copies() -> String {
+    let copies: Vec<String> = FILES.iter().map(|name| format!("{OMAP}{PLUGINS}/{name}.new")).collect();
+    format!("rm -f {}", copies.join(" "))
+}
+
 /// Puts the new files next to the old ones, each compared with the original.
 async fn copy(session: &SshSession, new: &[&PackageFile]) -> Result<(), String> {
     let plugins = format!("{OMAP}{PLUGINS}");
-    let own_folder = |path: &str| format!("{{ [ -d {path} ] || {{ mkdir {path} && echo nbt-aad > {path}/{MARKER}; }}; }}");
-    let mut folders = vec![own_folder(&plugins)];
-    folders.extend(FOLDERS.iter().map(|f| own_folder(&format!("{plugins}/{f}"))));
+    let mut folders =
+        vec![format!("{{ [ -d {plugins} ] || {{ mkdir {plugins} && echo nbt-aad > {plugins}/{MARKER}; }}; }}")];
+    // One without the marker is new or empty: `may_change`.
+    folders.extend(FOLDERS.iter().map(|f| {
+        let path = format!("{plugins}/{f}");
+        format!("{{ [ -e {path}/{MARKER} ] || {{ {{ [ -d {path} ] || mkdir {path}; }} && echo nbt-aad > {path}/{MARKER}; }}; }}")
+    }));
     if new.iter().any(|f| WIFI.contains(&f.name)) {
         folders.push(format!("{{ [ -d {plugins}/{AA_FOLDER}/wifi ] || mkdir {plugins}/{AA_FOLDER}/wifi; }}"));
     }
@@ -459,7 +517,9 @@ fn switch_command(new: &[&PackageFile], all: &[&PackageFile]) -> String {
 /// failed to start. With the new version it gets another try.
 async fn clean_up(session: &SshSession, version: &str, has_wifi: bool) -> Result<(), String> {
     let mut old: Vec<String> = FOLDERS.iter().flat_map(|f| [format!("{f}/loading"), format!("{f}/crashed")]).collect();
+    old.push(VERSION.into());
     if has_wifi {
+        old.push(NO_WIFI.into());
         old.extend(OLD_FIRMWARE.iter().map(|name| format!("{AA_FOLDER}/wifi/{name}")));
     }
     let old: Vec<String> = old.iter().map(|name| format!("{OMAP}{PLUGINS}/{name}")).collect();
@@ -489,7 +549,8 @@ pub async fn uninstall_nbtevo_id4(
             details: vec![],
         })
     };
-    let ours: Vec<&str> = FOLDERS.into_iter().filter(|f| state.ours(f)).collect();
+    state.may_change()?;
+    let ours: Vec<&str> = FOLDERS.into_iter().filter(|f| state.ours(f) || state.empty(f)).collect();
     if ours.is_empty() {
         return done("The iDrive 4 package is not installed: nothing to remove.", false);
     }
@@ -512,15 +573,24 @@ pub async fn uninstall_nbtevo_id4(
     }
     if hotspot_changed {
         return Err(work.explain(
-            "Not removed: the car's own hotspot settings could not be put back. Restart the head unit and remove the package again.".into(),
+            "Not removed: the car's own hotspot settings could not be put back. Hold the power button of the head unit for about \
+             30 seconds to restart it, wait 2 minutes and remove the package again."
+                .into(),
         ));
     }
 
     logger.info(LOG_SRC, "Removing the files...");
-    // Without its `.manifest` iDrive ignores a folder, whatever happens to the rest.
+    // Without its `.manifest` iDrive ignores a folder, whatever happens to the rest. The marker goes last: without
+    // it, nobody could tell after a removal that stopped halfway that the rest is from this project.
     let manifests: Vec<String> = ours.iter().map(|f| format!("{OMAP}{PLUGINS}/{f}/{f}.manifest")).collect();
     let mut steps = vec![format!("rm -f {}", manifests.join(" "))];
-    steps.extend(ours.iter().map(|f| format!("on -f {OMAP} rm -rf {PLUGINS}/{f} && [ ! -e {OMAP}{PLUGINS}/{f} ]")));
+    steps.extend(ours.iter().map(|f| {
+        format!(
+            "( cd {OMAP}{PLUGINS}/{f} && for E in * .[!.]*; do \
+             if [ \"$E\" != {MARKER} ] && {{ [ -e \"$E\" ] || [ -h \"$E\" ]; }}; then on -f {OMAP} rm -rf {PLUGINS}/{f}/\"$E\" || exit 1; fi; \
+             done ) && on -f {OMAP} rm -rf {PLUGINS}/{f} && [ ! -e {OMAP}{PLUGINS}/{f} ]"
+        )
+    }));
     step(&session, &format!("trap '' 1; {}", steps.join(" && ")), 120).await.map_err(|e| {
         work.explain(format!("The package could not be removed completely ({e}). Restart the head unit and remove it again."))
     })?;
@@ -665,6 +735,16 @@ pub(crate) mod tests {
             }
         }
 
+        /// The command as the shell of this computer can run it.
+        fn in_folder(root: &str, command: &str) -> String {
+            let here = command
+                .replace("/net/hu-omap/", "@@/")
+                .replace(" /fs/", &format!(" {root}/fs/"))
+                .replace(" /dev/i2c", &format!(" {root}/dev/i2c"))
+                .replace("@@/", &format!("{root}/"));
+            format!("for T in {root}/bin/*; do . $T; done; {here}")
+        }
+
         impl Unit {
             fn new(name: &str) -> Self {
                 let root = std::env::temp_dir().join(format!("idi-id4-{name}-{}", std::process::id()));
@@ -738,12 +818,7 @@ pub(crate) mod tests {
                             if let Some(steps) = fault(command) {
                                 return steps;
                             }
-                            let here = command
-                                .replace("/net/hu-omap/", "@@/")
-                                .replace(" /fs/", &format!(" {root}/fs/"))
-                                .replace(" /dev/i2c", &format!(" {root}/dev/i2c"))
-                                .replace("@@/", &format!("{root}/"));
-                            let steps = run_here_with(&format!("for T in {root}/bin/*; do . $T; done; {here}"), &input.lock().unwrap().clone());
+                            let steps = run_here_with(&in_folder(&root, command), &input.lock().unwrap().clone());
                             // The unit answers with its own paths.
                             let there = |step| match step {
                                 Step::Out(text) => Step::Out(text.replace(&format!("{root}/fs/"), "/net/hu-omap/fs/")),
@@ -770,6 +845,24 @@ pub(crate) mod tests {
 
             fn install(&self, mark: &str) -> Result<OperationResult, String> {
                 self.run(Some(&zip_of(mark)), NO_FAULT)
+            }
+
+            fn link(&self, path: &str, to: &str) {
+                std::os::unix::fs::symlink(self.root.join(&to[1..]), self.root.join(&path[1..])).unwrap();
+            }
+
+            /// What the unit prints when it shall restart, and the exit code.
+            fn restart(&self) -> (String, u32) {
+                self.tool("sleep", "true");
+                let (mut text, mut code) = (String::new(), 0);
+                for step in run_here_with(&in_folder(&self.root.to_string_lossy(), &restart_command()), b"") {
+                    match step {
+                        Step::Out(out) => text += &out,
+                        Step::Exit(exit) => code = exit,
+                        _ => {}
+                    }
+                }
+                (text, code)
             }
 
             fn uploads(&self) -> usize {
@@ -900,6 +993,12 @@ pub(crate) mod tests {
                 assert_eq!(unit.uploads(), 0, "{name}");
             };
             refused("foreign", |u| u.put(&format!("{PLUGINS}/NbtCarPlay4/x"), "?"), "is not from this project");
+            refused("link", |u| {
+                std::fs::create_dir_all(u.plugin("Other")).unwrap();
+                u.link(&format!("{PLUGINS}/NbtAad4"), &format!("{PLUGINS}/Other"));
+            }, "is a link or no folder");
+            refused("dead-link", |u| u.link("/fs/sda1/opt/hmi/data/ID4/Plugins", "/fs/nowhere"), "is a link or no folder");
+            refused("no-data", |u| std::fs::remove_dir_all(u.root.join("fs/sda1/opt/hmi")).unwrap(), "wait 2 minutes");
             refused("full", |u| u.free(1000), "is full: 1000 KB are free");
             refused("no-decoder", |u| std::fs::remove_file(u.root.join("fs/sda0/lib/libdce.so.1")).unwrap(), "video decoder");
             refused("id5", |u| std::fs::create_dir_all(u.root.join("fs/sda0/opt/hmi/ID5")).unwrap(), "Unit mismatch");
@@ -971,8 +1070,111 @@ pub(crate) mod tests {
         fn a_folder_of_someone_else_is_not_removed() {
             let unit = Unit::new("foreign-remove");
             unit.put(&format!("{PLUGINS}/NbtAad4/NbtAad4.manifest"), "other");
-            assert!(unit.run(None, NO_FAULT).unwrap().message.contains("not installed"));
+            assert!(unit.run(None, NO_FAULT).unwrap_err().contains("is not from this project"));
             assert_eq!(unit.files().len(), 1);
+        }
+
+        #[test]
+        fn a_removal_that_stops_halfway_can_be_done_again() {
+            let unit = Unit::new("half-removed");
+            unit.install("new").unwrap();
+            unit.put(&format!("{PLUGINS}/NbtAad4/.hidden"), "x");
+            for busy in ["NbtAad4/aa.sh", "NbtAad4/wifi", "NbtCarPlay4/libNbtCarPlay4.so"] {
+                unit.tool("rm", &format!("case \"$*\" in *{busy}*) return 1;; esac; command rm \"$@\""));
+                let error = unit.run(None, NO_FAULT).unwrap_err();
+                assert!(error.contains("could not be removed completely"), "{error}");
+                // Still known as this project's, and iDrive ignores it.
+                let folder = busy.split('/').next().unwrap();
+                assert!(unit.plugin(folder).join(MARKER).exists(), "{busy}");
+                assert!(!unit.plugin(folder).join(format!("{folder}.manifest")).exists());
+            }
+            unit.tool("rm", "command rm \"$@\"");
+            assert!(unit.run(None, NO_FAULT).unwrap().verified);
+            assert!(!unit.plugin("").exists());
+
+            // Without power between the last file and its folder.
+            for folder in FOLDERS {
+                std::fs::create_dir_all(unit.plugin(folder)).unwrap();
+            }
+            unit.install("new").unwrap();
+            let mut want = installed("new");
+            want.remove(MARKER);
+            assert_eq!(unit.files(), want);
+            unit.run(None, NO_FAULT).unwrap();
+            std::fs::create_dir_all(unit.plugin(AA_FOLDER)).unwrap();
+            assert!(unit.run(None, NO_FAULT).unwrap().message.contains("removed"));
+            assert!(!unit.plugin(AA_FOLDER).exists());
+        }
+
+        #[test]
+        fn nothing_is_called_removed_while_the_data_disk_is_missing() {
+            let unit = Unit::new("no-disk");
+            std::fs::remove_dir_all(unit.root.join("fs/sda1/opt")).unwrap();
+            assert!(unit.run(None, NO_FAULT).unwrap_err().contains("wait 2 minutes"));
+        }
+
+        #[test]
+        fn copies_of_a_lost_installation_do_not_fill_the_disk() {
+            let unit = Unit::new("copies");
+            unit.install("old").unwrap();
+            unit.put("/fs/target", "someone's");
+            unit.link(&format!("{PLUGINS}/NbtAad4/NbtAad4.xml.new"), "/fs/target");
+            unit.put(&format!("{PLUGINS}/{}.new", WIFI[1]), "half");
+            let left = unit.plugin(WIFI[1]).to_string_lossy().into_owned();
+            unit.tool("df", &format!("K=50000; [ -e {left}.new ] && K=10; echo \"/dev/hd0t178 60000 1 $K 1% /fs/sda1/\""));
+            assert!(unit.install("new").unwrap().details.is_empty());
+            assert_eq!(unit.files(), installed("new"));
+            assert_eq!(std::fs::read_to_string(unit.root.join("fs/target")).unwrap(), "someone's");
+        }
+
+        #[test]
+        fn the_last_step_removes_marks_and_writes_through_no_link() {
+            let unit = Unit::new("last-step");
+            unit.install("old").unwrap();
+            unit.put(&format!("{PLUGINS}/{NO_WIFI}"), "left out");
+            unit.put("/fs/target", "someone's");
+            std::fs::remove_file(unit.plugin(VERSION)).unwrap();
+            unit.link(&format!("{PLUGINS}/{VERSION}"), "/fs/target");
+            unit.install("new").unwrap();
+            assert_eq!(unit.files(), installed("new"));
+            assert_eq!(std::fs::read_to_string(unit.root.join("fs/target")).unwrap(), "someone's");
+        }
+
+        /// A script that refuses like the real one as long as the hotspot settings are not back.
+        const REFUSES: &str = "D=`dirname $0`; echo $1 >> $D/../../calls\n\
+            case $1 in restore) [ -e $D/stuck ] || rm -f $D/ap.bak;; \
+            reboot) [ -e $D/ap.bak ] && { echo 'stop failed: no reboot'; exit 1; }; echo 'reboot: tool ecureset';; esac\n";
+
+        #[test]
+        fn a_restart_puts_the_hotspot_back_first() {
+            let unit = Unit::new("restart");
+            unit.install("new").unwrap();
+            unit.put(&format!("{PLUGINS}/{SCRIPT}"), REFUSES);
+            let (text, code) = unit.restart();
+            assert!(code == 0 && text.contains(RESTART_ASKED) && text.contains("IDI_STILL_UP"), "{code} {text}");
+            assert_eq!(unit.calls(), "reboot ");
+
+            unit.put(&format!("{PLUGINS}/{HOTSPOT_COPY}"), "car");
+            let (text, code) = unit.restart();
+            assert!(code == 0 && text.contains(RESTART_ASKED), "{code} {text}");
+            assert_eq!(unit.calls(), "reboot reboot restore reboot ");
+
+            for name in [HOTSPOT_COPY, "NbtAad4/stuck"] {
+                unit.put(&format!("{PLUGINS}/{name}"), "car");
+            }
+            assert_eq!(unit.restart(), ("stop failed: no reboot\n".into(), 1));
+        }
+
+        #[test]
+        fn a_restart_runs_no_script_of_someone_else_and_none_during_an_update() {
+            let unit = Unit::new("restart-refused");
+            assert_eq!(unit.restart(), ("IDI_NO_TOOL\n".into(), 0));
+            unit.put(&format!("{PLUGINS}/{SCRIPT}"), REFUSES);
+            assert_eq!(unit.restart(), ("IDI_NO_TOOL\n".into(), 0));
+            unit.put(&format!("{PLUGINS}/NbtAad4/{MARKER}"), "nbt-aad");
+            unit.tool("pidin", "echo '4711 /opt/sys/bin/swdlMain'");
+            assert_eq!(unit.restart(), (format!("{UPDATE_RUNS}: no reboot\n"), 1));
+            assert_eq!(unit.calls(), "");
         }
     }
 }
