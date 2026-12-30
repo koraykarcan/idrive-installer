@@ -52,9 +52,9 @@ export function renderOnlineBox(
     opts.rerender();
     try {
       state.onlineResult = await switchNbtOnline(opts.params(), step);
-      // What the check has found is no longer true. The other direction is.
+      // What the check has found is no longer true. The other direction is, if something was changed.
       state.checkReport = null;
-      state.onlineStep = fix ? "undo" : "fix";
+      state.onlineStep = !state.onlineResult.requires_reboot ? null : fix ? "undo" : "fix";
     } catch (err) {
       state.onlineError = formatError(err);
       opts.onError(state.onlineError);

@@ -681,6 +681,8 @@ fn online_step(answers: &Answers) -> Option<OnlineStep> {
     }
     match (answers.part("srm"), answers.part("srm-off")) {
         (Part::Text(cfg), Part::Missing) if is_unlock_entry(cfg) => Some(OnlineStep::Fix),
+        // The stick was used again after the fix.
+        (Part::Text(cfg), Part::Text(old)) if is_unlock_entry(cfg) && is_unlock_entry(old) => Some(OnlineStep::Fix),
         (Part::Missing, Part::Text(cfg)) if is_unlock_entry(cfg) => Some(OnlineStep::Undo),
         _ => None,
     }
@@ -989,7 +991,7 @@ pub(super) mod tests {
             (vec![("clock", "2069-01-01 00:12")], "The date of the head unit is wrong: 2069-01-01 00:12.", "Set the date and time"),
             (vec![("srm", unlock)], "The SSH unlock file blocks the BMW online services", "SSH answers on port 22"),
             (vec![("srm", unlock), (SRM_GUARD, "yes")], "The SSH unlock file blocks the BMW online services", "does not change that file"),
-            (vec![("srm", unlock), ("srm-off", unlock)], "The SSH unlock file blocks the BMW online services", "does not change that file"),
+            (vec![("srm", unlock), ("srm-off", "other")], "The SSH unlock file blocks the BMW online services", "does not change that file"),
         ] {
             let (state, summary, items) = with(&changes);
             assert_eq!(state, CheckState::Problem, "{changes:?}: {summary}");
@@ -1012,7 +1014,8 @@ pub(super) mod tests {
             ("none", "none", "no", None),
             (unlock, "none", "no", Some(OnlineStep::Fix)),
             ("none", unlock, "no", Some(OnlineStep::Undo)),
-            (unlock, unlock, "no", None),
+            (unlock, unlock, "no", Some(OnlineStep::Fix)),
+            (unlock, "mine", "no", None),
             (unlock, "none", "yes", None),
             ("none", unlock, "yes", None),
             (&with_more, "none", "no", None),

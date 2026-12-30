@@ -23,7 +23,7 @@ const EXIT_STATUS_GRACE: Duration = Duration::from_secs(5);
 /// Closing a channel must not wait for a dead link.
 const CHANNEL_CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 /// An answer in a terminal comes in pieces. After its last one nothing follows for this time.
-const TERMINAL_QUIET: Duration = Duration::from_millis(if cfg!(test) { 20 } else { 300 });
+pub const TERMINAL_QUIET: Duration = Duration::from_millis(if cfg!(test) { 20 } else { 300 });
 /// How long the programs in a terminal may take to end.
 const TERMINAL_EXIT_LIMIT: Duration = Duration::from_secs(3);
 const MAX_TERMINAL_ANSWER_BYTES: usize = 64 * 1024;
@@ -328,16 +328,18 @@ pub struct Terminal<'a> {
 
 impl Terminal<'_> {
     /// Sends `line` and reads until `complete` accepts what has come and nothing more follows. Returns the text, and
-    /// the reason if it did not end like that. The line may still be at work then.
+    /// the reason if it did not end like that. The line may still be at work then. `quiet`: how long nothing more
+    /// has to follow, at least `TERMINAL_QUIET`.
     pub async fn ask(
         &mut self,
         line: &str,
         limit: Duration,
+        quiet: Duration,
         complete: impl Fn(&str) -> bool,
     ) -> (String, Result<(), String>) {
         let mut on_unit = Sent { unseen_ends: &self.session.unseen_ends.0, end_seen: false };
         let mut text = String::new();
-        let end = tokio::time::timeout(limit, self.answer(line, &mut text, complete))
+        let end = tokio::time::timeout(limit, self.answer(line, &mut text, quiet, complete))
             .await
             .unwrap_or_else(|_| Err(format!("SSH command timed out after {}s", limit.as_secs())));
         on_unit.end_seen = end.is_ok();
@@ -347,17 +349,17 @@ impl Terminal<'_> {
         (text, end)
     }
 
-    async fn answer(&mut self, line: &str, text: &mut String, complete: impl Fn(&str) -> bool) -> Result<(), String> {
+    async fn answer(&mut self, line: &str, text: &mut String, quiet: Duration, complete: impl Fn(&str) -> bool) -> Result<(), String> {
         self.channel.data(format!("{line}\n").as_bytes()).await.map_err(|_| NO_RESULT)?;
-        self.read(text, complete).await
+        self.read(text, quiet, complete).await
     }
 
-    async fn read(&mut self, text: &mut String, complete: impl Fn(&str) -> bool) -> Result<(), String> {
+    async fn read(&mut self, text: &mut String, quiet: Duration, complete: impl Fn(&str) -> bool) -> Result<(), String> {
         let mut bytes = Vec::new();
         loop {
             let done = complete(text);
             let msg = if done {
-                match tokio::time::timeout(TERMINAL_QUIET, self.channel.wait()).await {
+                match tokio::time::timeout(quiet, self.channel.wait()).await {
                     Ok(msg) => msg,
                     Err(_) => return Ok(()),
                 }
@@ -521,7 +523,7 @@ impl SshSession {
             channel.request_pty(false, "dumb", 120, 40, 0, 0, &[]).await.map_err(refused)?;
             channel.exec(true, format!("{ADD_QNX_PATH}{shell}")).await.map_err(refused)?;
             let mut terminal = Terminal { session: self, channel };
-            terminal.read(&mut String::new(), ready).await?;
+            terminal.read(&mut String::new(), TERMINAL_QUIET, ready).await?;
             Ok(terminal)
         })
         .await
