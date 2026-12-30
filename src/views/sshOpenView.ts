@@ -9,6 +9,7 @@ import {
 } from "../api";
 import { renderOperationBanner, renderSafetyBanner } from "../components/banners";
 import { renderFilePickerRow } from "../components/filePicker";
+import { renderPermanentSshBox } from "../components/permanentSshBox";
 import {
   appendUsbPicker,
   createUsbPickerState,
@@ -17,12 +18,17 @@ import {
 } from "../components/usbPicker";
 import { t } from "../i18n";
 import { guideLink } from "./guideView";
+import type { UnitViewState } from "./unitView";
 
 export interface SshOpenViewState extends UsbPickerState {
   nbtBinPath: string | null;
   usbWriting: boolean;
   nbtResult: OperationResult | null;
   nbtError: string | null;
+
+  permanentRunning: boolean;
+  permanentResult: OperationResult | null;
+  permanentError: string | null;
 
   bavarianRunning: boolean;
   bavarianResult: OperationResult | null;
@@ -42,6 +48,10 @@ export function createSshOpenViewState(): SshOpenViewState {
     nbtResult: null,
     nbtError: null,
 
+    permanentRunning: false,
+    permanentResult: null,
+    permanentError: null,
+
     bavarianRunning: false,
     bavarianResult: null,
     bavarianError: null,
@@ -56,6 +66,8 @@ export function createSshOpenViewState(): SshOpenViewState {
 export function renderSshOpenView(
   container: HTMLElement,
   state: SshOpenViewState,
+  /** The NBT page, whose connection is used here too. */
+  nbt: UnitViewState,
   onOpenGuide: () => void,
   rerender: () => void
 ): void {
@@ -161,6 +173,7 @@ export function renderSshOpenView(
 
   const nbtBanner = renderOperationBanner(state.nbtResult, state.nbtError);
   if (nbtBanner) nbtCard.appendChild(nbtBanner);
+  nbtCard.appendChild(renderPermanentSshBox(state, nbt, rerender));
   root.appendChild(nbtCard);
 
   // Card 2: NBT EVO (iDrive 5/6)

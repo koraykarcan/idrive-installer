@@ -27,6 +27,7 @@ class FakeElement extends EventTarget {
 
 let server;
 let unitView;
+let sshOpenView;
 let t;
 let setLang;
 let backendText;
@@ -59,6 +60,7 @@ before(async () => {
     logLevel: "error",
   });
   unitView = await server.ssrLoadModule("/src/views/unitView.ts");
+  sshOpenView = await server.ssrLoadModule("/src/views/sshOpenView.ts");
   ({ t, setLang } = await server.ssrLoadModule("/src/i18n.ts"));
   ({ backendText } = await server.ssrLoadModule("/src/backendText.ts"));
 });
@@ -86,10 +88,44 @@ function renderUnit(state) {
   return container.all();
 }
 
+function renderSsh(state, nbt) {
+  const container = new FakeElement();
+  sshOpenView.renderSshOpenView(container, state, nbt, () => {}, () => {});
+  return container.all();
+}
+
 async function click(elements, key) {
   byText(elements, key).dispatchEvent(new Event("click"));
   await settled();
 }
+
+test("SSH is made permanent over port 31 with the connection of the NBT page", async () => {
+  const state = sshOpenView.createSshOpenViewState();
+  const nbt = unitView.createUnitViewState("nbt", "");
+  Object.assign(nbt, { host: "169.254.1.2", password: "secret" });
+  let finish;
+  answer = () => new Promise((resolve) => (finish = resolve));
+  await click(renderSsh(state, nbt), "permanentBtn");
+  const [command, { params }] = asked.at(-1);
+  assert.equal(command, "make_nbt_ssh_permanent_cmd");
+  assert.deepEqual([params.host, params.port, params.password], ["169.254.1.2", 31, "secret"]);
+  assert.ok(byText(renderSsh(state, nbt), "permanentRunning").disabled);
+  finish(result("stored", ["1. next"]));
+  await settled();
+  const elements = renderSsh(state, nbt);
+  assert.ok(elements.some((e) => e.textContent === "stored") && elements.some((e) => e.textContent === "1. next"));
+  assert.equal(nbt.expectedHostKey, "SHA256:abc");
+  // The port on the NBT page is the choice of the user.
+  assert.equal(nbt.port, 22);
+
+  answer = () => {
+    throw "HOST_KEY_MISMATCH: expected SHA256:abc, head unit presented SHA256:new. Aborted before sending password.";
+  };
+  await click(renderSsh(state, nbt), "permanentBtn");
+  assert.equal(state.permanentResult, null);
+  await click(renderSsh(state, nbt), "tofuAcceptBtn");
+  assert.deepEqual([nbt.expectedHostKey, state.permanentError], ["SHA256:new", null]);
+});
 
 test("the emergency stick is offered only for the NBT and writes only to the chosen drive", async () => {
   for (const unit of ["entrynav2", "nbtevo", "nbtevo_id4"]) {
@@ -109,10 +145,10 @@ test("the emergency stick is offered only for the NBT and writes only to the cho
 test("every text of the NBT tools has a Turkish translation", () => {
   const read = (file) => readFileSync(`src-tauri/src/units/${file}.rs`, "utf8").split("#[cfg(test)]")[0];
   const offStick = read("nbt").match(/pub fn write_nbt_off_stick[\s\S]*?\n}\n/)[0];
-  const code = offStick.replace(/^\s*\/\/.*$/gm, "").replace(/\\\n\s*/g, "");
+  const code = (read("nbt_ssh") + offStick).replace(/^\s*\/\/.*$/gm, "").replace(/\\\n\s*/g, "");
   const literals = [...code.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) => m[1].replaceAll('\\"', '"'));
   const sentences = literals.filter((text) => /^(?:[A-Z]|\d\. |\{\w+\} )[^\n]* .*\.$/.test(text) && !text.endsWith("..."));
-  assert.ok(sentences.length > 5, `${sentences.length} texts found`);
+  assert.ok(sentences.length > 20, `${sentences.length} texts found`);
   setLang("tr");
   try {
     const english = sentences.map((text) => text.replace(/\{[^}]*\}/g, "1"));

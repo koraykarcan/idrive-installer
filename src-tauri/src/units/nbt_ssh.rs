@@ -1,0 +1,481 @@
+//! What is left to do on an original NBT after the SSH unlock file: SSH that stays without the USB stick. It follows
+//! src/sshopen.rs of kdrcoding/bmw-headunit-carplay (GPL-3.0-only), but stops where that goes on without a clear
+//! answer.
+
+use crate::core::logger::Logger;
+use crate::core::net::ssh_answers;
+use crate::core::ssh::{SshAuth, SshSession, Terminal};
+use crate::releases::catalog::UnitFamily;
+use crate::units::own_work::{Changing, Operation};
+use crate::units::{probe_ssh_unit, OperationResult, SshConnectionParams};
+use std::time::Duration;
+
+const LOG_SRC: &str = "nbt_ssh";
+/// Where the SSH server of the unlock file answers.
+const STICK_PORT: u16 = 31;
+/// Where the SSH server of the head unit itself answers.
+const OWN_PORT: u16 = 22;
+
+async fn connect_to_nbt(params: &SshConnectionParams, logger: &Logger) -> Result<SshSession, String> {
+    logger.info(LOG_SRC, format!("Connecting via SSH to {}@{}:{}...", params.user, params.host, params.port));
+    let session = SshSession::connect(&SshAuth::from(params)).await?;
+    let probe = probe_ssh_unit(&session, UnitFamily::Nbt).await?;
+    if !probe.matches_expected {
+        return Err(format!(
+            "Unit mismatch: expected NBT (iDrive 4), detected {:?} ({}). Nothing was changed.",
+            probe.detected_unit, probe.os_info
+        ));
+    }
+    Ok(session)
+}
+
+fn result(session: &SshSession, message: String, requires_reboot: bool, details: &[&str]) -> OperationResult {
+    OperationResult {
+        success: true,
+        message,
+        verified: true,
+        requires_reboot,
+        host_key_fingerprint: Some(session.host_key_fingerprint.clone()),
+        details: details.iter().map(|line| line.to_string()).collect(),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- Permanent SSH
+
+/// The shell for the terminal, with the libraries that the login of the unit sets.
+const SHELL: &str = "LD_LIBRARY_PATH=/boot/lib:/lib:/usr/lib:/opt/sys/lib; export LD_LIBRARY_PATH; sh";
+/// The ways to start the program for the settings of the unit. Starting it changes nothing.
+const START: [&str; 3] = [
+    "/opt/sys/bin/sysetshell",
+    "(. /etc/profile 2>/dev/null; exec sysetshell)",
+    "on -f hu-intel /opt/sys/bin/sysetshell",
+];
+const READ: &str = "getk SYS_DEBUG";
+const SET: &str = "setk SYS_DEBUG=0x01";
+const STORE: &str = "store";
+/// An answer with one of these is an error. There is no other sign of one.
+const BAD_WORDS: [&str; 13] = [
+    "not found", "error", "denied", "invalid", "unknown", "fail", "incorrect", "no such", "not allowed", "refused",
+    "cannot", "timeout", "timed out",
+];
+const AFTER_STORING: [&str; 4] = [
+    "1. If you want, install a package now over port 31. Leave the USB stick in for that.",
+    "2. Then take the stick out, unplug the cables, lock the car and let it sleep for about 15 minutes.",
+    "3. After that SSH should answer on port 22 without the stick, with the same password. Keep the stick until you have seen that.",
+    "4. A BMW diagnosis may then list a fault about access to the head unit. That is normal.",
+];
+
+/// The last line without the spaces around it. A prompt stands there.
+fn last_line(text: &str) -> &str {
+    text.rsplit('\n').next().unwrap_or(text).trim()
+}
+
+/// "syset:>", and "syset:Diagnose>" after the login.
+fn in_sysetshell(text: &str) -> bool {
+    let prompt = last_line(text);
+    prompt.starts_with("syset") && prompt.ends_with('>') && !prompt.contains(char::is_whitespace)
+}
+
+/// "#", or the prompt of the unit's own login: "hu-intel:/dev/shmem>".
+fn in_shell(text: &str) -> bool {
+    let prompt = last_line(text);
+    matches!(prompt, "#" | "$") || (prompt.ends_with('>') && prompt.contains(":/") && !prompt.contains(char::is_whitespace))
+}
+
+/// The value in a clean answer to `READ`. A real NBT gives a list with NAME, TYPE, ID and more, and only the line
+/// VALUE counts there. Anything that is not clearly one number is none.
+fn debug_value(answer: &str) -> Option<u32> {
+    let lines: Vec<&str> = answer.lines().map(str::trim).filter(|line| !line.is_empty() && !in_sysetshell(line)).collect();
+    let values: Vec<&str> = lines.iter().filter_map(|line| line.strip_prefix("VALUE:")).collect();
+    let value = match (&values[..], &lines[..]) {
+        ([value], _) => value,
+        ([], [line]) => line.strip_prefix("SYS_DEBUG").map_or(*line, |rest| rest.trim_start_matches([' ', '=', ':'])),
+        _ => return None,
+    }
+    .trim();
+    match value.strip_prefix("0x").or_else(|| value.strip_prefix("0X")) {
+        Some(hex) => u32::from_str_radix(hex, 16).ok(),
+        None => value.parse().ok(),
+    }
+}
+
+/// `sysetshell` on the head unit.
+struct Settings<'a> {
+    terminal: Terminal<'a>,
+    logger: &'a Logger,
+}
+
+impl<'a> Settings<'a> {
+    async fn ask(&mut self, line: &str) -> (String, Result<(), String>) {
+        let limit = Duration::from_secs(if line == STORE { 60 } else { 30 });
+        let (text, end) = self.terminal.ask(line, limit, |text| in_sysetshell(text) || in_shell(text)).await;
+        let shown: Vec<&str> = text.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
+        self.logger.info(LOG_SRC, format!("Terminal: {}", shown.join(" | ")));
+        (text, end)
+    }
+
+    /// Starts `sysetshell` in a new terminal.
+    async fn open(session: &'a SshSession, logger: &'a Logger) -> Result<Settings<'a>, String> {
+        let terminal = session.open_terminal(SHELL, Duration::from_secs(30), in_shell).await?;
+        let mut settings = Self { terminal, logger };
+        match settings.start().await {
+            Ok(()) => Ok(settings),
+            Err(e) => {
+                settings.terminal.leave().await;
+                Err(e)
+            }
+        }
+    }
+
+    async fn start(&mut self) -> Result<(), String> {
+        for line in START {
+            let (text, end) = self.ask(line).await;
+            end?;
+            if in_sysetshell(&text) {
+                return Ok(());
+            }
+        }
+        Err("sysetshell did not start on the head unit".into())
+    }
+
+    /// Runs one line. Its answer, if nothing in it speaks against it.
+    async fn clean(&mut self, line: &str) -> Result<String, String> {
+        let (text, end) = self.ask(line).await;
+        end?;
+        // The first one is the line itself, which the terminal repeats.
+        let answer = text.split_once(line).map(|(_, answer)| answer).filter(|_| in_sysetshell(&text));
+        let answer = answer.ok_or_else(|| format!("no clear answer to \"{line}\""))?;
+        let lower = answer.to_lowercase();
+        match BAD_WORDS.iter().find(|word| lower.contains(*word)) {
+            Some(word) => Err(format!("the answer to \"{line}\" was an error: {word}")),
+            None => Ok(answer.to_string()),
+        }
+    }
+
+    async fn value(&mut self) -> Result<u32, String> {
+        debug_value(&self.clean(READ).await?).ok_or_else(|| "the value of SYS_DEBUG could not be read".into())
+    }
+}
+
+/// Stores `SYS_DEBUG=1`, with which the head unit starts its own SSH server.
+pub async fn make_nbt_ssh_permanent(
+    operation: &Operation,
+    params: &SshConnectionParams,
+    logger: &Logger,
+) -> Result<OperationResult, String> {
+    make_permanent(operation, params, [STICK_PORT, OWN_PORT], logger).await
+}
+
+async fn make_permanent(
+    operation: &Operation,
+    params: &SshConnectionParams,
+    [stick_port, own_port]: [u16; 2],
+    logger: &Logger,
+) -> Result<OperationResult, String> {
+    if params.port != stick_port {
+        return Err(format!(
+            "SSH can be made permanent only over port 31, which the SSH unlock file opens, and not over port {}. Nothing was changed.",
+            params.port
+        ));
+    }
+    let host = params.host.clone();
+    let answers_already = || tokio::task::spawn_blocking(move || ssh_answers(&host, own_port));
+    let session = match connect_to_nbt(params, logger).await {
+        Ok(session) => session,
+        Err(e) if e.starts_with("Cannot connect to ") && answers_already().await.unwrap_or(false) => {
+            return Err(
+                "SSH answers on port 22 of this address and not on port 31. If this is your NBT, its SSH is permanent already: choose port 22 on the NBT page. Nothing was changed."
+                    .into(),
+            );
+        }
+        Err(e) => return Err(e),
+    };
+    if answers_already().await.unwrap_or(false) {
+        let message = "SSH is already permanent on this head unit: it answers on port 22. Nothing was changed.";
+        logger.success(LOG_SRC, message);
+        return Ok(result(&session, message.into(), false, &[]));
+    }
+
+    let unchanged = |e: String| format!("SSH was not made permanent ({e}). Nothing was changed on the head unit. Restart it with the USB stick still in, then try again.");
+    let mut settings = Settings::open(&session, logger).await.map_err(unchanged)?;
+    let done = store_debug(operation, &session, &mut settings, unchanged).await;
+    settings.terminal.leave().await;
+    match done {
+        Ok(true) => {
+            let message = "The setting for permanent SSH was stored without an error (SYS_DEBUG = 1).";
+            logger.success(LOG_SRC, message);
+            Ok(result(&session, message.into(), false, &AFTER_STORING))
+        }
+        Ok(false) => {
+            let message = "SSH is already permanent on this head unit: SYS_DEBUG is 1. Nothing was changed.";
+            logger.success(LOG_SRC, message);
+            let mut details = vec!["If an earlier try broke off, restart the head unit with the USB stick still in and try again. Only then is it certain that the value is stored."];
+            details.extend(AFTER_STORING);
+            Ok(result(&session, message.into(), false, &details))
+        }
+        Err(e) => {
+            logger.error(LOG_SRC, &e);
+            Err(e)
+        }
+    }
+}
+
+/// Whether something was stored. `false`: the value was 1 already.
+async fn store_debug(
+    operation: &Operation,
+    session: &SshSession,
+    settings: &mut Settings<'_>,
+    unchanged: impl Fn(String) -> String,
+) -> Result<bool, String> {
+    for line in ["connect", "login Diagnose"] {
+        settings.clean(line).await.map_err(&unchanged)?;
+    }
+    match settings.value().await.map_err(&unchanged)? {
+        0 => {}
+        1 => return Ok(false),
+        other => return Err(unchanged(format!("SYS_DEBUG has the unexpected value {other}"))),
+    }
+
+    let _work = Changing::start(operation, session)?;
+    let not_stored = |e: String| format!("SSH was not made permanent ({e}). Nothing was stored. Wait 5 minutes, restart the head unit with the USB stick still in, then try again.");
+    settings.clean(SET).await.map_err(not_stored)?;
+    match settings.value().await.map_err(not_stored)? {
+        1 => {}
+        other => return Err(not_stored(format!("SYS_DEBUG is {other} after the change"))),
+    }
+    settings.clean(STORE).await.map_err(|e| {
+        format!("It is not known whether the head unit has stored the setting for permanent SSH ({e}). Leave the ignition on for 5 minutes, restart the head unit with the USB stick still in, then try again: that shows what is stored.")
+    })?;
+    Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::ssh::fake::{block_on, done, listen, Seen, Step};
+    use crate::units::own_work::{with_own_work, OwnWork};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    const NBT: &str = "QNX hu-intel 6.5.0 x86pc x86\n---MARKER---\nHAS_INTEL\nHAS_NBT_RW\n---DF---\nIDI_ANSWER_END\n";
+    const NBT_EVO: &str = "QNX hu-jacinto 6.5.0 J5 armle\n---MARKER---\nHAS_ID5\nHAS_OMAP\n---DF---\nIDI_ANSWER_END\n";
+    const PROMPT: &str = "syset:Diagnose> ";
+
+    fn logger() -> Logger {
+        Logger::new(std::env::temp_dir().join(format!("idi-nbt-ssh-{}", std::process::id())))
+    }
+
+    fn params(port: u16) -> SshConnectionParams {
+        SshConnectionParams { host: "127.0.0.1".into(), port, user: "root".into(), password: String::new(), expected_host_key: None }
+    }
+
+    /// The answer of a real NBT (F10).
+    fn list(value: &str) -> String {
+        format!(
+            " NAME: SYS_DEBUG\r\n TYPE: bool\r\n   ID: 0xf0004109\r\nMODIF: MODIFIER_SYSCTRL\r\nRGHTS: READ|WRITE\r\n SIZE: 0x1\r\nVALUE: {value}\r\n{PROMPT}"
+        )
+    }
+
+    fn out(text: impl Into<String>) -> Vec<Step> {
+        vec![Step::Out(text.into())]
+    }
+
+    /// A port of this computer on which nothing answers.
+    fn closed_port() -> u16 {
+        std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+    }
+
+    /// Makes SSH permanent on a unit where all goes well, except where `answer` has another answer to a line. It gets
+    /// the number of values that were read before too. Returns the lines after the login.
+    fn permanent(answer: impl Fn(usize, &str) -> Option<Vec<Step>> + Send + Sync + 'static) -> (Result<OperationResult, String>, Vec<String>) {
+        let reads = AtomicUsize::new(0);
+        let reply = move |line: &str| {
+            let read_before = if line == READ { reads.fetch_add(1, Ordering::Relaxed) } else { reads.load(Ordering::Relaxed) };
+            if let Some(steps) = answer(read_before, line) {
+                return steps;
+            }
+            match line {
+                _ if line.starts_with("uname -a;") => done(0, NBT),
+                SHELL => out("# "),
+                "/opt/sys/bin/sysetshell" => out("syset:> "),
+                "connect" => out("connected\r\nsyset:> "),
+                "login Diagnose" | SET | STORE => out(PROMPT),
+                READ => out(list(if read_before == 0 { "0x00" } else { "0x01" })),
+                "exit" => vec![Step::Close],
+                other => panic!("not expected: {other}"),
+            }
+        };
+        block_on(async {
+            let (port, seen) = listen(reply).await;
+            let operation = Operation::start(UnitFamily::Nbt).unwrap();
+            let result = make_permanent(&operation, &params(port), [port, closed_port()], &logger()).await;
+            (result, lines(&seen))
+        })
+    }
+
+    /// What was typed in sysetshell.
+    fn lines(seen: &Seen) -> Vec<String> {
+        let all = seen.commands.lock().unwrap();
+        all.iter().filter(|c| [READ, SET, STORE, "connect", "login Diagnose"].contains(&c.as_str())).cloned().collect()
+    }
+
+    const UNCHANGED: &str = "Nothing was changed on the head unit.";
+
+    #[test]
+    fn ssh_becomes_permanent_only_after_the_new_value_was_read() {
+        with_own_work(OwnWork::NONE, || {
+            let (result, lines) = permanent(|_, _| None);
+            let result = result.unwrap();
+            assert!(result.message.starts_with("The setting for permanent SSH was stored"), "{}", result.message);
+            assert_eq!(result.details, AFTER_STORING);
+            assert_eq!(lines, ["connect", "login Diagnose", READ, SET, READ, STORE]);
+            // Nothing is left of it, so the next operation can start.
+            assert!(Operation::start(UnitFamily::Nbt).is_ok());
+
+            let (result, lines) = permanent(|_, line| (line == READ).then(|| out(list("0x01"))));
+            assert!(result.unwrap().message.starts_with("SSH is already permanent on this head unit: SYS_DEBUG is 1."));
+            assert_eq!(lines, ["connect", "login Diagnose", READ]);
+        });
+    }
+
+    #[test]
+    fn nothing_is_stored_without_a_clean_answer_to_every_line() {
+        with_own_work(OwnWork::NONE, || {
+            let before: [(&str, Vec<&str>); 3] = [
+                ("connect", vec!["connect"]),
+                ("login Diagnose", vec!["connect", "login Diagnose"]),
+                (READ, vec!["connect", "login Diagnose", READ]),
+            ];
+            for (bad_line, expected) in before {
+                for bad in [
+                    "sh: connect: cannot execute - No such file or directory\r\n# ".to_string(),
+                    format!("Permission DENIED\r\n{PROMPT}"),
+                    format!("login failed\r\n{PROMPT}"),
+                    // Back in the shell without a word.
+                    "\r\n# ".to_string(),
+                ] {
+                    let (result, lines) = permanent(move |_, line| (line == bad_line).then(|| out(bad.clone())));
+                    let error = result.unwrap_err();
+                    assert!(error.starts_with("SSH was not made permanent (") && error.contains(UNCHANGED), "{error}");
+                    assert_eq!(lines, expected);
+                }
+            }
+            // A value that is not clearly 0 or 1, before the change.
+            for odd in ["0x02".to_string(), "0x".into(), "".into(), "0x00\r\nVALUE: 0x01".into()] {
+                let (result, lines) = permanent(move |_, line| (line == READ).then(|| out(list(&odd))));
+                assert!(result.unwrap_err().contains(UNCHANGED));
+                assert_eq!(lines, ["connect", "login Diagnose", READ]);
+            }
+            // The change is refused.
+            let (result, lines) = permanent(|_, line| (line == SET).then(|| out(format!("error 5\r\n{PROMPT}"))));
+            assert!(result.unwrap_err().contains("Nothing was stored."));
+            assert_eq!(lines, ["connect", "login Diagnose", READ, SET]);
+            // The new value is another one, or cannot be read.
+            for after in [list("0x00"), list("0x11"), format!("1 2\r\n{PROMPT}"), PROMPT.to_string()] {
+                let (result, lines) = permanent(move |n, line| (line == READ && n == 1).then(|| out(after.clone())));
+                let error = result.unwrap_err();
+                assert!(error.starts_with("SSH was not made permanent (") && error.contains("Nothing was stored."), "{error}");
+                assert_eq!(lines, ["connect", "login Diagnose", READ, SET, READ]);
+            }
+        });
+    }
+
+    #[test]
+    fn a_link_that_drops_while_storing_leaves_it_open() {
+        for steps in [
+            || vec![Step::Disconnect],
+            || vec![Step::Out("storing".into()), Step::Disconnect],
+            || vec![Step::Out(format!("write error\r\n{PROMPT}"))],
+        ] {
+            with_own_work(OwnWork::NONE, || {
+                let (result, lines) = permanent(move |_, line| (line == STORE).then(steps));
+                let error = result.unwrap_err();
+                assert!(error.starts_with("It is not known whether the head unit has stored the setting"), "{error}");
+                assert_eq!(lines.last().unwrap(), STORE);
+            });
+        }
+        // A lost link keeps the next operation away for a while. An answer does not.
+        with_own_work(OwnWork::NONE, || {
+            permanent(|_, line| (line == STORE).then(|| vec![Step::Disconnect])).0.unwrap_err();
+            assert!(Operation::start(UnitFamily::Nbt).err().unwrap().contains("this app lost contact with the head unit"));
+        });
+        // Before that nothing was stored.
+        with_own_work(OwnWork::NONE, || {
+            let (result, lines) = permanent(|n, line| (line == READ && n == 1).then(|| vec![Step::Disconnect]));
+            assert!(result.unwrap_err().contains("Nothing was stored."));
+            assert_eq!(lines.last().unwrap(), READ);
+        });
+        with_own_work(OwnWork::NONE, || {
+            let (result, _) = permanent(|_, line| (line == "connect").then(|| vec![Step::Disconnect]));
+            assert!(result.unwrap_err().contains(UNCHANGED));
+            // Nothing was changing yet.
+            assert!(Operation::start(UnitFamily::Nbt).is_ok());
+        });
+    }
+
+    #[test]
+    fn sysetshell_is_started_in_another_way_when_the_shell_does_not_find_it() {
+        with_own_work(OwnWork::NONE, || {
+            let missing = |line: &str| out(format!("sh: {line}: cannot execute - No such file or directory\r\nhu-intel:/dev/shmem> "));
+            let (result, _) = permanent(move |_, line| match line {
+                _ if line == START[0] || line == START[1] => Some(missing(line)),
+                _ if line == START[2] => Some(out("syset:> ")),
+                _ => None,
+            });
+            result.unwrap();
+            let (result, lines) = permanent(move |_, line| START.contains(&line).then(|| missing(line)));
+            assert!(result.unwrap_err().starts_with("SSH was not made permanent (sysetshell did not start on the head unit)."));
+            assert!(lines.is_empty());
+        });
+    }
+
+    #[test]
+    fn only_an_nbt_on_the_port_of_the_unlock_file_is_changed() {
+        with_own_work(OwnWork::NONE, || {
+            block_on(async {
+                let operation = Operation::start(UnitFamily::Nbt).unwrap();
+                // Another port. Nothing connects.
+                let (port, seen) = listen(|_| panic!("no command")).await;
+                let error = make_nbt_ssh_permanent(&operation, &params(port), &logger()).await.unwrap_err();
+                assert!(error.starts_with("SSH can be made permanent only over port 31"), "{error}");
+                assert!(seen.commands.lock().unwrap().is_empty());
+
+                // Other units. The probe is the only command.
+                for unit in [NBT_EVO, "Linux entrynav 3.14 armv7l\n---MARKER---\nHAS_EN2\n---DF---\nIDI_ANSWER_END\n"] {
+                    let (port, seen) = listen(move |_| done(0, unit)).await;
+                    let error = make_permanent(&operation, &params(port), [port, closed_port()], &logger()).await.unwrap_err();
+                    assert!(error.starts_with("Unit mismatch: expected NBT (iDrive 4)") && error.ends_with("Nothing was changed."), "{error}");
+                    assert_eq!(seen.commands.lock().unwrap().len(), 1);
+                }
+
+                // SSH answers on the port of the unit itself too.
+                let (port, seen) = listen(|_| done(0, NBT)).await;
+                let (own_port, _) = listen(|_| panic!("no command")).await;
+                let result = make_permanent(&operation, &params(port), [port, own_port], &logger()).await.unwrap();
+                assert!(result.message.starts_with("SSH is already permanent on this head unit: it answers on port 22."));
+                assert_eq!(seen.commands.lock().unwrap().len(), 1);
+
+                // The stick is out, and only that port answers.
+                let closed = closed_port();
+                let error = make_permanent(&operation, &params(closed), [closed, own_port], &logger()).await.unwrap_err();
+                assert!(error.starts_with("SSH answers on port 22 of this address and not on port 31."), "{error}");
+            })
+        });
+    }
+
+    #[test]
+    fn reads_only_a_clear_value() {
+        assert_eq!(debug_value(&list("0x00").replace('\r', "")), Some(0));
+        assert_eq!(debug_value(&list("0x01").replace('\r', "")), Some(1));
+        assert_eq!(debug_value("\nSYS_DEBUG = 0x00000001\nsyset:> "), Some(1));
+        assert_eq!(debug_value("\n0\nsyset:> "), Some(0));
+        for unclear in ["\nsyset:> ", "\n1 2\nsyset:> ", "\n0\n1\nsyset:> ", "\n ID: 0xf0004109\nsyset:> ", "\nVALUE: 0x01 (old)\nsyset:> ", "\nSYS_DEBUG_2 = 1\nsyset:> "] {
+            assert_eq!(debug_value(unclear), None, "{unclear}");
+        }
+        assert!(in_shell("x\n# ") && in_shell("hu-intel:/dev/shmem> ") && !in_shell("syset:> "));
+        assert!(in_sysetshell("connected\nsyset:> ") && !in_sysetshell("hu-intel:/dev/shmem> "));
+        // Pieces of a line that is still on its way.
+        for piece in ["(. /etc/profile 2>", "/opt/sys/bin/sysetshell", "syset", ""] {
+            assert!(!in_shell(piece) && !in_sysetshell(piece), "{piece}");
+        }
+    }
+}
