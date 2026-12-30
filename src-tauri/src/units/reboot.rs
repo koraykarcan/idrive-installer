@@ -45,6 +45,7 @@ impl SshRestart {
 pub const CIC_HAS_NO_SSH: &str = "CIC HIGH has no SSH.";
 const NO_ANSWER: &str = "The head unit did not answer over SSH before the restart.";
 const UPDATE_RUNS: &str = "Not restarted: a software update of the car is running. Let it finish, and do not switch the head unit off meanwhile.";
+const SAID_NOTHING: &str = "The head unit did not say whether it restarts. Wait 3 minutes. If it did not restart by then, try again.";
 const JOB_RUNS: &str = "Not restarted: the head unit is still installing or removing a package. Wait a few minutes, then try again.";
 
 /// The unit is there, but gave no answer that can be used. An EntryNav2 may be busy with a job, and an NBT EVO
@@ -168,7 +169,9 @@ fn id4_refusal(reply: &Result<(i32, String), String>) -> Option<SshRestart> {
             return None;
         }
         Ok((_, out)) if out.contains(nbtevo_id4::UPDATE_RUNS) => return Some(SshRestart::Refused(UPDATE_RUNS.into())),
-        Ok((_, out)) => out.lines().map(str::trim).rfind(|l| !l.is_empty()).unwrap_or("no reason given"),
+        // The shell can have ended because the unit goes down.
+        Ok((_, out)) if out.trim().is_empty() => return Some(SshRestart::Refused(SAID_NOTHING.into())),
+        Ok((_, out)) => out.lines().map(str::trim).rfind(|l| !l.is_empty()).unwrap_or_default(),
     };
     Some(SshRestart::Refused(format!(
         "Not restarted: the package on the head unit did not allow it ({reason}). Wait a few minutes, then try again. \
@@ -320,12 +323,13 @@ mod tests {
     fn the_script_on_an_idrive_4_unit_can_refuse_the_restart() {
         let update = run(UnitFamily::NbtevoId4, ID4_PROBE, || done(1, "a software update is running: no reboot\n"), 0).0;
         assert_eq!(update, SshRestart::Refused(UPDATE_RUNS.into()));
-        let refusals: [fn() -> Vec<Step>; 7] = [
+        for reply in [|| done(1, ""), || done(0, ""), || done(143, "")] {
+            assert_eq!(run(UnitFamily::NbtevoId4, ID4_PROBE, reply, 0).0, SshRestart::Refused(SAID_NOTHING.into()));
+        }
+        let refusals: [fn() -> Vec<Step>; 5] = [
             // It waited for another start or stop.
             || done(1, "another start or stop has not ended after 150 s\n"),
             || done(1, "Killed\n"),
-            || done(1, ""),
-            || done(0, ""),
             || done(1, "stopped\nstop failed: no reboot\n"),
             || done(1, "the car's hotspot settings are not back: no reboot\n"),
             // It may still be stopping its programs.

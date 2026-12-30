@@ -24,6 +24,7 @@ const PACKAGE_ID: &str = "nbtevo_id4_aacp";
 
 /// Paths as hu-omap sees them.
 pub(super) const PLUGINS: &str = "/fs/sda1/opt/hmi/data/ID4/Plugins";
+const DATA: &str = "/fs/sda1/opt/hmi/data/ID4";
 pub(super) const DISK: &str = "/fs/sda1";
 pub(super) const SOFTWARE: &str = "/fs/sda0/opt/sys/etc/nbt_version.txt";
 pub(super) const AA_FOLDER: &str = "NbtAad4";
@@ -122,9 +123,12 @@ pub(super) fn restart_command() -> String {
     format!(
         "case \"`on -f {OMAP} pidin ar 2>/dev/null`\" in *[Ss][Ww][Dd][Ll]*) echo '{UPDATE_RUNS}: no reboot'; exit 1;; \
          '') echo 'the running programs could not be read: no reboot'; exit 1;; esac; \
-         F={OMAP}{PLUGINS}; [ -e $F/{SCRIPT} ] && [ -e $F/{AA_FOLDER}/{MARKER} ] && [ ! -h $F/{AA_FOLDER} ] || {{ \
+         F={OMAP}{PLUGINS}; [ -d {OMAP}{DATA} ] || {{ echo 'the data folder of iDrive 4 is not there: no reboot'; exit 1; }}; \
+         if [ ! -e $F/{SCRIPT} ]; then \
          [ -e $F/{HOTSPOT_COPY} ] && {{ echo 'the hotspot settings are not back, install the package again: no reboot'; exit 1; }}; \
-         echo IDI_NO_TOOL; exit 0; }}; \
+         echo IDI_NO_TOOL; exit 0; fi; \
+         [ -e $F/{AA_FOLDER}/{MARKER} ] && [ ! -h $F/{AA_FOLDER} ] || {{ \
+         echo 'the folder {AA_FOLDER} lacks the mark of its project: no reboot'; exit 1; }}; \
          R() {{ on -f {OMAP} sh {PLUGINS}/{SCRIPT} $1 </dev/null 2>&1; }}; \
          O=`R reboot`; echo \"$O\"; \
          case \"$O\" in *'stop failed'*|*'settings are not back'*) \
@@ -222,14 +226,14 @@ struct UnitState {
 impl UnitState {
     async fn read(session: &SshSession) -> Result<Self, String> {
         let command = format!(
-            "P={OMAP}{PLUGINS}; [ -d {OMAP}/fs/sda1/opt/hmi/data/ID4 ] && echo HAS_DATA; \
+            "P={OMAP}{PLUGINS}; [ -d {OMAP}{DATA} ] && echo HAS_DATA; \
              [ -e {OMAP}/fs/sda0/lib/libdce.so.1 ] && echo HAS_DECODER; \
              for D in $P $P/{AA_FOLDER} $P/{CARPLAY_FOLDER} $P/{AA_FOLDER}/wifi; do \
              if [ -h $D ]; then echo HAS_LINK; elif [ -e $D ] && [ ! -d $D ]; then echo HAS_LINK; fi; done; \
              for F in {AA_FOLDER} {CARPLAY_FOLDER}; do if [ -d $P/$F ]; then \
              if [ -e $P/$F/{MARKER} ] && [ ! -h $P/$F/{MARKER} ]; then echo OURS_$F; \
              elif L=`ls -A $P/$F` && [ -z \"$L\" ]; then echo EMPTY_$F; else echo FOREIGN_$F; fi; fi; done; \
-             for F in {SCRIPT} {HOTSPOT_COPY} {}; do [ -e $P/$F ] && echo FILE_$F; done; \
+             for F in {SCRIPT} {HOTSPOT_COPY} {NO_WIFI} {}; do [ -e $P/$F ] && echo FILE_$F; done; \
              for F in {}; do if [ -e $P/$F.new ] || [ -h $P/$F.new ]; then echo HAS_COPIES; fi; done; \
              on -f {OMAP} ls /dev/i2c/i2c_1/acp >/dev/null 2>&1 && echo HAS_APPLE_CHIP; \
              echo '---DF---'; on -f {OMAP} df -k 2>/dev/null; \
@@ -396,13 +400,17 @@ pub async fn install_nbtevo_id4(
     }
 
     let mut files: Vec<&PackageFile> = package.files.iter().collect();
+    if state.has_file(NO_WIFI) && !state.has_file(WIFI[0]) {
+        note("The files for USB Wi-Fi adapters were left out, as chosen in the project's own installer. To get them, remove the package and install it again.".into());
+        files.retain(|f| !WIFI.contains(&f.name));
+    }
     let mut new = unlike(&session, &files).await?;
     let work = Changing::start(operation, &session)?;
     if state.has("HAS_COPIES") {
         // Left by an installation that lost the link. They take the room that is counted below, and one that is
         // a link would be written through.
         step(&session, &remove_copies(), 30).await.map_err(|e| {
-            work.explain(format!("The copies of an earlier installation could not be removed ({e}). Nothing else was changed."))
+            tell(&work, e, |e| format!("The copies of an earlier installation could not be removed ({e}). Nothing else was changed."))
         })?;
         state = UnitState::read(&session).await.map_err(|e| work.explain(e))?;
     }
@@ -426,7 +434,7 @@ pub async fn install_nbtevo_id4(
         if !session.is_lost() {
             let _ = step(&session, &remove_copies(), 30).await;
         }
-        return Err(work.explain(format!("Copying the files failed ({e}). What was installed before is still there. Try again.")));
+        return Err(tell(&work, e, |e| format!("Copying the files failed ({e}). What was installed before is still there. Try again.")));
     }
 
     logger.info(LOG_SRC, "Switching over to the new files...");
@@ -458,6 +466,15 @@ pub async fn install_nbtevo_id4(
         host_key_fingerprint: Some(session.host_key_fingerprint.clone()),
         details,
     })
+}
+
+/// The error of a step for the user. After a lost link another advice counts than after a step that failed.
+fn tell(work: &Changing, error: String, failed: impl Fn(String) -> String) -> String {
+    if work.lost() {
+        work.explain(error)
+    } else {
+        failed(error)
+    }
 }
 
 /// Old and new files can be mixed now, and a restart would load them.
@@ -597,13 +614,13 @@ pub async fn uninstall_nbtevo_id4(
     let mut steps = vec![hotspot_is_back.clone(), format!("rm -f {}", manifests.join(" "))];
     steps.extend(ours.iter().map(|f| {
         format!(
-            "( cd {OMAP}{PLUGINS}/{f} && for E in * .[!.]*; do \
-             if [ \"$E\" != {MARKER} ] && [ \"$E\" != ap.bak ] && {{ [ -e \"$E\" ] || [ -h \"$E\" ]; }}; then \
-             on -f {OMAP} rm -rf {PLUGINS}/{f}/\"$E\" || exit 1; fi; done ) && {hotspot_is_back} && on -f {OMAP} rm -rf {PLUGINS}/{f} && [ ! -e {OMAP}{PLUGINS}/{f} ]"
+            "( D={OMAP}{PLUGINS}/{f}; for E in $D/* $D/.[!.]*; do N=\"${{E##*/}}\"; \
+             if [ \"$N\" != {MARKER} ] && [ \"$N\" != ap.bak ] && {{ [ -e \"$E\" ] || [ -h \"$E\" ]; }}; then \
+             on -f {OMAP} rm -rf {PLUGINS}/{f}/\"$N\" || exit 1; fi; done ) && {hotspot_is_back} && on -f {OMAP} rm -rf {PLUGINS}/{f} && [ ! -e {OMAP}{PLUGINS}/{f} ]"
         )
     }));
     step(&session, &format!("trap '' 1; {}", steps.join(" && ")), 120).await.map_err(|e| {
-        work.explain(format!("The package could not be removed completely ({e}). Restart the head unit and remove it again."))
+        tell(&work, e, |e| format!("The package could not be removed completely ({e}). Restart the head unit and remove it again."))
     })?;
     // The folder around them goes only if this project made it and nobody else uses it.
     let _ = step(
@@ -956,7 +973,7 @@ pub(crate) mod tests {
             }
             let lost: Fault = |c| c.contains("nbt-carplay.new").then(|| vec![Step::Disconnect]);
             let error = unit.run(Some(&zip_of("new")), lost).unwrap_err();
-            assert!(error.starts_with("This app lost contact"), "{error}");
+            assert!(error.starts_with("This app lost contact") && !error.contains("Try again."), "{error}");
             let mut files = unit.files();
             files.retain(|name, _| !name.ends_with(".new"));
             assert_eq!(files, installed("old"));
@@ -1042,6 +1059,20 @@ pub(crate) mod tests {
             assert!(result.details[0].contains("USB Wi-Fi"), "{result:?}");
             let mut want = installed("new");
             WIFI.iter().for_each(|name| drop(want.remove(*name)));
+            assert_eq!(unit.files(), want);
+        }
+
+        #[test]
+        fn wifi_files_that_the_user_left_out_stay_out() {
+            let unit = Unit::new("no-wifi");
+            unit.install("old").unwrap();
+            WIFI.iter().for_each(|name| std::fs::remove_file(unit.plugin(name)).unwrap());
+            unit.put(&format!("{PLUGINS}/{NO_WIFI}"), "left out");
+            let details = unit.install("new").unwrap().details;
+            assert!(details.len() == 1 && details[0].contains("as chosen"), "{details:?}");
+            let mut want = installed("new");
+            WIFI.iter().for_each(|name| drop(want.remove(*name)));
+            want.insert(NO_WIFI.into(), b"left out".to_vec());
             assert_eq!(unit.files(), want);
         }
 
@@ -1182,7 +1213,12 @@ pub(crate) mod tests {
             let unit = Unit::new("restart-refused");
             assert_eq!(unit.restart(), ("IDI_NO_TOOL\n".into(), 0));
             unit.put(&format!("{PLUGINS}/{SCRIPT}"), REFUSES);
-            assert_eq!(unit.restart(), ("IDI_NO_TOOL\n".into(), 0));
+            let (text, code) = unit.restart();
+            assert!(code == 1 && text.contains("lacks the mark"), "{text}");
+            std::fs::rename(unit.root.join("fs/sda1"), unit.root.join("fs/off")).unwrap();
+            let (text, code) = unit.restart();
+            assert!(code == 1 && text.contains("data folder"), "{text}");
+            std::fs::rename(unit.root.join("fs/off"), unit.root.join("fs/sda1")).unwrap();
             unit.put(&format!("{PLUGINS}/NbtAad4/{MARKER}"), "nbt-aad");
             unit.tool("pidin", "echo '4711 /opt/sys/bin/swdlMain'");
             assert_eq!(unit.restart(), (format!("{UPDATE_RUNS}: no reboot\n"), 1));
