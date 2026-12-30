@@ -30,6 +30,14 @@ their SHA-256 digests before installation if upstream publishes them. Each packa
   <https://github.com/Sq00ky/Supra-iDrive6-Android-Auto>
   - Required Notice: `Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)`
   - Licensed under PolyForm Noncommercial License 1.0.0.
+- **NBT EVO iDrive 4 CarPlay & Android Auto**: Kordoff @ Cars Done —
+  <https://github.com/cars-done/NBT-EVO-ID4-AACP>
+  - Licensed under PolyForm Noncommercial License 1.0.0; the CarPlay program, the program for USB Wi-Fi adapters,
+    the cluster code and the installer are under GPL-3.0-only (see upstream `NOTICE.md`,
+    which also has the Required Notices of the projects it builds on: nanaisu, Valentin Radu, Rainer Tok and
+    JayJay3071).
+  - `src-tauri/src/units/nbtevo_id4.rs` follows the steps, paths and lists of its `installer/headunit.py`
+    (© 2026 Kordoff @ Cars Done, GPL-3.0-only), written anew in Rust in December 2026.
 - **CIC HIGH Android Auto (AAPlugin)**: josemalm32 —
   <https://github.com/josemalm32/bmw-cic-androidauto>
   - Licensed under PolyForm Noncommercial License 1.0.0.

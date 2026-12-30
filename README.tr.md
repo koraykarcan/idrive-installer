@@ -26,7 +26,7 @@ Her paket tek bir üniteye uyar. Ünitenizi öğrenmenin en kısa yolu, araçtak
 | Harita adı | Ünite | Yıllar (yaklaşık) | Destek |
 |---|---|---|---|
 | **Next** | NBT (iDrive 4) | 2012–2018 | Var |
-| **Evo** | NBT EVO (iDrive 5 / 6) | 2014 ve sonrası | Var, iDrive 4 yazılımı hariç |
+| **Evo** | NBT EVO (iDrive 4, 5 veya 6) | 2014 ve sonrası | Var, iDrive 4'ün uygulamada ayrı sayfası var |
 | **Way** | EntryNav2 (Entry Evo) | 2016 ve sonrası | Var |
 | **Premium** | CIC HIGH (iDrive 3) | 2008–2016 | Var |
 | **Route** | EntryNav, ilk nesil | 2013–2017 | Yok |
@@ -66,7 +66,7 @@ Uygulama ücretli bir Apple veya Microsoft sertifikasıyla imzalı değildir, bu
 3. **Üniteyi Kontrol Et**'i seçin. Bu adım yalnızca okur. Ünite uyuşmazsa uygulama kurulumu engeller.
 4. **Paketi Kur**'u seçin, hazır olduğunuzda üniteyi yeniden başlatın. **Paketi Kaldır** da aynı sayfadadır.
 
-SSH kapalıysa NBT ve NBT EVO için **SSH Aç** sayfasına bakın.
+SSH kapalıysa NBT ve iDrive 5 veya 6'lı NBT EVO için **SSH Aç** sayfasına bakın. iDrive 4 için uygulamada SSH açan bir araç yok.
 
 <details>
 <summary>Diğer ekran görüntüleri</summary>
@@ -87,6 +87,7 @@ SSH kapalıysa NBT ve NBT EVO için **SSH Aç** sayfasına bakın.
 | **NBT** | CarPlay & Android Auto | [`valinet/nbt-aacp`](https://github.com/valinet/nbt-aacp) | SSH / USB | Beta |
 | **NBT EVO** | CarPlay Advanced Settings | [`st1ng/nbtevo-carplay-advanced`](https://github.com/st1ng/nbtevo-carplay-advanced) | SSH | Beta |
 | **NBT EVO** | Android Auto (NBT-AAD) | [`Sq00ky/Supra-iDrive6-Android-Auto`](https://github.com/Sq00ky/Supra-iDrive6-Android-Auto) | SSH | Beta |
+| **NBT EVO, iDrive 4** | CarPlay & Android Auto | [`cars-done/NBT-EVO-ID4-AACP`](https://github.com/cars-done/NBT-EVO-ID4-AACP) | SSH | Beta |
 | **CIC HIGH** | Android Auto (AAPlugin) | [`josemalm32/bmw-cic-androidauto`](https://github.com/josemalm32/bmw-cic-androidauto) | USB | Beta |
 | **CIC HIGH** | Apple CarPlay (CPPlugin) | [`wdijahah/bmw-cic-mmi`](https://github.com/wdijahah/bmw-cic-mmi) | USB | Beta |
 

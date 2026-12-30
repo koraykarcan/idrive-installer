@@ -4,7 +4,8 @@ use crate::core::ssh::{SshSession, COMMAND_REFUSED, LOGIN_TIMED_OUT};
 use crate::releases::catalog::UnitFamily;
 use crate::units::entrynav2_job::installed;
 use crate::units::nbtevo::detect_omap_target;
-use crate::units::{probe_ssh_unit, NoTarget};
+use crate::units::nbtevo_id4;
+use crate::units::{probe_ssh_unit, NoTarget, OMAP};
 use std::time::Duration;
 
 /// Printed by a unit that is still running some time after it accepted the restart.
@@ -91,7 +92,7 @@ async fn restart(session: &SshSession, unit: UnitFamily, pause: Duration, taken:
         return no_clear_answer(unit, NO_ANSWER.into());
     }
     let (command, are_you_there) = match unit {
-        UnitFamily::Entrynav2 | UnitFamily::Nbt => {
+        UnitFamily::Entrynav2 | UnitFamily::Nbt | UnitFamily::NbtevoId4 => {
             match probe_ssh_unit(session, unit).await {
                 Ok(probe) if probe.matches_expected => {}
                 Ok(probe) => return SshRestart::Refused(wrong_unit(unit, probe.detected_unit)),
@@ -105,8 +106,11 @@ async fn restart(session: &SshSession, unit: UnitFamily, pause: Duration, taken:
                     Err(e) => return no_clear_answer(unit, e),
                 }
             }
-            let command = if unit == UnitFamily::Nbt { NBT } else { ENTRYNAV2 };
-            (command.to_string(), "true".to_string())
+            match unit {
+                UnitFamily::NbtevoId4 => (nbtevo_id4::restart_command(), format!("on -f {OMAP} sh -c true")),
+                UnitFamily::Nbt => (NBT.to_string(), "true".to_string()),
+                _ => (ENTRYNAV2.to_string(), "true".to_string()),
+            }
         }
         UnitFamily::Nbtevo => match detect_omap_target(session).await {
             Ok(omap) => (omap.ksh_cmd(NBTEVO), omap.ksh_cmd("true")),
@@ -120,8 +124,10 @@ async fn restart(session: &SshSession, unit: UnitFamily, pause: Duration, taken:
         return SshRestart::Failed(NO_ANSWER.into());
     }
     *taken = true;
+    // The script on an iDrive 4 unit first stops its programs, which can take minutes.
+    let timeout = Duration::from_secs(if unit == UnitFamily::NbtevoId4 { 330 } else { 60 });
     let reply = session
-        .exec(&command, Duration::from_secs(60))
+        .exec(&command, timeout)
         .await
         .map(|out| (out.exit_code, out.stdout));
     let printed = |marker| reply.as_ref().is_ok_and(|(_, out)| out.contains(marker));
@@ -130,7 +136,25 @@ async fn restart(session: &SshSession, unit: UnitFamily, pause: Duration, taken:
     if still_up && did_not_begin(&reply) {
         *taken = false;
     }
+    if unit == UnitFamily::NbtevoId4 && still_up {
+        if let Some(refused) = id4_refusal(&reply) {
+            return refused;
+        }
+    }
     judge(reply, still_up)
+}
+
+/// Why the script on an iDrive 4 unit did not restart it. It refuses during a software update of the car, and
+/// while the hotspot has other settings than the car's own. Then the gateway must not reset the unit either.
+fn id4_refusal(reply: &Result<(i32, String), String>) -> Option<SshRestart> {
+    let reason = match reply {
+        Err(e) if e.starts_with(COMMAND_REFUSED) => return None,
+        Err(e) => e.as_str(),
+        Ok((_, out)) => out.lines().map(str::trim).find(|l| l.contains("no reboot") && !l.contains("not found"))?,
+    };
+    Some(SshRestart::Refused(format!(
+        "Not restarted: the package on the head unit did not allow it ({reason}). Wait a few minutes, then try again."
+    )))
 }
 
 /// Whether the reply proves that no restart began: the command did not run, found no tool, or ended with its
@@ -200,6 +224,7 @@ mod tests {
     const EN2_PROBE: &str = "Linux entrynav 3.8.13 armv7l GNU/Linux\n---MARKER---\nHAS_EN2\n";
     const NBT_PROBE: &str = "QNX hu 6.5.0 x86pc x86\n---MARKER---\nHAS_NBT_RW\n";
     const STARTING_PROBE: &str = "QNX hu-jacinto 6.5.0 J5 armle\n---MARKER---\nHAS_NBT_RW\n";
+    const ID4_PROBE: &str = "QNX hu-jacinto 6.5.0 J5 armle\n---MARKER---\nHAS_ID4\nHAS_OMAP\n";
     const EVO_TARGET: &str = "S=QNX\nN=hu-jacinto\nEVO_ID5\nEVO_OMAP\n";
 
     fn is_restart(command: &str) -> bool {
@@ -267,6 +292,35 @@ mod tests {
         // hu-jacinto keeps the connection while hu-omap is down.
         for reply in [|| done(0, ""), || done(1, "")] {
             assert_eq!(run(UnitFamily::Nbtevo, EVO_TARGET, reply, 1).0, SshRestart::Restarting);
+            assert_eq!(run(UnitFamily::NbtevoId4, ID4_PROBE, reply, 1).0, SshRestart::Restarting);
+        }
+    }
+
+    /// The gateway resets a unit after `Failed`, but not after `Refused`.
+    #[test]
+    fn the_script_on_an_idrive_4_unit_can_refuse_the_restart() {
+        let refusals: [fn() -> Vec<Step>; 4] = [
+            || done(1, "a software update is running: no reboot\n"),
+            || done(1, "stopped\nstop failed: no reboot\n"),
+            || done(1, "the car's hotspot settings are not back: no reboot\n"),
+            // It may still be stopping its programs.
+            || vec![Step::Eof, Step::Close],
+        ];
+        for reply in refusals {
+            let (result, _) = run(UnitFamily::NbtevoId4, ID4_PROBE, reply, 0);
+            assert!(matches!(&result, SshRestart::Refused(e) if e.starts_with("Not restarted: the package")), "{result:?}");
+        }
+        let failures: [fn() -> Vec<Step>; 5] = [
+            || done(1, "OnOffDSICommander not found: no reboot\n"),
+            || done(0, NO_TOOL),
+            || done(1, ""),
+            || done(0, "reboot: /opt/car/bin/OnOffDSICommander ecureset\nIDI_STILL_UP\n"),
+            || vec![Step::Refuse],
+        ];
+        for (n, reply) in failures.into_iter().enumerate() {
+            let (result, _, taken) = run_and_mark(UnitFamily::NbtevoId4, ID4_PROBE, reply, 0);
+            // Number 3 took the restart and may still go down.
+            assert!(matches!(result, SshRestart::Failed(_)) && taken == (n == 3), "{n}: {result:?}");
         }
     }
 
@@ -331,6 +385,9 @@ mod tests {
             (UnitFamily::Nbt, "QNX hu-jacinto 6.5.0 J5 armle\n---MARKER---\nHAS_OMAP\nHAS_NBT_RW\n"),
             (UnitFamily::Nbtevo, "S=QNX\nN=hu-jacinto\nEVO_OMAP\n"),
             (UnitFamily::Nbtevo, "S=QNX\nN=hu-omap\n"),
+            (UnitFamily::Nbt, ID4_PROBE),
+            (UnitFamily::NbtevoId4, NBT_PROBE),
+            (UnitFamily::NbtevoId4, "QNX hu-jacinto 6.5.0 J5 armle\n---MARKER---\nHAS_ID5\nHAS_ID4\nHAS_OMAP\n"),
         ] {
             let (result, seen) = run(unit, probe, || done(0, ""), 0);
             assert!(matches!(result, SshRestart::Refused(_)), "{unit:?}: {result:?}");

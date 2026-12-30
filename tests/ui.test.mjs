@@ -73,7 +73,7 @@ after(() => vite.close());
 
 const EVO_IDRIVE4 =
   "This is an NBT EVO without iDrive 5 or 6 software (likely iDrive 4, software 001.xxx). " +
-  "The NBT EVO packages need iDrive 5 or 6. If the head unit was only just switched on, wait 2 minutes and check again. " +
+  "iDrive 4 has a page of its own here: NBT EVO iDrive 4. If the head unit was only just switched on, wait 2 minutes and check again. " +
   "Nothing was written.";
 
 test("refreshing keeps the pre-release box as the user set it", async () => {
@@ -130,7 +130,7 @@ test("only a file with a published digest is called verified", async () => {
   }
 });
 
-test("the identify page says that iDrive 5 or 6 is needed", () => {
+test("the identify page says why an NBT EVO without a known iDrive does not fit", () => {
   setLang("en");
   const state = identify.createIdentifyViewState();
   state.probe = { detected_unit: null, matches_expected: false, os_info: "QNX hu-jacinto", warnings: [EVO_IDRIVE4] };
@@ -140,6 +140,20 @@ test("the identify page says that iDrive 5 or 6 is needed", () => {
   const banner = container.all().find((e) => e.className === "banner banner-danger");
   assert.ok(banner.textContent.includes("not supported"));
   assert.ok(banner.textContent.includes(EVO_IDRIVE4));
+});
+
+test("a map of an NBT EVO leads to both of its pages", () => {
+  setLang("en");
+  const opened = [];
+  const show = (versionText) => {
+    const container = new FakeElement("div");
+    const state = { ...identify.createIdentifyViewState(), versionText };
+    identify.renderIdentifyView(container, state, { onOpenUnit: (unit) => opened.push(unit) }, () => {});
+    return container.all().find((e) => e.className === "banner banner-success").all().filter((e) => e.tag === "button");
+  };
+  for (const button of show("Road Map EUROPE Evo 2022-1")) button.dispatchEvent(new Event("click"));
+  assert.deepEqual(opened, ["nbtevo", "nbtevo_id4"]);
+  assert.equal(show("Road Map EUROPE Next 2022-1").length, 1);
 });
 
 /** A device on the cable, seen by a search through a gateway. */

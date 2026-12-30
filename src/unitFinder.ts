@@ -45,7 +45,7 @@ export interface MapFamily {
  */
 export const MAP_FAMILIES: readonly MapFamily[] = [
   { mapWord: "Next", unitName: "NBT (iDrive 4)", years: "2012–2018", match: { kind: "supported", unit: "nbt" } },
-  { mapWord: "Evo", unitName: "NBT EVO (iDrive 5 / 6)", years: "2014+", match: { kind: "supported", unit: "nbtevo" } },
+  { mapWord: "Evo", unitName: "NBT EVO (iDrive 4 / 5 / 6)", years: "2014+", match: { kind: "supported", unit: "nbtevo" } },
   { mapWord: "Way", unitName: "EntryNav2 (Entry Evo)", years: "2016+", match: { kind: "supported", unit: "entrynav2" } },
   { mapWord: "Premium", unitName: "CIC HIGH (iDrive 3)", years: "2008–2016", match: { kind: "supported", unit: "cic" } },
   { mapWord: "Route", unitName: "EntryNav", years: "2013–2017", match: { kind: "unsupported", unit: "entrynav" } },

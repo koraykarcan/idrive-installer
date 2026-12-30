@@ -59,7 +59,7 @@ import {
 const THEME_STORAGE_KEY = "idrive-installer-theme";
 const LAST_UNIT_STORAGE_KEY = "idrive-installer-last-unit";
 const MAX_CLIENT_LOGS = 5000;
-const UNIT_TABS: readonly UnitFamily[] = ["entrynav2", "nbt", "nbtevo", "cic"];
+const UNIT_TABS: readonly UnitFamily[] = ["entrynav2", "nbt", "nbtevo", "nbtevo_id4", "cic"];
 
 /** Opens the page of the unit used last time; new users start by finding out which one they have. */
 function loadInitialTab(): NavTab {
@@ -142,6 +142,7 @@ async function bootstrap(): Promise<void> {
       entrynav2: createUnitViewState("entrynav2", "entrynav2_carplay"),
       nbt: createUnitViewState("nbt", "nbt_valinet"),
       nbtevo: createUnitViewState("nbtevo", "nbtevo_carplay_adv"),
+      nbtevo_id4: createUnitViewState("nbtevo_id4", "nbtevo_id4_aacp"),
     },
     cicState: createCicViewState(),
     sshOpenState: createSshOpenViewState(),
@@ -246,7 +247,8 @@ async function bootstrap(): Promise<void> {
         break;
       case "entrynav2":
       case "nbt":
-      case "nbtevo": {
+      case "nbtevo":
+      case "nbtevo_id4": {
         const unit = state.activeTab;
         renderUnitView(
           mainEl,

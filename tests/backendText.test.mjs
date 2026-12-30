@@ -38,6 +38,27 @@ const cases = [
     "Wrote and verified NBT_SSH.BIN on /Volumes/MY.STICK. Eject safely, insert in the NBT USB port, and run iDrive > Settings > Software Update (an error at the end is normal). Leave the stick in for 10 minutes with the ignition on, then restart the head unit with the stick still in: SSH opens on port 31. One owner needed 30 minutes, and some NBT software does not take the stick.",
     "NBT_SSH.BIN dosyası /Volumes/MY.STICK belleğine yazıldı ve doğrulandı. Belleği güvenle çıkarıp NBT'nin USB girişine takın, iDrive > Ayarlar > Yazılım güncelleme'yi açın (sonunda hata çıkması normaldir). Kontak açıkken belleği 10 dakika takılı bırakın, sonra bellek takılıyken üniteyi yeniden başlatın: SSH 31 numaralı portta açılır. Bir araç sahibinde 30 dakika gerekti, bazı NBT yazılımları ise belleği kabul etmiyor.",
   ],
+  ["NBT EVO iDrive 4 CarPlay/AA detected", "NBT EVO iDrive 4 CarPlay/AA bulundu"],
+  [
+    "The project has not listed this head unit software yet: NBTevo_Z99999X. The package may not work on it. Install it only if you accept that.",
+    "Proje bu ünite yazılımını henüz listelemedi: NBTevo_Z99999X.",
+  ],
+  [
+    "The data disk of the head unit (/fs/sda1) is full: 1000 KB are free, 2025 KB are needed. Nothing was changed. Trips that the navigation has recorded can fill it. Ask on the project's page before you delete anything there.",
+    "Ünitenin veri diski (/fs/sda1) dolu: 1000 KB boş, 2025 KB gerekli.",
+  ],
+  [
+    "The installation is not complete (exit 1: Resource busy). Do not restart the head unit. Install again.",
+    "Kurulum tamamlanmadı (exit 1: Resource busy). Üniteyi yeniden başlatmayın, paketi yeniden kurun.",
+  ],
+  [
+    "Apple CarPlay and Android Auto for iDrive 4 installed (1.7.4 beta). All files were read back and are the same. Restart the head unit.",
+    "iDrive 4 için Apple CarPlay ve Android Auto kuruldu (1.7.4 beta).",
+  ],
+  [
+    "Not restarted: the package on the head unit did not allow it (a software update is running: no reboot). Wait a few minutes, then try again.",
+    "Yeniden başlatılmadı: ünitedeki paket izin vermedi (a software update is running: no reboot).",
+  ],
   ["No license stated", "Lisans belirtilmemiş"],
   ["Freeware, non-commercial", "Ücretsiz, ticari olmayan kullanım için"],
   ["GPL-3.0-or-later, parts PolyForm Noncommercial 1.0.0", "GPL-3.0-or-later, bazı bölümleri PolyForm Noncommercial 1.0.0"],
@@ -57,7 +78,7 @@ const cases = [
   ["Not restarted: this is not the selected head unit (expected Nbt, detected unknown). If iDrive is still starting, wait 2 minutes and try again.", "Yeniden başlatılmadı: bağlı ünite seçilen ünite değil (seçilen: Nbt, bulunan: unknown)."],
   ["CIC HIGH has no SSH.", "CIC HIGH ünitesinde SSH yok."],
   ["Expected QNX on NBT EVO, but detected 'Linux' (entrynav). Nothing was written.", "Bağlı ünite NBT EVO değil (bulunan sistem: Linux, entrynav)."],
-  ["This is an NBT EVO without iDrive 5 or 6 software (likely iDrive 4, software 001.xxx). The NBT EVO packages need iDrive 5 or 6. If the head unit was only just switched on, wait 2 minutes and check again. Nothing was written.", "Bu, iDrive 5 veya 6 yazılımı olmayan bir NBT EVO (büyük olasılıkla iDrive 4, yazılım 001.xxx). NBT EVO paketleri iDrive 5 veya 6 ister. Ünite yeni açıldıysa 2 dakika bekleyip yeniden kontrol edin. Hiçbir şey yazılmadı."],
+  ["This is an NBT EVO without iDrive 5 or 6 software (likely iDrive 4, software 001.xxx). iDrive 4 has a page of its own here: NBT EVO iDrive 4. If the head unit was only just switched on, wait 2 minutes and check again. Nothing was written.", "Bu, iDrive 5 veya 6 yazılımı olmayan bir NBT EVO (büyük olasılıkla iDrive 4, yazılım 001.xxx). iDrive 4 için programda ayrı bir sayfa var: NBT EVO iDrive 4. Ünite yeni açıldıysa 2 dakika bekleyip yeniden kontrol edin. Hiçbir şey yazılmadı."],
   ["Could not tell yet whether this is an NBT or an NBT EVO (node hu-jacinto: no hu-intel and no hu-omap board seen). Wait until iDrive has fully started (about 2 minutes after ignition) and try again. Nothing was written.", "Ünitenin NBT mi NBT EVO mu olduğu henüz anlaşılamadı (hu-jacinto: hu-intel ve hu-omap kartı görülmedi). iDrive tamamen açılana kadar bekleyin (kontak açıldıktan sonra yaklaşık 2 dakika) ve yeniden deneyin. Hiçbir şey yazılmadı."],
   ["This is an NBT, but the board that answers over SSH has no HMI data folder (/var/opt/hmi/data/rw). If iDrive is still starting, wait 2 minutes and try again. Nothing was changed.", "Bu bir NBT, ancak SSH üzerinden yanıt veren kartta HMI veri klasörü (/var/opt/hmi/data/rw) yok. iDrive hâlâ açılıyorsa 2 dakika bekleyip tekrar deneyin. Hiçbir şey değiştirilmedi."],
   ["Could not read the head unit's CarPlay library (Timed out downloading /opt/x.so). Nothing was written.", "Ünitenin CarPlay kütüphanesi okunamadı (Timed out downloading /opt/x.so). Hiçbir şey yazılmadı."],

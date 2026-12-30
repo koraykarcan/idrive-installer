@@ -541,6 +541,119 @@ export const GUIDES: Record<UnitFamily, UnitGuide> = {
     ],
   },
 
+  nbtevo_id4: {
+    warning: [
+      "Bu paket yeni ve az sayıda arabada denendi. Arabanız geri vitesteyken CarPlay veya Android Auto başlarsa telefonun görüntüsü geri görüş kamerasını örtebilir. Kameraya güvenmeyin, önce park hâlinde deneyin.",
+      "This package is new and was tried in few cars. If CarPlay or Android Auto starts while the car is in reverse, the phone's picture can cover the reversing camera. Do not rely on the camera, and try it while parked first.",
+    ],
+    need: [
+      NEED_ENET,
+      [
+        "iDrive 4 yazılımlı bir NBT EVO. Yazılımı \"NBTevo_E16202A\" gibi bir ad taşır. Program bağlanınca kendisi denetler.",
+        "An NBT EVO with iDrive 4 software, with a name such as \"NBTevo_E16202A\". The app checks this itself when it connects.",
+      ],
+      [
+        "Ünitede açık SSH ve root parolası. Paket SSH'yi açmaz. \"{navSshOpen}\" sayfasındaki NBT EVO araçları iDrive 5 ve 6 içindir.",
+        "SSH open on the head unit, and its root password. The package does not open SSH. The NBT EVO tools on the \"{navSshOpen}\" page are for iDrive 5 and 6.",
+      ],
+      [
+        "Apple CarPlay için ünitede Apple çipi olmalı. Program görmezse söyler. Android Auto çipsiz çalışır.",
+        "For Apple CarPlay the head unit needs its Apple chip. The app tells you if it does not see one. Android Auto works without it.",
+      ],
+    ],
+    parts: [
+      {
+        title: HOME,
+        steps: [
+          [
+            "\"{navNbtevoId4}\" sayfasını açın. Paket hem CarPlay'i hem Android Auto'yu kurar. En yeni sürümü bırakın, 1.7.1'den eskiler kurulmaz.",
+            "Open the \"{navNbtevoId4}\" page. The package installs both CarPlay and Android Auto. Keep the newest release; those before 1.7.1 are not installed.",
+          ],
+          PRE_DOWNLOAD,
+        ],
+      },
+      {
+        title: CAR,
+        steps: [
+          PARK,
+          PLUG_ENET,
+          [
+            "\"{discoverBtn}\" düğmesine, sonra bulunan ünitenin yanındaki \"{useCandidate}\" düğmesine basın ve root parolasını yazın.",
+            "Press \"{discoverBtn}\", then \"{useCandidate}\" next to the unit it finds, and type the root password.",
+          ],
+          CHECK,
+          [
+            "Program yazılımınızın projenin listesinde olmadığını söylerse paket orada çalışmayabilir. Yalnızca bunu kabul ediyorsanız kurun.",
+            "If the app says that the project has not listed your software yet, the package may not work on it. Install only if you accept that.",
+          ],
+          INSTALL,
+          [
+            "\"{rebootBtn}\" düğmesine bir kez basın. Ekran yaklaşık bir dakika kararır.",
+            "Press \"{rebootBtn}\" once. The screen goes dark for about a minute.",
+          ],
+        ],
+      },
+      {
+        title: ["Kurulumdan sonra", "After installing"],
+        steps: [
+          [
+            "Telefonu arabayla Bluetooth üzerinden eşleştirin. Android Auto bunu kabloyla da ister.",
+            "Pair the phone with the car over Bluetooth. Android Auto needs this with a cable too.",
+          ],
+          [
+            "Multimedya menüsünde Android Auto veya Apple CarPlay'i seçin, sonra Open satırına basın.",
+            "In the Multimedia menu choose Android Auto or Apple CarPlay, then Open.",
+          ],
+          [
+            "Kablosuz için telefonda Wi-Fi'ı açın. Kablo için menüde Connection satırını Wired (USB) yapın, Restart'a basın ve telefonu takın.",
+            "Without a cable, turn on Wi-Fi on the phone. With a cable, set Connection to Wired (USB) in the menu, press Restart, then plug the phone in.",
+          ],
+        ],
+      },
+      {
+        title: ["Güncelleme ve kaldırma", "Updating and removing"],
+        steps: [
+          [
+            "Güncellemek için yeni sürümü seçip \"{installBtn}\" düğmesine basın. Arabadaki ayarlarınız kalır.",
+            "To update, choose the new release and press \"{installBtn}\". Your settings in the car are kept.",
+          ],
+          [
+            "Kaldırmak için bağlanın, \"{probeBtn}\", sonra \"{uninstallBtn}\" düğmesine basın. Arabanın kendi Wi-Fi ayarları önce geri konur, paketin ayarları silinir. Menüler yeniden başlatınca kaybolur.",
+            "To remove it, connect, press \"{probeBtn}\", then \"{uninstallBtn}\". The car's own Wi-Fi settings are put back first, and the settings of the package are deleted. The menu entries go with the next restart.",
+          ],
+        ],
+      },
+    ],
+    problems: [
+      {
+        problem: ["Program diskin dolu olduğunu söylüyor", "The app says that the disk is full"],
+        answer: [
+          "Navigasyonun kaydettiği yolculuklar diski doldurmuş olabilir. Orada bir şey silmeden önce projenin sayfasında sorun.",
+          "Trips that the navigation has recorded may fill it. Ask on the project's page before you delete anything there.",
+        ],
+      },
+      {
+        problem: ["Telefon bağlanmıyor", "The phone does not connect"],
+        answer: [
+          "Paketin menüsünde Restart'a basın. Olmazsa telefonu arabadan, arabayı telefondan silip yeniden eşleştirin.",
+          "Press Restart in the menu of the package. If that does not help, delete the phone in the car and the car on the phone, and pair them again.",
+        ],
+      },
+      {
+        problem: ["Yeniden başlattıktan sonra bağlanılamıyor", "No connection after a restart"],
+        answer: [
+          "SSH bazı ünitelerde yeniden başlatınca kapanır. Program ancak SSH yeniden açılınca bağlanır.",
+          "On some units SSH closes with a restart. The app can connect again only when SSH is open.",
+        ],
+      },
+      PROBLEM_CONNECTION_LOST,
+    ],
+    links: [
+      { label: "cars-done/NBT-EVO-ID4-AACP", url: "https://github.com/cars-done/NBT-EVO-ID4-AACP#readme" },
+      { label: "INSTALL.md", url: "https://github.com/cars-done/NBT-EVO-ID4-AACP/blob/main/INSTALL.md" },
+    ],
+  },
+
   cic: {
     warning: [
       "CIC HIGH paketleri, kendi sertifika ve anahtar dosyalarınız olmadan kurulamaz. Uygulama bu dosyaları vermez, paketin içinden çıkanları da kullanmaz. Elinizde yoksa başlamadan önce projelerin sayfalarını okuyun.",

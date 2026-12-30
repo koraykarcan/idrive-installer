@@ -4,6 +4,7 @@ pub mod entrynav2_job;
 pub mod nbt;
 pub mod nbt_check;
 pub mod nbtevo;
+pub mod nbtevo_id4;
 pub mod own_work;
 pub mod reboot;
 pub mod ssh_unlock;
@@ -96,6 +97,16 @@ pub(crate) fn parse_df_avail_kb(output: &str) -> Option<u64> {
     None
 }
 
+/// The available space on the file system that is mounted at `mount`, from `df -k`.
+pub(crate) fn parse_df_mount_kb(output: &str, mount: &str) -> Option<u64> {
+    output.lines().find_map(|line| match line.split_whitespace().collect::<Vec<_>>()[..] {
+        [_, _, _, available, percent, at] if percent.ends_with('%') && at.trim_end_matches('/') == mount => {
+            available.parse().ok()
+        }
+        _ => None,
+    })
+}
+
 /// The unused space on `/` of a Linux unit, from `df -k`: size minus used. ext4 keeps blocks for root that
 /// `Available` leaves out: it says 0 on units with more than 200 MB left. None if the numbers make no sense.
 pub(crate) fn parse_df_root_kb(output: &str) -> Option<u64> {
@@ -112,6 +123,9 @@ pub(crate) fn parse_df_root_kb(output: &str) -> Option<u64> {
     }
     size.checked_sub(used)
 }
+
+/// Where hu-jacinto sees the files of hu-omap, the board of an NBT EVO that runs iDrive.
+pub(crate) const OMAP: &str = "/net/hu-omap";
 
 /// Printed last by the scripts that identify a unit.
 pub(crate) const ANSWER_END: &str = "IDI_ANSWER_END";
@@ -192,9 +206,9 @@ fn detect_arch(uname: &str) -> &'static str {
     }
 }
 
-/// An NBT EVO with iDrive 4 software. The same is seen while the HMI partition is not mounted yet.
+/// The HMI partition is not mounted yet, or a caller that needs iDrive 5 or 6 meets iDrive 4.
 pub(crate) const EVO_NEEDS_ID5: &str = "This is an NBT EVO without iDrive 5 or 6 software (likely iDrive 4, software 001.xxx). \
-     The NBT EVO packages need iDrive 5 or 6. If the head unit was only just switched on, wait 2 minutes and check again. \
+     iDrive 4 has a page of its own here: NBT EVO iDrive 4. If the head unit was only just switched on, wait 2 minutes and check again. \
      Nothing was written.";
 
 pub(crate) fn still_starting(node: &str) -> String {
@@ -214,15 +228,15 @@ fn qnx_node(text: &str) -> String {
     }
 }
 
-/// Only NBT EVO has a `hu-omap` board; its packages need the iDrive 5/6 HMI folder there.
-fn is_evo_without_id5(text: &str) -> bool {
+/// Only NBT EVO has a `hu-omap` board. Its packages need the HMI folder of iDrive 5/6 there, or that of iDrive 4.
+fn is_evo_without_hmi(text: &str) -> bool {
     let node = qnx_node(text);
-    !node.is_empty() && !text.contains("HAS_ID5") && (node == "hu-omap" || text.contains("HAS_OMAP"))
+    !node.is_empty() && !["HAS_ID5", "HAS_ID4"].iter().any(|m| text.contains(m)) && (node == "hu-omap" || text.contains("HAS_OMAP"))
 }
 
 /// NBT and NBT EVO both have a `hu-jacinto` board, so without the second board it can be either.
 fn is_still_starting(text: &str) -> bool {
-    qnx_node(text) == "hu-jacinto" && !["HAS_ID5", "HAS_OMAP", "HAS_INTEL"].iter().any(|m| text.contains(m))
+    qnx_node(text) == "hu-jacinto" && !["HAS_ID5", "HAS_ID4", "HAS_OMAP", "HAS_INTEL"].iter().any(|m| text.contains(m))
 }
 
 /// Decides the head unit family from the probe output (`uname -a` on the first line, then markers).
@@ -233,7 +247,9 @@ fn detect_family(text: &str) -> Option<UnitFamily> {
         Some(UnitFamily::Entrynav2)
     } else if uname.contains("qnx") && text.contains("HAS_ID5") {
         Some(UnitFamily::Nbtevo)
-    } else if is_evo_without_id5(text) || is_still_starting(text) {
+    } else if uname.contains("qnx") && text.contains("HAS_ID4") {
+        Some(UnitFamily::NbtevoId4)
+    } else if is_evo_without_hmi(text) || is_still_starting(text) {
         None
     } else if uname.contains("qnx")
         // Only NBT has a `hu-intel` board. The HMI data can be there and not on the board that answers.
@@ -247,7 +263,7 @@ fn detect_family(text: &str) -> Option<UnitFamily> {
 
 /// Why the unit does not fit, for the user.
 fn unit_warning(text: &str, expected: Option<UnitFamily>, detected: Option<UnitFamily>) -> Option<String> {
-    if is_evo_without_id5(text) {
+    if is_evo_without_hmi(text) {
         return Some(EVO_NEEDS_ID5.into());
     }
     let want = expected.filter(|want| detected != Some(*want))?;
@@ -269,9 +285,16 @@ fn existing_install(text: &str, detected: Option<UnitFamily>) -> Option<&'static
             (false, false) => None,
         };
     }
+    if detected == Some(UnitFamily::NbtevoId4) {
+        let ours = [nbtevo_id4::AA_FOLDER, nbtevo_id4::CARPLAY_FOLDER];
+        return ours
+            .iter()
+            .any(|folder| has(&format!("{OMAP}{}/{folder}", nbtevo_id4::PLUGINS)))
+            .then_some("NBT EVO iDrive 4 CarPlay/AA detected");
+    }
     if text.contains("NbtAndroidAutoRT") {
         Some("NBT CarPlay/AA detected")
-    } else if text.contains("NbtAad") || (detected == Some(UnitFamily::Nbtevo) && has("/opt/aa")) {
+    } else if text.lines().any(|l| l.trim().ends_with("/NbtAad")) || (detected == Some(UnitFamily::Nbtevo) && has("/opt/aa")) {
         Some("NBT-AAD detected")
     } else {
         None
@@ -282,14 +305,16 @@ async fn probe_unit(
     session: &SshSession,
     expected: Option<UnitFamily>,
 ) -> Result<UnitProbeResult, NoTarget> {
-    let cmd = "uname -a; echo '---MARKER---'; \
-        ([ -d /opt/hmi/ID5 ] || [ -d /net/hu-omap/fs/sda0/opt/hmi/ID5 ] || [ -d /var/opt/hmi/data/ID5 ]) && echo 'HAS_ID5'; \
+    // On iDrive 4 the disk for the package is on the other board, so `df` runs there too.
+    let cmd = "uname -a; echo '---MARKER---'; ID4=/net/hu-omap/fs/sda0/opt/hmi/ID4; P4=/net/hu-omap/fs/sda1/opt/hmi/data/ID4/Plugins; \
+        [ -d $ID4 ] && echo 'HAS_ID4'; ([ -d /opt/hmi/ID5 ] || [ -d /net/hu-omap/fs/sda0/opt/hmi/ID5 ] || [ -d /var/opt/hmi/data/ID5 ]) && echo 'HAS_ID5'; \
         [ -d /net/hu-omap ] && echo 'HAS_OMAP'; \
         ls -d /net/hu-intel* >/dev/null 2>&1 && echo 'HAS_INTEL'; \
         [ -d /fs/sda0/opt/hmi ] && echo 'HAS_SDA0_HMI'; \
         [ -d /var/opt/hmi/data/rw ] && echo 'HAS_NBT_RW'; \
         ([ -e /lib/ld-linux-armhf.so.3 ] && [ -d /opt/hmi ]) && echo 'HAS_EN2'; \
-        ls -d /var/opt/hmi/data/rw/NbtAndroidAutoRT /opt/hmi/ID5/data/ro/Plugins/NbtAad /var/opt/hmi/data/ID5/Plugins/NbtAad /opt/aa /opt/carplay 2>/dev/null; \
+        ls -d /var/opt/hmi/data/rw/NbtAndroidAutoRT /opt/hmi/ID5/data/ro/Plugins/NbtAad /var/opt/hmi/data/ID5/Plugins/NbtAad /opt/aa /opt/carplay $P4/NbtAad4 $P4/NbtCarPlay4 2>/dev/null; \
+        echo '---ID4---'; [ -d $ID4 ] && { cat /net/hu-omap/fs/sda0/opt/sys/etc/nbt_version.txt; echo; on -f /net/hu-omap df -k; } 2>/dev/null; \
         echo '---DF---'; df -k /var/opt /fs/sda0 / 2>/dev/null | tail -n 3; echo IDI_ANSWER_END";
 
     let out = session
@@ -311,16 +336,21 @@ async fn probe_unit(
     };
     let mut warnings: Vec<String> = unit_warning(&text, expected, detected).into_iter().collect();
 
-    let free_space_mb = text
-        .split("---DF---")
-        .nth(1)
-        .and_then(|df| match detected {
-            Some(UnitFamily::Entrynav2) => parse_df_root_kb(df),
-            _ => parse_df_avail_kb(df),
-        })
-        .map(|kb| kb / 1024);
+    let id4 = text.split("---ID4---").nth(1).and_then(|rest| rest.split("---DF---").next()).unwrap_or_default();
+    if detected == Some(UnitFamily::NbtevoId4) {
+        warnings.extend(nbtevo_id4::untried_software(nbtevo_id4::software_name(id4)));
+    }
+
+    let df = text.split("---DF---").nth(1);
+    let free_kb = match detected {
+        Some(UnitFamily::Entrynav2) => df.and_then(parse_df_root_kb),
+        Some(UnitFamily::NbtevoId4) => parse_df_mount_kb(id4, nbtevo_id4::DISK),
+        _ => df.and_then(parse_df_avail_kb),
+    };
+    let free_space_mb = free_kb.map(|kb| kb / 1024);
     if let Some(mb) = free_space_mb {
-        if mb < 40 {
+        // The package for iDrive 4 is small, and so is the disk it goes to.
+        if mb < if detected == Some(UnitFamily::NbtevoId4) { 12 } else { 40 } {
             warnings.push(format!("Low free space on head unit: {mb} MB available."));
         }
     }
@@ -518,7 +548,7 @@ mod tests {
     }
 
     #[test]
-    fn evo_without_idrive_5_or_6_is_neither_evo_nor_nbt() {
+    fn evo_without_a_known_idrive_is_neither_evo_nor_nbt() {
         for id4 in [
             "QNX hu-jacinto 6.5.0 2014/01/01 J5 armle\n---MARKER---\nHAS_OMAP\nHAS_NBT_RW\n",
             "QNX hu-omap 6.5.0 2014/01/01 OMAP armle\n---MARKER---\nHAS_NBT_RW\n",
@@ -532,11 +562,53 @@ mod tests {
     }
 
     #[test]
+    fn evo_with_idrive_4_is_a_family_of_its_own() {
+        let id4 = "QNX hu-jacinto 6.5.0 2014/01/01 J5 armle\n---MARKER---\nHAS_ID4\nHAS_OMAP\nHAS_NBT_RW\n";
+        let family = detect_family(id4);
+        assert_eq!(family, Some(UnitFamily::NbtevoId4));
+        assert!(!is_still_starting(id4));
+        for other in [UnitFamily::Nbt, UnitFamily::Nbtevo, UnitFamily::Entrynav2] {
+            assert!(unit_warning(id4, Some(other), family).unwrap().starts_with("Unit mismatch"));
+        }
+        assert_eq!(unit_warning(id4, family, family), None);
+        // iDrive 5 counts also where a folder of iDrive 4 is left.
+        let id5 = id4.replace("HAS_ID4", "HAS_ID4\nHAS_ID5");
+        assert_eq!(detect_family(&id5), Some(UnitFamily::Nbtevo));
+        assert!(unit_warning(&id5, family, detect_family(&id5)).unwrap().starts_with("Unit mismatch"));
+    }
+
+    #[test]
+    fn the_probe_of_idrive_4_reads_the_disk_and_software_of_the_other_board() {
+        let probe = |software: &str, free: u32, folders: &str| {
+            let answer = format!(
+                "QNX hu-jacinto 6.5.0 J5 armle\n---MARKER---\nHAS_ID4\nHAS_OMAP\n{folders}---ID4---\n{software}\n\
+                 Filesystem 1024-blocks Used Available Capacity Mounted on\n\
+                 /dev/hd0t177 900000 800000 100000 89% /fs/sda0/\n/dev/hd0t178 60000 1000 {free} 2% /fs/sda1/\n\
+                 ---DF---\n/dev/hd0t177 2048000 1024000 1024000 50% /\nIDI_ANSWER_END\n"
+            );
+            block_on(async {
+                let (session, _) = connect(move |_| done(0, &answer)).await;
+                probe_ssh_unit(&session, UnitFamily::NbtevoId4).await.unwrap()
+            })
+        };
+        let known = probe("SW: NBTevo_E16382A", 20480, "");
+        assert!(known.matches_expected);
+        assert_eq!((known.free_space_mb, known.warnings.len(), known.existing_install), (Some(20), 0, None));
+        let folder = format!("{OMAP}{}/{}\n", nbtevo_id4::PLUGINS, nbtevo_id4::CARPLAY_FOLDER);
+        let other = probe("NBTevo_Z99999X", 1024, &folder);
+        assert_eq!(other.existing_install.as_deref(), Some("NBT EVO iDrive 4 CarPlay/AA detected"));
+        assert_eq!(other.warnings.len(), 2);
+        assert!(other.warnings[0].contains("NBTevo_Z99999X"), "{:?}", other.warnings);
+        assert_eq!(other.warnings[1], "Low free space on head unit: 1 MB available.");
+        assert!(probe("", 20480, "").warnings[0].contains("unknown"));
+    }
+
+    #[test]
     fn a_unit_that_is_still_starting_is_not_taken_for_an_nbt() {
         let booting = "QNX hu-jacinto 6.5.0 2014/01/01 J5 armle\n---MARKER---\nHAS_NBT_RW\n";
         assert_eq!(detect_family(booting), None);
         assert!(is_still_starting(booting));
-        assert!(!is_evo_without_id5(booting));
+        assert!(!is_evo_without_hmi(booting));
         assert!(!is_still_starting("QNX cic 6.3.2 shle\n---MARKER---\n"));
     }
 

@@ -5,7 +5,10 @@ use serde::{Deserialize, Serialize};
 pub enum UnitFamily {
     Entrynav2,
     Nbt,
+    /// NBT EVO with iDrive 5 or 6.
     Nbtevo,
+    /// NBT EVO with iDrive 4. The packages for iDrive 5 and 6 do not fit it, and its package does not fit them.
+    NbtevoId4,
     Cic,
 }
 
@@ -147,6 +150,22 @@ pub const CATALOG: &[PackageCatalogItem] = &[
         first_safe_version: None,
     },
     PackageCatalogItem {
+        id: "nbtevo_id4_aacp",
+        unit: UnitFamily::NbtevoId4,
+        features: &[PackageFeature::Carplay, PackageFeature::AndroidAuto],
+        name: "NBT EVO iDrive 4 CarPlay & Android Auto",
+        repo: "cars-done/NBT-EVO-ID4-AACP",
+        author: "Kordoff @ Cars Done",
+        license: "PolyForm Noncommercial 1.0.0, parts GPL-3.0-only",
+        transport: "ssh",
+        testing_status: TestingStatus::Beta,
+        asset_extensions: &[".zip"],
+        asset_include_hints: &["id4", "manual"],
+        asset_exclude_hints: &["sha256", ".exe", "source"],
+        uninstall_asset_hint: None,
+        first_safe_version: None,
+    },
+    PackageCatalogItem {
         id: "cic_aa",
         unit: UnitFamily::Cic,
         features: &[PackageFeature::AndroidAuto],
@@ -190,7 +209,7 @@ mod tests {
     use crate::releases::{pick_best_asset, GhAsset};
 
     #[test]
-    fn nbtevo_android_auto_picks_the_installable_package() {
+    fn nbt_evo_picks_the_installable_package() {
         let asset = |name: &str| GhAsset {
             name: name.into(),
             browser_download_url: String::new(),
@@ -209,6 +228,17 @@ mod tests {
         assert_eq!(
             pick_best_asset(pkg, &assets).map(|a| a.name.as_str()),
             Some("com.github.sq00ky.android-auto-1.9.133.nbtpkg")
+        );
+        assert!(pick_best_asset(pkg, &assets[..1]).is_none());
+        // The assets of cars-done/NBT-EVO-ID4-AACP v1.7.4-beta
+        let assets = [
+            asset("NBT-Evo-ID4-Installer-1.7.4-beta.exe"),
+            asset("NBT-Evo-ID4-1.7.4-beta-manual.zip"),
+        ];
+        let pkg = find_package("nbtevo_id4_aacp").unwrap();
+        assert_eq!(
+            pick_best_asset(pkg, &assets).map(|a| a.name.as_str()),
+            Some("NBT-Evo-ID4-1.7.4-beta-manual.zip")
         );
         assert!(pick_best_asset(pkg, &assets[..1]).is_none());
     }

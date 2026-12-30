@@ -17,6 +17,7 @@ const translations = {
     navEntrynav2: "EntryNav2",
     navNbt: "NBT",
     navNbtevo: "NBT EVO",
+    navNbtevoId4: "NBT EVO iDrive 4",
     navCic: "CIC HIGH",
     navSshOpen: "SSH Aç",
     navLogs: "Kayıtlar",
@@ -57,7 +58,7 @@ const translations = {
     identifyOpenPage: "{unit} sayfasını aç",
     identifyMapHint:
       "Kurulumdan önce uygulama üniteye bağlanıp bunu bir kez daha doğrular; uyuşmazsa hiçbir şey yazmaz.",
-    identifyEvoHint: "Paketler iDrive 5 ve 6 için. 2014-2015 yapımı bazı araçlardaki iDrive 4 yazılımlı NBT EVO desteklenmez. Emin değilseniz ENET kablosuyla kontrol edin, uyumsuzsa program kurulumu durdurur.",
+    identifyEvoHint: "NBT EVO'nun iki sayfası var: biri iDrive 5 ve 6, diğeri iDrive 4 için. iDrive 4, 2014-2015 yapımı bazı araçlarda bulunur ve paketi ayrıdır. Emin değilseniz ENET kablosuyla kontrol edin, uyumsuzsa program kurulumu durdurur.",
     identifyCicHint:
       "CIC HIGH kurulumu USB bellekle yapılır. Araçtaki kurulum dosyası yazılım sürümünüzü ayrıca denetler.",
     identifyUnsupportedTitle: "Bu ünite desteklenmiyor",
@@ -126,6 +127,8 @@ const translations = {
     unitNbtDesc: "SSH veya USB bellek üzerinden CarPlay & Android Auto kurulumu.",
     unitNbtevoTitle: "NBT EVO (iDrive 5 / 6)",
     unitNbtevoDesc: "SSH üzerinden CarPlay Advanced Settings veya NBT-AAD kurulumu.",
+    unitNbtevoId4Title: "NBT EVO (iDrive 4)",
+    unitNbtevoId4Desc: "SSH üzerinden Apple CarPlay ve Android Auto kurulumu. iDrive 5 ve 6 paketleri bu üniteye uymaz.",
 
     // Step 1: Discover & Connect
     step1Title: "1. Üniteyi Bul & Bağlan",
@@ -228,6 +231,8 @@ const translations = {
       "Uygulama ünitenin kayıtlarını bu bilgisayara zip dosyası olarak kaydeder. Kimseye göndermez, ünitede hiçbir şey değiştirmez. Tanıdığı kişisel verileri siler (şasi numarası, telefon adları, numaralar, adresler, parolalar). Paylaşmadan önce zip dosyasına yine de bakın.",
     unitLogsHintEvo:
       "Android Auto'da \"Save logs to USB\" veya \"Disable logging\" işaretliyse burada kaydı bulunmaz.",
+    unitLogsHintId4:
+      "Kayıtları, üniteyi yeniden başlatmadan önce kaydedin. Yeniden başlatınca SSH kapanabilir.",
     unitLogsHintEntrynav2:
       "Android Auto yalnızca kendi menüsünde \"Keep logs\" işaretliyken kayıt tutar.",
     unitLogsBtn: "Ünite Kayıtlarını Kaydet",
@@ -357,6 +362,7 @@ const translations = {
     navEntrynav2: "EntryNav2",
     navNbt: "NBT",
     navNbtevo: "NBT EVO",
+    navNbtevoId4: "NBT EVO iDrive 4",
     navCic: "CIC HIGH",
     navSshOpen: "Open SSH",
     navLogs: "Logs",
@@ -396,7 +402,7 @@ const translations = {
     identifyOpenPage: "Open the {unit} page",
     identifyMapHint:
       "Before installing, the app connects to the unit and checks this again. If it doesn't match, nothing is written.",
-    identifyEvoHint: "The packages are for iDrive 5 and 6. An NBT EVO with iDrive 4 software, found in some 2014-2015 cars, is not supported. If you are not sure, check with the ENET cable; the app stops if it does not fit.",
+    identifyEvoHint: "NBT EVO has two pages: one for iDrive 5 and 6, and one for iDrive 4, which is found in some 2014-2015 cars and has a package of its own. If you are not sure, check with the ENET cable; the app stops if it does not fit.",
     identifyCicHint:
       "CIC HIGH is installed from a USB stick. The installer in the car also checks your software version.",
     identifyUnsupportedTitle: "This head unit is not supported",
@@ -465,6 +471,8 @@ const translations = {
     unitNbtDesc: "Install CarPlay & Android Auto over SSH or USB stick.",
     unitNbtevoTitle: "NBT EVO (iDrive 5 / 6)",
     unitNbtevoDesc: "Install CarPlay Advanced Settings or NBT-AAD over SSH.",
+    unitNbtevoId4Title: "NBT EVO (iDrive 4)",
+    unitNbtevoId4Desc: "Install Apple CarPlay and Android Auto over SSH. The packages for iDrive 5 and 6 do not fit this unit.",
 
     // Step 1: Discover & Connect
     step1Title: "1. Find & Connect Head Unit",
@@ -567,6 +575,7 @@ const translations = {
       "The app saves the logs of the head unit as a zip file on this computer. It sends them to nobody and changes nothing on the head unit. It removes the personal data that it knows (VIN, phone names, numbers, addresses, passwords). Still look through the zip file before you share it.",
     unitLogsHintEvo:
       "Android Auto has no logs here while \"Save logs to USB\" or \"Disable logging\" is ticked.",
+    unitLogsHintId4: "Save the logs before you restart the head unit. SSH may close with a restart.",
     unitLogsHintEntrynav2: "Android Auto keeps logs only while \"Keep logs\" is ticked in its menu.",
     unitLogsBtn: "Save Head Unit Logs",
     unitLogsSaving: "Reading the logs...",

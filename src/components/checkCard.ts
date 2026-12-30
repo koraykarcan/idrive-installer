@@ -75,6 +75,8 @@ function logsHint(unit: UnitViewState["unit"]): string | null {
       return null;
     case "nbtevo":
       return t("unitLogsHintEvo");
+    case "nbtevo_id4":
+      return t("unitLogsHintId4");
     case "entrynav2":
       return t("unitLogsHintEntrynav2");
   }

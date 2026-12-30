@@ -26,7 +26,7 @@ Each package fits one head unit only. The quickest way to tell is the name of th
 | Map name | Head unit | Years (approx.) | Supported |
 |---|---|---|---|
 | **Next** | NBT (iDrive 4) | 2012–2018 | Yes |
-| **Evo** | NBT EVO (iDrive 5 / 6) | 2014 and later | Yes, except iDrive 4 software |
+| **Evo** | NBT EVO (iDrive 4, 5 or 6) | 2014 and later | Yes, iDrive 4 has its own page in the app |
 | **Way** | EntryNav2 (Entry Evo) | 2016 and later | Yes |
 | **Premium** | CIC HIGH (iDrive 3) | 2008–2016 | Yes |
 | **Route** | EntryNav, first generation | 2013–2017 | No |
@@ -66,7 +66,7 @@ First time? Open the **How to Install** page in the app. It lists what your head
 3. Choose **Probe Head Unit**. This only reads. If the unit doesn't match, the app blocks the install.
 4. Choose **Install Package**, then restart the head unit when you are ready. **Uninstall Package** is on the same page.
 
-If SSH is closed, see the **Open SSH** page for NBT and NBT EVO.
+If SSH is closed, see the **Open SSH** page for NBT and NBT EVO with iDrive 5 or 6. For iDrive 4 the app has no tool that opens it.
 
 ## Supported head units and packages
 
@@ -78,6 +78,7 @@ If SSH is closed, see the **Open SSH** page for NBT and NBT EVO.
 | **NBT** | CarPlay & Android Auto | [`valinet/nbt-aacp`](https://github.com/valinet/nbt-aacp) | SSH / USB | Beta |
 | **NBT EVO** | CarPlay Advanced Settings | [`st1ng/nbtevo-carplay-advanced`](https://github.com/st1ng/nbtevo-carplay-advanced) | SSH | Beta |
 | **NBT EVO** | Android Auto (NBT-AAD) | [`Sq00ky/Supra-iDrive6-Android-Auto`](https://github.com/Sq00ky/Supra-iDrive6-Android-Auto) | SSH | Beta |
+| **NBT EVO, iDrive 4** | CarPlay & Android Auto | [`cars-done/NBT-EVO-ID4-AACP`](https://github.com/cars-done/NBT-EVO-ID4-AACP) | SSH | Beta |
 | **CIC HIGH** | Android Auto (AAPlugin) | [`josemalm32/bmw-cic-androidauto`](https://github.com/josemalm32/bmw-cic-androidauto) | USB | Beta |
 | **CIC HIGH** | Apple CarPlay (CPPlugin) | [`wdijahah/bmw-cic-mmi`](https://github.com/wdijahah/bmw-cic-mmi) | USB | Beta |
 

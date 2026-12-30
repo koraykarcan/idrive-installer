@@ -313,7 +313,8 @@ mod tests {
     use crate::core::ssh::fake::{block_on, connect, done, Step};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    const SSH_FAMILIES: [UnitFamily; 3] = [UnitFamily::Entrynav2, UnitFamily::Nbt, UnitFamily::Nbtevo];
+    const SSH_FAMILIES: [UnitFamily; 4] =
+        [UnitFamily::Entrynav2, UnitFamily::Nbt, UnitFamily::Nbtevo, UnitFamily::NbtevoId4];
 
     /// Whatever was lost.
     fn operation() -> Operation {

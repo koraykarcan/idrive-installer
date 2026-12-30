@@ -12,7 +12,7 @@ export interface GuideViewProps {
   onIdentify: () => void;
 }
 
-const UNITS: readonly UnitFamily[] = ["entrynav2", "nbt", "nbtevo", "cic"];
+const UNITS: readonly UnitFamily[] = ["entrynav2", "nbt", "nbtevo", "nbtevo_id4", "cic"];
 
 /** Picks the language and replaces `{key}` with that button's or page's current label. */
 function guideText(text: GuideText): string {
