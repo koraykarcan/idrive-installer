@@ -11,6 +11,7 @@ import {
   uninstallSshPackage,
   type Discovery,
   type NbtCheckReport,
+  type OnlineStep,
   type OperationResult,
   type PackageCatalogItem,
   type SavedUnitLogs,
@@ -72,7 +73,7 @@ export interface UnitViewState extends ReleasePickerState, UsbPickerState {
 
   // Step 4: Actions
   riskAccepted: boolean;
-  busyAction: "install" | "uninstall" | "reboot" | "usb" | "check" | "logs" | "off_stick" | null;
+  busyAction: "install" | "uninstall" | "reboot" | "usb" | "check" | "logs" | "online" | "off_stick" | null;
   opResult: OperationResult | null;
   opError: string | null;
 
@@ -80,6 +81,12 @@ export interface UnitViewState extends ReleasePickerState, UsbPickerState {
   checkReport: NbtCheckReport | null;
   savedLogs: SavedUnitLogs | null;
   checkError: string | null;
+
+  // BMW online services after the SSH unlock file (NBT)
+  onlineStep: OnlineStep | null;
+  onlineConfirmed: boolean;
+  onlineResult: OperationResult | null;
+  onlineError: string | null;
 
   // Emergency USB stick (NBT)
   offStickOpen: boolean;
@@ -164,6 +171,11 @@ export function createUnitViewState(
     checkReport: null,
     savedLogs: null,
     checkError: null,
+
+    onlineStep: null,
+    onlineConfirmed: false,
+    onlineResult: null,
+    onlineError: null,
 
     offStickOpen: false,
     offStickResult: null,

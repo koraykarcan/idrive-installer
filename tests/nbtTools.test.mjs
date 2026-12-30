@@ -99,6 +99,46 @@ async function click(elements, key) {
   await settled();
 }
 
+const checked = (step) => ({ state: "problem", summary: "Problems found: 1.", items: [], online_step: step, host_key_fingerprint: "SHA256:abc" });
+
+test("the online services are changed only when the check offers it and the user confirms", async () => {
+  const state = unitView.createUnitViewState("nbt", "");
+  answer = () => checked(null);
+  await click(renderUnit(state), "checkBtn");
+  assert.ok(!byText(renderUnit(state), "onlineFixBtn") && !byText(renderUnit(state), "onlineUndoBtn"));
+
+  answer = () => checked("fix");
+  await click(renderUnit(state), "checkBtn");
+  assert.ok(byText(renderUnit(state), "onlineFixBtn").disabled);
+  const confirm = (key) => {
+    const label = renderUnit(state).find((e) => e.className === "checkbox-label" && e.children.some((c) => c.textContent === t(key)));
+    label.children[0].checked = true;
+    label.children[0].dispatchEvent(new Event("change"));
+  };
+  confirm("onlineFixConfirm");
+  assert.equal(byText(renderUnit(state), "onlineFixBtn").disabled, false);
+
+  // Refused: the offer stays, but needs a new confirmation.
+  answer = () => {
+    throw "This needs SSH on port 22, not on port 31: …";
+  };
+  await click(renderUnit(state), "onlineFixBtn");
+  assert.ok(renderUnit(state).some((e) => e.className === "banner banner-danger" && e.textContent === state.onlineError));
+  assert.ok(byText(renderUnit(state), "onlineFixBtn").disabled);
+
+  // Done: only the way back is offered.
+  confirm("onlineFixConfirm");
+  answer = () => result("done");
+  await click(renderUnit(state), "onlineFixBtn");
+  assert.deepEqual(asked.filter(([command]) => command === "switch_nbt_online_cmd").map(([, args]) => args.step), ["fix", "fix"]);
+  assert.ok(!byText(renderUnit(state), "onlineFixBtn") && byText(renderUnit(state), "onlineUndoBtn").disabled);
+  assert.equal(state.checkReport, null);
+  confirm("onlineUndoConfirm");
+  await click(renderUnit(state), "onlineUndoBtn");
+  assert.equal(asked.at(-1)[1].step, "undo");
+  assert.ok(byText(renderUnit(state), "onlineFixBtn"));
+});
+
 test("SSH is made permanent over port 31 with the connection of the NBT page", async () => {
   const state = sshOpenView.createSshOpenViewState();
   const nbt = unitView.createUnitViewState("nbt", "");
@@ -147,8 +187,13 @@ test("every text of the NBT tools has a Turkish translation", () => {
   const offStick = read("nbt").match(/pub fn write_nbt_off_stick[\s\S]*?\n}\n/)[0];
   const code = (read("nbt_ssh") + offStick).replace(/^\s*\/\/.*$/gm, "").replace(/\\\n\s*/g, "");
   const literals = [...code.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) => m[1].replaceAll('\\"', '"'));
-  const sentences = literals.filter((text) => /^(?:[A-Z]|\d\. |\{\w+\} )[^\n]* .*\.$/.test(text) && !text.endsWith("..."));
-  assert.ok(sentences.length > 20, `${sentences.length} texts found`);
+  const reasons = [...code.matchAll(/Some\(format!\("([^"]+)"/g)].map((m) => m[1]);
+  assert.equal(reasons.length, 4);
+  const sentences = [
+    ...literals.filter((text) => /^(?:[A-Z]|\d\. |\{\w+\} )[^\n]* .*\.$/.test(text) && !text.startsWith("Refused: {why}") && !text.endsWith("...")),
+    ...reasons.map((why) => `Refused: ${why}. Nothing was changed.`),
+  ];
+  assert.ok(sentences.length > 35, `${sentences.length} texts found`);
   setLang("tr");
   try {
     const english = sentences.map((text) => text.replace(/\{[^}]*\}/g, "1"));

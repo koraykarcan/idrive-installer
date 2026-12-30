@@ -1,13 +1,15 @@
-//! What is left to do on an original NBT after the SSH unlock file: SSH that stays without the USB stick. It follows
-//! src/sshopen.rs of kdrcoding/bmw-headunit-carplay (GPL-3.0-only), but stops where that goes on without a clear
-//! answer.
+//! What is left to do on an original NBT after the SSH unlock file: SSH that stays without the USB stick, and BMW's
+//! online services, which the start entry of that file blocks. Both follow src/sshopen.rs of
+//! kdrcoding/bmw-headunit-carplay (GPL-3.0-only), but stop where that goes on without a clear answer.
 
 use crate::core::logger::Logger;
 use crate::core::net::ssh_answers;
 use crate::core::ssh::{SshAuth, SshSession, Terminal};
 use crate::releases::catalog::UnitFamily;
+use crate::units::nbt::SRM_GUARD;
 use crate::units::own_work::{Changing, Operation};
-use crate::units::{probe_ssh_unit, OperationResult, SshConnectionParams};
+use crate::units::{complete_answer, probe_ssh_unit, OperationResult, SshConnectionParams, ANSWER_END};
+use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
 const LOG_SRC: &str = "nbt_ssh";
@@ -249,12 +251,163 @@ async fn store_debug(
     Ok(true)
 }
 
+// ---------------------------------------------------------------------------------------- BMW's online services
+
+/// The start entry that the SSH unlock file leaves behind. It switches the packet filter off again and again, and
+/// BMW's online connection needs that filter. A package that was installed "with SRM" starts from this file too.
+pub(super) const SRM_CFG: &str = "/var/opt/sys/srm.cfg";
+pub(super) const SRM_OFF: &str = "/var/opt/sys/srm.cfg.off";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OnlineStep {
+    /// Moves the start entry of the unlock file aside.
+    Fix,
+    /// Puts it back.
+    Undo,
+}
+
+/// Whether this is the start entry of the unlock file and nothing else.
+pub(super) fn is_unlock_entry(cfg: &str) -> bool {
+    let cfg = cfg.trim();
+    cfg.starts_with("<SRM-config>")
+        && cfg.ends_with("</SRM-config>")
+        && cfg.contains("<Name>/../var/opt/sys/libsrm</Name>")
+        && cfg.matches("<Name>").count() == 1
+        && !cfg.contains("libnbt_aa_guard")
+}
+
+/// What is at the two names and whether the package was installed with SRM. Reads only.
+fn state_script(from: &str, to: &str) -> String {
+    format!(
+        r#"kind() {{ if test -h "$1"; then echo link; elif test -f "$1"; then echo file; elif test -e "$1"; then echo other; else echo none; fi; }}
+kind '{from}'; kind '{to}'; kind '{SRM_GUARD}'
+if test -f '{from}'; then cat '{from}' || exit 1; echo; fi
+echo {ANSWER_END}"#
+    )
+}
+
+#[derive(Debug, PartialEq)]
+struct SrmState {
+    from: String,
+    to: String,
+    guard: String,
+    content: String,
+}
+
+async fn srm_state(session: &SshSession, from: &str, to: &str) -> Result<SrmState, String> {
+    let out = session.exec(&state_script(from, to), Duration::from_secs(20)).await.and_then(complete_answer)?;
+    let mut parts = out.stdout.splitn(4, '\n').map(str::to_string);
+    let mut next = || parts.next().unwrap_or_default();
+    let (from, to, guard, rest) = (next(), next(), next(), next());
+    let content = rest.trim_end().strip_suffix(ANSWER_END).unwrap_or_default().trim_end().to_string();
+    Ok(SrmState { from, to, guard, content })
+}
+
+/// Renames the start entry of the unlock file, or undoes that. It works from the next start of the head unit.
+pub async fn switch_nbt_online_services(
+    operation: &Operation,
+    params: &SshConnectionParams,
+    step: OnlineStep,
+    logger: &Logger,
+) -> Result<OperationResult, String> {
+    switch_online(operation, params, step, OWN_PORT, logger).await
+}
+
+async fn switch_online(
+    operation: &Operation,
+    params: &SshConnectionParams,
+    step: OnlineStep,
+    own_port: u16,
+    logger: &Logger,
+) -> Result<OperationResult, String> {
+    if params.port != own_port {
+        return Err(format!(
+            "This needs SSH on port 22, not on port {}: without the start entry of the SSH unlock file port 31 stays closed. Make SSH permanent first. Nothing was changed.",
+            params.port
+        ));
+    }
+    let session = connect_to_nbt(params, logger).await?;
+    let (from, to) = match step {
+        OnlineStep::Fix => (SRM_CFG, SRM_OFF),
+        OnlineStep::Undo => (SRM_OFF, SRM_CFG),
+    };
+    let before = srm_state(&session, from, to).await?;
+    if before.from == "none" {
+        let message = format!("There is no {from} on the head unit, so there is nothing to do. Nothing was changed.");
+        logger.info(LOG_SRC, &message);
+        return Ok(result(&session, message, false, &[]));
+    }
+    let refused = if before.from != "file" {
+        Some(format!("{from} is a link or no file"))
+    } else if before.guard != "none" {
+        Some(format!("CarPlay / Android Auto was installed with SRM and may start from {SRM_CFG}"))
+    } else if !is_unlock_entry(&before.content) {
+        Some(format!("{from} is not only the entry of the SSH unlock file"))
+    } else if before.to != "none" {
+        Some(format!("{to} is there already"))
+    } else {
+        None
+    };
+    if let Some(why) = refused {
+        let message = format!("Refused: {why}. Nothing was changed.");
+        logger.error(LOG_SRC, &message);
+        return Err(message);
+    }
+
+    let work = Changing::start(operation, &session)?;
+    let renamed = rename(&session, from, to, &before.content).await.map_err(|e| work.explain(e));
+    if let Err(e) = &renamed {
+        logger.error(LOG_SRC, e);
+    }
+    renamed?;
+    let (message, details) = match step {
+        OnlineStep::Fix => (
+            format!("The SSH unlock file no longer blocks the BMW online services from the next start on: {from} is now {to}."),
+            [
+                "Take the USB stick with the unlock file out, then restart the head unit.",
+                "After the restart leave the ignition on for a few minutes. My BMW, remote lock and the automatic clock should then work again.",
+                "SSH then answers only on port 22 and no longer on port 31.",
+            ],
+        ),
+        OnlineStep::Undo => (
+            format!("Undone: {from} is {to} again."),
+            [
+                "Restart the head unit.",
+                "The SSH unlock file then starts with the head unit again, and SSH answers on port 31 too.",
+                "The BMW online services then stop working again.",
+            ],
+        ),
+    };
+    logger.success(LOG_SRC, &message);
+    Ok(result(&session, message, true, &details))
+}
+
+async fn rename(session: &SshSession, from: &str, to: &str, content: &str) -> Result<(), String> {
+    let mv = format!("test -f '{from}' && test ! -h '{from}' && test ! -e '{to}' && test ! -h '{to}' && mv '{from}' '{to}'");
+    let out = session.exec(&mv, Duration::from_secs(15)).await?;
+    // The names say what has happened, not the exit status.
+    let after = srm_state(session, to, from).await?;
+    if after.from == "file" && after.to == "none" && after.content == content {
+        return Ok(());
+    }
+    let why = format!("exit {}: {}", out.exit_code, out.stderr.trim());
+    if after.from == "none" && after.to == "file" {
+        return Err(format!("The head unit did not rename {from} ({why}). Nothing was changed."));
+    }
+    Err(format!("The head unit did not rename {from} as expected ({why}). Do not restart it. Check the head unit and try again."))
+}
+
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::core::ssh::fake::{block_on, done, listen, Seen, Step};
     use crate::units::own_work::{with_own_work, OwnWork};
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// Built like the entry of the unlock file.
+    pub(in crate::units) const UNLOCK_ENTRY: &str = "<SRM-config><BaseSpec></BaseSpec><ToolSpec><ActionId>1</ActionId>\
+        <Name>/../var/opt/sys/libsrm</Name></ToolSpec><StartupSpec></StartupSpec></SRM-config>";
 
     const NBT: &str = "QNX hu-intel 6.5.0 x86pc x86\n---MARKER---\nHAS_INTEL\nHAS_NBT_RW\n---DF---\nIDI_ANSWER_END\n";
     const NBT_EVO: &str = "QNX hu-jacinto 6.5.0 J5 armle\n---MARKER---\nHAS_ID5\nHAS_OMAP\n---DF---\nIDI_ANSWER_END\n";
@@ -476,6 +629,173 @@ mod tests {
         // Pieces of a line that is still on its way.
         for piece in ["(. /etc/profile 2>", "/opt/sys/bin/sysetshell", "syset", ""] {
             assert!(!in_shell(piece) && !in_sysetshell(piece), "{piece}");
+        }
+    }
+
+    #[test]
+    fn only_the_entry_of_the_unlock_file_alone_counts() {
+        assert!(is_unlock_entry(UNLOCK_ENTRY) && is_unlock_entry(&format!("{UNLOCK_ENTRY}\n")));
+        for other in [
+            String::new(),
+            UNLOCK_ENTRY.replace("libsrm", "libother"),
+            UNLOCK_ENTRY.replace("<StartupSpec>", "<ToolSpec><Name>/../var/opt/sys/libnbt_aa_guard</Name></ToolSpec><StartupSpec>"),
+            UNLOCK_ENTRY.replace("<StartupSpec>", "<ToolSpec><Name>/../opt/other</Name></ToolSpec><StartupSpec>"),
+            UNLOCK_ENTRY.replace("</SRM-config>", ""),
+            format!("{UNLOCK_ENTRY}more"),
+        ] {
+            assert!(!is_unlock_entry(&other), "{other}");
+        }
+    }
+
+    #[cfg(unix)]
+    mod on_a_folder {
+        use super::*;
+        use crate::units::nbt_check::tests::FakeUnit;
+        use std::path::PathBuf;
+        use std::sync::Arc;
+
+        /// The step on this unit. Returns the commands that were no probe too.
+        fn switch(unit: &Arc<FakeUnit>, step: OnlineStep, lose: &'static str) -> (Result<OperationResult, String>, usize) {
+            let there = unit.clone();
+            block_on(async {
+                let (port, seen) = listen(move |command| match command {
+                    c if c.starts_with("uname -a;") => done(0, NBT),
+                    c if !lose.is_empty() && c.contains(lose) => vec![Step::Disconnect],
+                    c => there.run(c),
+                })
+                .await;
+                let operation = Operation::start(UnitFamily::Nbt).unwrap();
+                let result = switch_online(&operation, &params(port), step, port, &logger()).await;
+                let renames = seen.commands.lock().unwrap().iter().filter(|c| c.contains("mv ")).count();
+                (result, renames)
+            })
+        }
+
+        fn at(unit: &FakeUnit, path: &str) -> PathBuf {
+            unit.0.join(path.trim_start_matches('/'))
+        }
+
+        #[test]
+        fn the_unlock_file_is_renamed_and_put_back() {
+            with_own_work(OwnWork::NONE, || {
+                let unit = Arc::new(FakeUnit::new("online"));
+                unit.write(SRM_CFG, UNLOCK_ENTRY);
+
+                let (result, renames) = switch(&unit, OnlineStep::Fix, "");
+                let result = result.unwrap();
+                assert!(result.requires_reboot && renames == 1, "{result:?}");
+                assert!(!at(&unit, SRM_CFG).exists());
+                assert_eq!(std::fs::read_to_string(at(&unit, SRM_OFF)).unwrap(), UNLOCK_ENTRY);
+
+                // Again: nothing to do.
+                let (result, renames) = switch(&unit, OnlineStep::Fix, "");
+                let result = result.unwrap();
+                assert!(!result.requires_reboot && renames == 0 && result.message.ends_with("Nothing was changed."));
+
+                let (result, renames) = switch(&unit, OnlineStep::Undo, "");
+                assert!(result.unwrap().message.starts_with("Undone: ") && renames == 1);
+                assert!(!at(&unit, SRM_OFF).exists());
+                assert_eq!(std::fs::read_to_string(at(&unit, SRM_CFG)).unwrap(), UNLOCK_ENTRY);
+                let (result, renames) = switch(&unit, OnlineStep::Undo, "");
+                assert!(!result.unwrap().requires_reboot && renames == 0);
+                let _ = std::fs::remove_dir_all(&unit.0);
+            });
+        }
+
+        #[test]
+        fn files_of_somebody_else_stay_as_they_are() {
+            with_own_work(OwnWork::NONE, || {
+                for (step, from, to) in [(OnlineStep::Fix, SRM_CFG, SRM_OFF), (OnlineStep::Undo, SRM_OFF, SRM_CFG)] {
+                    let refused = |prepare: &dyn Fn(&FakeUnit), why: &str| {
+                        let unit = Arc::new(FakeUnit::new("online-refused"));
+                        prepare(&unit);
+                        let content = std::fs::read(at(&unit, from));
+                        let (result, renames) = switch(&unit, step, "");
+                        let error = result.unwrap_err();
+                        assert!(error.starts_with("Refused: ") && error.contains(why) && error.ends_with("Nothing was changed."), "{error}");
+                        assert_eq!(renames, 0);
+                        assert_eq!(std::fs::read(at(&unit, from)).ok(), content.ok());
+                        let _ = std::fs::remove_dir_all(&unit.0);
+                    };
+                    refused(&|unit| unit.write(from, "<SRM-config><Name>/../bmw</Name></SRM-config>"), "not only the entry of the SSH unlock file");
+                    refused(&|unit| unit.write(from, ""), "not only the entry of the SSH unlock file");
+                    refused(
+                        &|unit| {
+                            unit.write(from, UNLOCK_ENTRY);
+                            unit.write(SRM_GUARD, "ELF");
+                        },
+                        "was installed with SRM",
+                    );
+                    refused(
+                        &|unit| {
+                            unit.write("/var/opt/sys/elsewhere", UNLOCK_ENTRY);
+                            std::os::unix::fs::symlink("elsewhere", at(unit, from)).unwrap();
+                        },
+                        "is a link or no file",
+                    );
+                    refused(
+                        &|unit| {
+                            unit.write(from, UNLOCK_ENTRY);
+                            unit.write(to, "mine");
+                        },
+                        "is there already",
+                    );
+                    // A link that leads nowhere is there too.
+                    refused(
+                        &|unit| {
+                            unit.write(from, UNLOCK_ENTRY);
+                            std::os::unix::fs::symlink("nowhere", at(unit, to)).unwrap();
+                        },
+                        "is there already",
+                    );
+                }
+            });
+        }
+
+        #[test]
+        fn a_rename_that_does_not_happen_is_no_success() {
+            with_own_work(OwnWork::NONE, || {
+                let unit = Arc::new(FakeUnit::new("online-stuck"));
+                unit.write(SRM_CFG, UNLOCK_ENTRY);
+                // Something is in the way of the rename itself.
+                let folder = std::fs::metadata(at(&unit, "/var/opt/sys")).unwrap().permissions();
+                let mut read_only = folder.clone();
+                read_only.set_readonly(true);
+                std::fs::set_permissions(at(&unit, "/var/opt/sys"), read_only).unwrap();
+                let (result, _) = switch(&unit, OnlineStep::Fix, "");
+                std::fs::set_permissions(at(&unit, "/var/opt/sys"), folder).unwrap();
+                // As root a folder is never read-only.
+                if let Err(error) = result {
+                    assert!(error.starts_with("The head unit did not rename /var/opt/sys/srm.cfg (exit ") && error.ends_with("Nothing was changed."), "{error}");
+                    assert!(at(&unit, SRM_CFG).exists());
+                }
+                let _ = std::fs::remove_dir_all(&unit.0);
+            });
+            with_own_work(OwnWork::NONE, || {
+                let unit = Arc::new(FakeUnit::new("online-lost"));
+                unit.write(SRM_CFG, UNLOCK_ENTRY);
+                let (result, _) = switch(&unit, OnlineStep::Fix, "mv ");
+                assert!(result.unwrap_err().starts_with("This app lost contact with the head unit while changing it ("));
+                let _ = std::fs::remove_dir_all(&unit.0);
+            });
+        }
+
+        #[test]
+        fn the_unlock_file_is_changed_only_over_port_22_and_only_on_an_nbt() {
+            with_own_work(OwnWork::NONE, || {
+                block_on(async {
+                    let operation = Operation::start(UnitFamily::Nbt).unwrap();
+                    for step in [OnlineStep::Fix, OnlineStep::Undo] {
+                        let (port, seen) = listen(|_| done(0, NBT_EVO)).await;
+                        let error = switch_nbt_online_services(&operation, &params(port), step, &logger()).await.unwrap_err();
+                        assert!(error.starts_with("This needs SSH on port 22, not on port "), "{error}");
+                        assert!(seen.commands.lock().unwrap().is_empty());
+                        let error = switch_online(&operation, &params(port), step, port, &logger()).await.unwrap_err();
+                        assert!(error.starts_with("Unit mismatch: expected NBT (iDrive 4)"), "{error}");
+                        assert_eq!(seen.commands.lock().unwrap().len(), 1);
+                    }
+                })
+            });
         }
     }
 }

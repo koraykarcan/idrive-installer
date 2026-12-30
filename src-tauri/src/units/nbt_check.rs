@@ -17,6 +17,7 @@ use crate::releases::catalog::UnitFamily;
 use crate::units::nbt::{
     MARGIN_KB, NO_HMI_DATA, PLUGIN_DIR, RT_DIR, SLOT_INFO, SLOT_MARK, SRM_GUARD, UPDATE_DIR,
 };
+use crate::units::nbt_ssh::{is_unlock_entry, OnlineStep, SRM_CFG, SRM_OFF};
 use crate::units::own_work::Operation;
 use crate::units::{parse_df_avail_kb, probe_ssh_unit, SshConnectionParams, ANSWER_END};
 use chrono::Datelike;
@@ -32,8 +33,6 @@ pub(super) const NATIVE_DIR: &str = "/fs/ram3/nbt-aa-native";
 const MAIN_PLUGIN: &str = "libNbtAndroidAutoMain.so";
 /// Versions from before December 2026 had no slots: their programs are in `RT_DIR` itself.
 const OLD_PROGRAM: &str = "boot.sh";
-/// The start file of the SSH unlock stick, and also of this package when it was installed "with SRM".
-const SRM_CFG: &str = "/var/opt/sys/srm.cfg";
 /// With this file on a USB stick the loader starts nothing.
 const OFF_STICKS: [&str; 2] = ["/fs/usb0/disable_aacp.txt", "/fs/usb1/disable_aacp.txt"];
 /// Fewer USB errors than this also come from a phone that is unplugged.
@@ -66,6 +65,8 @@ pub struct NbtCheckReport {
     pub state: CheckState,
     pub summary: String,
     pub items: Vec<CheckItem>,
+    /// What this app can do about the SSH unlock file that blocks the BMW online services.
+    pub online_step: Option<OnlineStep>,
     pub host_key_fingerprint: String,
 }
 
@@ -197,6 +198,7 @@ file version-new '{UPDATE_DIR}/slot/version'
 file guard /fs/ram3/nbt-aa-guard
 file state /fs/ram3/nbt-aa-state
 file srm '{SRM_CFG}'
+file srm-off '{SRM_OFF}'
 part usb ticks '{RT_DIR}/usb'
 part bt ticks '{RT_DIR}/bt'
 part lock lock
@@ -656,7 +658,10 @@ fn check_unit(answers: &Answers, computer_year: i32, found: &mut Findings) {
     match answers.part("srm") {
         Part::Text(cfg) if cfg.contains("<SRM-config>") && cfg.contains("/../var/opt/sys/libsrm<") => found.problem(
             "The SSH unlock file blocks the BMW online services (/var/opt/sys/srm.cfg).",
-            "This app does not change that file. First make sure that SSH answers on port 22. Then rename the file and restart the head unit.",
+            match online_step(answers) {
+                Some(_) => "First make sure that SSH answers on port 22. Then let this app rename the file, and restart the head unit.",
+                None => "This app does not change that file: it is not certain that only the unlock file uses it. Ask on the project's page before you change it.",
+            },
         ),
         Part::Text(cfg) if cfg.contains("libnbt_aa_guard.so") => {
             found.ok("No SSH unlock file blocks the BMW online services.");
@@ -666,6 +671,18 @@ fn check_unit(answers: &Answers, computer_year: i32, found: &mut Findings) {
     }
     if answers.exists(&format!("{DATA_DIR}/Plugins/NbtAad")) == Some(true) {
         found.problem("Another Android Auto add-on (NbtAad) is on the head unit.", "Remove one of the two. They disturb each other.");
+    }
+}
+
+/// What can be done about the unlock file. Nothing when a package may start from the same file.
+fn online_step(answers: &Answers) -> Option<OnlineStep> {
+    if answers.exists(SRM_GUARD) != Some(false) {
+        return None;
+    }
+    match (answers.part("srm"), answers.part("srm-off")) {
+        (Part::Text(cfg), Part::Missing) if is_unlock_entry(cfg) => Some(OnlineStep::Fix),
+        (Part::Missing, Part::Text(cfg)) if is_unlock_entry(cfg) => Some(OnlineStep::Undo),
+        _ => None,
     }
 }
 
@@ -717,7 +734,8 @@ pub(super) async fn read_nbt_state(session: &SshSession) -> Result<NbtCheckRepor
         }
     }
     let (state, summary, items) = judge(&answers, chrono::Local::now().year());
-    Ok(NbtCheckReport { state, summary, items, host_key_fingerprint: session.host_key_fingerprint.clone() })
+    let online_step = online_step(&answers);
+    Ok(NbtCheckReport { state, summary, items, online_step, host_key_fingerprint: session.host_key_fingerprint.clone() })
 }
 
 pub async fn check_nbt(
@@ -789,6 +807,7 @@ pub(super) mod tests {
             ("guard", "none".into()),
             ("state", "state=running\nphone=1\nsession=4\nreboot=0\nkind=carplay".into()),
             ("srm", "none".into()),
+            ("srm-off", "none".into()),
             ("usb", "1".into()),
             ("bt", "0".into()),
             ("lock", "alive".into()),
@@ -803,7 +822,7 @@ pub(super) mod tests {
 
     /// Files that do not exist say "none", like the script.
     fn printed(parts: &[(&str, String)]) -> String {
-        let files = ["info", "slot", "version-a", "version-b", "request", "version-new", "guard", "state", "srm", "boot"];
+        let files = ["info", "slot", "version-a", "version-b", "request", "version-new", "guard", "state", "srm", "srm-off", "boot"];
         parts
             .iter()
             .map(|(name, text)| match text.as_str() {
@@ -819,7 +838,7 @@ pub(super) mod tests {
         let mut answers = Answers::default();
         answers.add(&printed(parts));
         let (state, summary, items) = judge(&answers, YEAR);
-        let report = NbtCheckReport { state, summary, items, host_key_fingerprint: String::new() };
+        let report = NbtCheckReport { state, summary, items, online_step: None, host_key_fingerprint: String::new() };
         let text = report.as_text();
         assert_eq!(Redactor::new().clean(&text), text);
         (report.state, report.summary, report.items)
@@ -856,7 +875,7 @@ pub(super) mod tests {
     #[test]
     fn what_the_unit_does_not_say_is_never_fine() {
         for missing in healthy().iter().map(|(name, _)| *name) {
-            if ["version-b", "version-new", "guard", "lock"].contains(&missing) {
+            if ["version-b", "version-new", "guard", "lock", "srm-off"].contains(&missing) {
                 continue;
             }
             let rest: Vec<_> = healthy().into_iter().filter(|(name, _)| *name != missing).collect();
@@ -926,7 +945,7 @@ pub(super) mod tests {
         let old = format!("{RT_DIR}/{OLD_PROGRAM}");
         let (loader, off) = (loader(), format!("{RT_DIR}/carplay.off"));
         let aad = format!("{DATA_DIR}/Plugins/NbtAad");
-        let unlock = "<SRM-config>\n<path>/../var/opt/sys/libsrm</path>";
+        let unlock = crate::units::nbt_ssh::tests::UNLOCK_ENTRY;
         let log = |kind: &str, lines: &str| format!("/fs/ram3/nbt-aa-native/{kind}-3.log\n{lines}");
         for (changes, problem, action) in [
             // Which version runs
@@ -969,6 +988,8 @@ pub(super) mod tests {
             (vec![("clock", "2000-01-01 00:12")], "The date of the head unit is wrong: 2000-01-01 00:12.", "Set the date and time"),
             (vec![("clock", "2069-01-01 00:12")], "The date of the head unit is wrong: 2069-01-01 00:12.", "Set the date and time"),
             (vec![("srm", unlock)], "The SSH unlock file blocks the BMW online services", "SSH answers on port 22"),
+            (vec![("srm", unlock), (SRM_GUARD, "yes")], "The SSH unlock file blocks the BMW online services", "does not change that file"),
+            (vec![("srm", unlock), ("srm-off", unlock)], "The SSH unlock file blocks the BMW online services", "does not change that file"),
         ] {
             let (state, summary, items) = with(&changes);
             assert_eq!(state, CheckState::Problem, "{changes:?}: {summary}");
@@ -980,6 +1001,30 @@ pub(super) mod tests {
             assert_eq!(summary, format!("Problems found: {}.", problems(&items).len()));
         }
         assert!(old.ends_with("boot.sh"));
+    }
+
+    /// The app offers a change only where `nbt_ssh.rs` would make it.
+    #[test]
+    fn the_unlock_file_can_be_renamed_and_put_back() {
+        let unlock = crate::units::nbt_ssh::tests::UNLOCK_ENTRY;
+        let with_more = unlock.replace("<StartupSpec>", "<ToolSpec><Name>/../other</Name></ToolSpec><StartupSpec>");
+        for (srm, off, guard, expected) in [
+            ("none", "none", "no", None),
+            (unlock, "none", "no", Some(OnlineStep::Fix)),
+            ("none", unlock, "no", Some(OnlineStep::Undo)),
+            (unlock, unlock, "no", None),
+            (unlock, "none", "yes", None),
+            ("none", unlock, "yes", None),
+            (&with_more, "none", "no", None),
+            ("none", "<SRM-config></SRM-config>", "no", None),
+            ("127", "none", "no", None),
+            ("none", "127", "no", None),
+        ] {
+            let mut answers = Answers::default();
+            answers.add(&printed(&[("srm", srm.into()), ("srm-off", off.into()), ("paths", format!("{guard} {SRM_GUARD}"))]));
+            assert_eq!(online_step(&answers), expected, "{srm} {off} {guard}");
+        }
+        assert_eq!(online_step(&Answers::default()), None);
     }
 
     #[test]

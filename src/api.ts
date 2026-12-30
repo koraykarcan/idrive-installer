@@ -141,10 +141,15 @@ export interface CheckItem {
   action: string | null;
 }
 
+/** Moves the start entry of the SSH unlock file on an NBT aside, or puts it back. */
+export type OnlineStep = "fix" | "undo";
+
 export interface NbtCheckReport {
   state: CheckState;
   summary: string;
   items: CheckItem[];
+  /** What the app can do about the SSH unlock file that blocks the BMW online services. */
+  online_step: OnlineStep | null;
   host_key_fingerprint: string;
 }
 
@@ -292,6 +297,10 @@ export function checkNbt(params: SshConnectionParams): Promise<NbtCheckReport> {
 
 export function makeNbtSshPermanent(params: SshConnectionParams): Promise<OperationResult> {
   return invoke<OperationResult>("make_nbt_ssh_permanent_cmd", { params });
+}
+
+export function switchNbtOnline(params: SshConnectionParams, step: OnlineStep): Promise<OperationResult> {
+  return invoke<OperationResult>("switch_nbt_online_cmd", { params, step });
 }
 
 /** Read-only on the head unit. Writes a zip without personal data to `path` on this computer. */
