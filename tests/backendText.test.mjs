@@ -65,6 +65,8 @@ const cases = [
   ],
   ["Not restarted: the head unit did not say whether a software update of the car is running. Wait a few minutes, then try again. If no update is running, hold the head unit power button for about 30 seconds. (SSH login timed out)", "Yeniden başlatılmadı: ünite, araçta yazılım güncellemesi sürüp sürmediğini bildirmedi."],
   ["Not removed: the car's own hotspot settings are not back, and the part of the package that does this is missing. Install the package again, then remove it.", "Kaldırılmadı: arabanın kendi Wi-Fi ayarları geri konmadı"],
+  ["The head unit did not say whether it restarts. Wait 3 minutes. If it did not restart by then, try again.", "Ünite yeniden başlayıp başlamadığını bildirmedi."],
+  ["The files for USB Wi-Fi adapters were left out, as chosen in the project's own installer. To get them, remove the package and install it again.", "USB Wi-Fi adaptörlerinin dosyaları, projenin kendi kurulum aracında seçildiği gibi kurulmadı."],
   ["Not restarted: a software update of the car is running. Let it finish, and do not switch the head unit off meanwhile.", "Yeniden başlatılmadı: araçta yazılım güncellemesi sürüyor."],
   ["Payload damaged: the iDrive 4 package has an empty NbtAad4/NbtAad4.xml. Nothing was sent to the car.", "iDrive 4 paketi bozuk (has an empty NbtAad4/NbtAad4.xml)."],
   ["The iDrive 4 software of this NBT EVO was not found. If the head unit was only just switched on, wait 2 minutes and check again. Nothing was written.", "Bu NBT EVO'nun iDrive 4 yazılımı bulunamadı."],
