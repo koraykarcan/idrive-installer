@@ -120,14 +120,18 @@ pub(super) fn untried_software(name: Option<&str>) -> Option<String> {
 /// The planned restart saves the settings of the car first, so it gets a minute.
 pub(super) fn restart_command() -> String {
     format!(
-        "on -f {OMAP} pidin ar 2>/dev/null | grep -i '[s]wdl' >/dev/null && {{ echo '{UPDATE_RUNS}: no reboot'; exit 1; }}; \
-         F={OMAP}{PLUGINS}; [ -e $F/{SCRIPT} ] && [ -e $F/{AA_FOLDER}/{MARKER} ] && [ ! -h $F/{AA_FOLDER} ] || {{ echo IDI_NO_TOOL; exit 0; }}; \
+        "case \"`on -f {OMAP} pidin ar 2>/dev/null`\" in *[Ss][Ww][Dd][Ll]*) echo '{UPDATE_RUNS}: no reboot'; exit 1;; \
+         '') echo 'the running programs could not be read: no reboot'; exit 1;; esac; \
+         F={OMAP}{PLUGINS}; [ -e $F/{SCRIPT} ] && [ -e $F/{AA_FOLDER}/{MARKER} ] && [ ! -h $F/{AA_FOLDER} ] || {{ \
+         [ -e $F/{HOTSPOT_COPY} ] && {{ echo 'the hotspot settings are not back, install the package again: no reboot'; exit 1; }}; \
+         echo IDI_NO_TOOL; exit 0; }}; \
          R() {{ on -f {OMAP} sh {PLUGINS}/{SCRIPT} $1 </dev/null 2>&1; }}; \
          O=`R reboot`; echo \"$O\"; \
          case \"$O\" in *'stop failed'*|*'settings are not back'*) \
          if [ -e $F/{HOTSPOT_COPY} ]; then R restore; [ -e $F/{HOTSPOT_COPY} ] || {{ O=`R reboot`; echo \"$O\"; }}; fi;; esac; \
          case \"$O\" in *{RESTART_ASKED}*) ;; *) exit 1;; esac; \
-         N=0; while [ $N -lt 12 ]; do sleep 5; on -f {OMAP} sh -c true || exit 0; N=$((N+1)); done; echo IDI_STILL_UP"
+         N=0; M=0; while [ $N -lt 12 ]; do sleep 5; if on -f {OMAP} sh -c true; then M=0; else M=$((M+1)); fi; \
+         [ $M -lt 2 ] || exit 0; N=$((N+1)); done; echo IDI_STILL_UP"
     )
 }
 
@@ -571,6 +575,11 @@ pub async fn uninstall_nbtevo_id4(
             hotspot_changed = UnitState::read(&session).await.map_err(|e| work.explain(e))?.has_file(HOTSPOT_COPY);
         }
     }
+    if hotspot_changed && !state.has_file(SCRIPT) {
+        return Err("Not removed: the car's own hotspot settings are not back, and the part of the package that does this is missing. \
+             Install the package again, then remove it."
+            .into());
+    }
     if hotspot_changed {
         return Err(work.explain(
             "Not removed: the car's own hotspot settings could not be put back. Hold the power button of the head unit for about \
@@ -581,14 +590,16 @@ pub async fn uninstall_nbtevo_id4(
 
     logger.info(LOG_SRC, "Removing the files...");
     // Without its `.manifest` iDrive ignores a folder, whatever happens to the rest. The marker goes last: without
-    // it, nobody could tell after a removal that stopped halfway that the rest is from this project.
+    // it, nobody could tell after a removal that stopped halfway that the rest is from this project. The package can
+    // start by itself meanwhile and change the hotspot again: the only copy of the car's settings is never removed.
     let manifests: Vec<String> = ours.iter().map(|f| format!("{OMAP}{PLUGINS}/{f}/{f}.manifest")).collect();
-    let mut steps = vec![format!("rm -f {}", manifests.join(" "))];
+    let hotspot_is_back = format!("[ ! -e {OMAP}{PLUGINS}/{HOTSPOT_COPY} ]");
+    let mut steps = vec![hotspot_is_back.clone(), format!("rm -f {}", manifests.join(" "))];
     steps.extend(ours.iter().map(|f| {
         format!(
             "( cd {OMAP}{PLUGINS}/{f} && for E in * .[!.]*; do \
-             if [ \"$E\" != {MARKER} ] && {{ [ -e \"$E\" ] || [ -h \"$E\" ]; }}; then on -f {OMAP} rm -rf {PLUGINS}/{f}/\"$E\" || exit 1; fi; \
-             done ) && on -f {OMAP} rm -rf {PLUGINS}/{f} && [ ! -e {OMAP}{PLUGINS}/{f} ]"
+             if [ \"$E\" != {MARKER} ] && [ \"$E\" != ap.bak ] && {{ [ -e \"$E\" ] || [ -h \"$E\" ]; }}; then \
+             on -f {OMAP} rm -rf {PLUGINS}/{f}/\"$E\" || exit 1; fi; done ) && {hotspot_is_back} && on -f {OMAP} rm -rf {PLUGINS}/{f} && [ ! -e {OMAP}{PLUGINS}/{f} ]"
         )
     }));
     step(&session, &format!("trap '' 1; {}", steps.join(" && ")), 120).await.map_err(|e| {
@@ -755,6 +766,7 @@ pub(crate) mod tests {
                 }
                 unit.put("/fs/sda0/lib/libdce.so.1", "decoder");
                 unit.put(SOFTWARE, "NBTevo_E16382A\n");
+                unit.tool("pidin", "echo '1 /sbin/procnto'");
                 unit.tool("uname", "echo QNX hu-jacinto 6.5.0 2014/01/01 J5 armle");
                 unit.tool("on", "[ \"$1 $2\" = \"-f /net/hu-omap\" ] || return 99; shift 2; \"$@\"");
                 unit.free(50_000);
@@ -1174,7 +1186,37 @@ pub(crate) mod tests {
             unit.put(&format!("{PLUGINS}/NbtAad4/{MARKER}"), "nbt-aad");
             unit.tool("pidin", "echo '4711 /opt/sys/bin/swdlMain'");
             assert_eq!(unit.restart(), (format!("{UPDATE_RUNS}: no reboot\n"), 1));
+            for silent in ["return 127", "return 0"] {
+                unit.tool("pidin", silent);
+                let (text, code) = unit.restart();
+                assert!(code == 1 && text.contains("could not be read"), "{text}");
+            }
             assert_eq!(unit.calls(), "");
+        }
+
+        #[test]
+        fn hotspot_settings_without_the_script_need_a_new_installation() {
+            let unit = Unit::new("no-script");
+            unit.install("new").unwrap();
+            unit.put(&format!("{PLUGINS}/{HOTSPOT_COPY}"), "car");
+            std::fs::remove_file(unit.plugin(SCRIPT)).unwrap();
+            let (text, code) = unit.restart();
+            assert!(code == 1 && text.contains("install the package again"), "{text}");
+            assert!(unit.run(None, NO_FAULT).unwrap_err().contains("Install the package again"));
+            assert!(unit.plugin(HOTSPOT_COPY).exists());
+            unit.install("new").unwrap();
+            assert!(unit.run(None, NO_FAULT).unwrap().verified);
+        }
+
+        #[test]
+        fn hotspot_settings_that_change_during_the_removal_stay() {
+            let unit = Unit::new("race");
+            unit.install("new").unwrap();
+            // The package starts while its files go.
+            let copy = unit.plugin(HOTSPOT_COPY).to_string_lossy().into_owned();
+            unit.tool("rm", &format!("case \"$*\" in *nbt-carplay*) echo car > {copy};; esac; command rm \"$@\""));
+            assert!(unit.run(None, NO_FAULT).unwrap_err().contains("could not be removed completely"));
+            assert!(unit.plugin(HOTSPOT_COPY).exists() && unit.plugin(AA_FOLDER).join(MARKER).exists());
         }
     }
 }
