@@ -128,7 +128,7 @@ test("the online services are changed only when the check offers it and the user
 
   // Done: only the way back is offered.
   confirm("onlineFixConfirm");
-  answer = () => result("done");
+  answer = () => ({ ...result("done"), requires_reboot: true });
   await click(renderUnit(state), "onlineFixBtn");
   assert.deepEqual(asked.filter(([command]) => command === "switch_nbt_online_cmd").map(([, args]) => args.step), ["fix", "fix"]);
   assert.ok(!byText(renderUnit(state), "onlineFixBtn") && byText(renderUnit(state), "onlineUndoBtn").disabled);
@@ -137,6 +137,12 @@ test("the online services are changed only when the check offers it and the user
   await click(renderUnit(state), "onlineUndoBtn");
   assert.equal(asked.at(-1)[1].step, "undo");
   assert.ok(byText(renderUnit(state), "onlineFixBtn"));
+
+  // There was nothing to do: nobody knows whether the other direction has something.
+  confirm("onlineFixConfirm");
+  answer = () => ({ ...result("nothing"), requires_reboot: false });
+  await click(renderUnit(state), "onlineFixBtn");
+  assert.ok(!byText(renderUnit(state), "onlineFixBtn") && !byText(renderUnit(state), "onlineUndoBtn"));
 });
 
 test("SSH is made permanent over port 31 with the connection of the NBT page", async () => {

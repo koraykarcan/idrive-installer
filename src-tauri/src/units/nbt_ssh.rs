@@ -4,7 +4,7 @@
 
 use crate::core::logger::Logger;
 use crate::core::net::ssh_answers;
-use crate::core::ssh::{SshAuth, SshSession, Terminal};
+use crate::core::ssh::{SshAuth, SshSession, Terminal, TERMINAL_QUIET};
 use crate::releases::catalog::UnitFamily;
 use crate::units::nbt::SRM_GUARD;
 use crate::units::own_work::{Changing, Operation};
@@ -110,7 +110,9 @@ struct Settings<'a> {
 impl<'a> Settings<'a> {
     async fn ask(&mut self, line: &str) -> (String, Result<(), String>) {
         let limit = Duration::from_secs(if line == STORE { 60 } else { 30 });
-        let (text, end) = self.terminal.ask(line, limit, |text| in_sysetshell(text) || in_shell(text)).await;
+        // Nothing can be read back after `store`, so an error that comes late must be seen here.
+        let quiet = TERMINAL_QUIET * if line == STORE { 10 } else { 1 };
+        let (text, end) = self.terminal.ask(line, limit, quiet, |text| in_sysetshell(text) || in_shell(text)).await;
         let shown: Vec<&str> = text.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
         self.logger.info(LOG_SRC, format!("Terminal: {}", shown.join(" | ")));
         (text, end)
@@ -209,7 +211,7 @@ async fn make_permanent(
             Ok(result(&session, message.into(), false, &AFTER_STORING))
         }
         Ok(false) => {
-            let message = "SSH is already permanent on this head unit: SYS_DEBUG is 1. Nothing was changed.";
+            let message = "The setting for permanent SSH is there already (SYS_DEBUG = 1). Nothing was changed.";
             logger.success(LOG_SRC, message);
             let mut details = vec!["If an earlier try broke off, restart the head unit with the USB stick still in and try again. Only then is it certain that the value is stored."];
             details.extend(AFTER_STORING);
@@ -338,13 +340,18 @@ async fn switch_online(
         logger.info(LOG_SRC, &message);
         return Ok(result(&session, message, false, &[]));
     }
+    // The unlock stick was used again after the fix, so both are its entry, and the older one can go.
+    let replace = step == OnlineStep::Fix && before.to == "file" && {
+        let old = srm_state(&session, to, from).await?;
+        old.from == "file" && is_unlock_entry(&old.content)
+    };
     let refused = if before.from != "file" {
         Some(format!("{from} is a link or no file"))
     } else if before.guard != "none" {
         Some(format!("CarPlay / Android Auto was installed with SRM and may start from {SRM_CFG}"))
     } else if !is_unlock_entry(&before.content) {
         Some(format!("{from} is not only the entry of the SSH unlock file"))
-    } else if before.to != "none" {
+    } else if before.to != "none" && !replace {
         Some(format!("{to} is there already"))
     } else {
         None
@@ -356,23 +363,24 @@ async fn switch_online(
     }
 
     let work = Changing::start(operation, &session)?;
-    let renamed = rename(&session, from, to, &before.content).await.map_err(|e| work.explain(e));
+    let renamed = rename(&session, from, to, &before.content, replace).await.map_err(|e| work.explain(e));
     if let Err(e) = &renamed {
         logger.error(LOG_SRC, e);
     }
     renamed?;
-    let (message, details) = match step {
+    let (message, details): (_, &[&str]) = match step {
         OnlineStep::Fix => (
             format!("The SSH unlock file no longer blocks the BMW online services from the next start on: {from} is now {to}."),
-            [
+            &[
                 "Take the USB stick with the unlock file out, then restart the head unit.",
                 "After the restart leave the ignition on for a few minutes. My BMW, remote lock and the automatic clock should then work again.",
                 "SSH then answers only on port 22 and no longer on port 31.",
+                "If SSH does not answer on port 22 either, start the head unit with the unlock stick again. That opens port 31, and the online services stop until you use this fix again.",
             ],
         ),
         OnlineStep::Undo => (
             format!("Undone: {from} is {to} again."),
-            [
+            &[
                 "Restart the head unit.",
                 "The SSH unlock file then starts with the head unit again, and SSH answers on port 31 too.",
                 "The BMW online services then stop working again.",
@@ -380,19 +388,26 @@ async fn switch_online(
         ),
     };
     logger.success(LOG_SRC, &message);
-    Ok(result(&session, message, true, &details))
+    Ok(result(&session, message, true, details))
 }
 
-async fn rename(session: &SshSession, from: &str, to: &str, content: &str) -> Result<(), String> {
-    let mv = format!("test -f '{from}' && test ! -h '{from}' && test ! -e '{to}' && test ! -h '{to}' && mv '{from}' '{to}'");
+/// `replace`: `to` is a file that may go.
+async fn rename(session: &SshSession, from: &str, to: &str, content: &str, replace: bool) -> Result<(), String> {
+    let free = if replace { format!("test -f '{to}'") } else { format!("test ! -e '{to}'") };
+    let mv = format!("test -f '{from}' && test ! -h '{from}' && {free} && test ! -h '{to}' && mv -f '{from}' '{to}'");
     let out = session.exec(&mv, Duration::from_secs(15)).await?;
     // The names say what has happened, not the exit status.
-    let after = srm_state(session, to, from).await?;
+    let after = srm_state(session, to, from).await.map_err(|e| {
+        if session.is_lost() {
+            return e;
+        }
+        format!("It is not known whether {from} was renamed: the head unit gave no clear answer after that. Wait 2 minutes, then check the head unit again.")
+    })?;
     if after.from == "file" && after.to == "none" && after.content == content {
         return Ok(());
     }
     let why = format!("exit {}: {}", out.exit_code, out.stderr.trim());
-    if after.from == "none" && after.to == "file" {
+    if after.to == "file" && (after.from == "none" || replace) {
         return Err(format!("The head unit did not rename {from} ({why}). Nothing was changed."));
     }
     Err(format!("The head unit did not rename {from} as expected ({why}). Do not restart it. Check the head unit and try again."))
@@ -485,7 +500,7 @@ pub(super) mod tests {
             assert!(Operation::start(UnitFamily::Nbt).is_ok());
 
             let (result, lines) = permanent(|_, line| (line == READ).then(|| out(list("0x01"))));
-            assert!(result.unwrap().message.starts_with("SSH is already permanent on this head unit: SYS_DEBUG is 1."));
+            assert!(result.unwrap().message.starts_with("The setting for permanent SSH is there already"));
             assert_eq!(lines, ["connect", "login Diagnose", READ]);
         });
     }
@@ -538,6 +553,8 @@ pub(super) mod tests {
             || vec![Step::Disconnect],
             || vec![Step::Out("storing".into()), Step::Disconnect],
             || vec![Step::Out(format!("write error\r\n{PROMPT}"))],
+            // Late, after the prompt.
+            || vec![Step::Out(PROMPT.into()), Step::Wait(Duration::from_millis(60)), Step::Out(format!("\r\nstore failed\r\n{PROMPT}"))],
         ] {
             with_own_work(OwnWork::NONE, || {
                 let (result, lines) = permanent(move |_, line| (line == STORE).then(steps));
@@ -669,6 +686,47 @@ pub(super) mod tests {
                 let renames = seen.commands.lock().unwrap().iter().filter(|c| c.contains("mv ")).count();
                 (result, renames)
             })
+        }
+
+        #[test]
+        fn the_fix_works_again_after_the_stick_was_used_again() {
+            with_own_work(OwnWork::NONE, || {
+                let unit = Arc::new(FakeUnit::new("online-again"));
+                let newer = UNLOCK_ENTRY.replace("<ActionId>1", "<ActionId>2");
+                unit.write(SRM_OFF, UNLOCK_ENTRY);
+                unit.write(SRM_CFG, &newer);
+                // The way back would leave two of them.
+                assert!(switch(&unit, OnlineStep::Undo, "").0.unwrap_err().contains("is there already"));
+                assert!(switch(&unit, OnlineStep::Fix, "").0.unwrap().requires_reboot);
+                assert!(!at(&unit, SRM_CFG).exists());
+                assert_eq!(std::fs::read_to_string(at(&unit, SRM_OFF)).unwrap(), newer);
+                let _ = std::fs::remove_dir_all(&unit.0);
+            });
+        }
+
+        #[test]
+        fn an_unclear_answer_after_the_rename_does_not_say_that_nothing_changed() {
+            with_own_work(OwnWork::NONE, || {
+                let unit = Arc::new(FakeUnit::new("online-unclear"));
+                unit.write(SRM_CFG, UNLOCK_ENTRY);
+                let (there, renamed) = (unit.clone(), AtomicUsize::new(0));
+                let error = block_on(async {
+                    let (port, _) = listen(move |command| match command {
+                        c if c.starts_with("uname -a;") => done(0, NBT),
+                        _ if renamed.load(Ordering::Relaxed) > 0 => done(143, ""),
+                        c => {
+                            renamed.fetch_add(c.contains("mv ") as usize, Ordering::Relaxed);
+                            there.run(c)
+                        }
+                    })
+                    .await;
+                    let operation = Operation::start(UnitFamily::Nbt).unwrap();
+                    switch_online(&operation, &params(port), OnlineStep::Fix, port, &logger()).await.unwrap_err()
+                });
+                assert!(at(&unit, SRM_OFF).exists() && !at(&unit, SRM_CFG).exists());
+                assert!(error.starts_with("It is not known whether /var/opt/sys/srm.cfg was renamed") && !error.contains("Nothing was"), "{error}");
+                let _ = std::fs::remove_dir_all(&unit.0);
+            });
         }
 
         fn at(unit: &FakeUnit, path: &str) -> PathBuf {

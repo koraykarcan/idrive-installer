@@ -314,7 +314,7 @@ const translations = {
     writingUsb: "USB'ye yazılıyor...",
     permanentTitle: "SSH'yi kalıcı yap",
     permanentHint:
-      "Bellek SSH'yi yalnızca 31 numaralı portta açar. Bu adım üniteye bir ayar kaydeder (SYS_DEBUG = 1). Araba uyuduktan sonra SSH 22 numaralı porttan yanıt vermelidir. Yalnızca orijinal NBT içindir. SSH bellekle açıldıktan sonra, bellek ve ENET kablosu takılıyken basın.",
+      "Bellek SSH'yi yalnızca 31 numaralı portta açar. Bu adım üniteye bir ayar kaydeder (SYS_DEBUG = 1). Araba uyuduktan sonra SSH 22 numaralı porttan yanıt vermelidir. Bundan sonra root SSH erişimi ENET tarafında aynı parolayla sürekli açık kalır ve BMW arıza tespiti bununla ilgili bir kayıt gösterebilir. Uygulama bu ayarı geri alamaz. Yalnızca orijinal NBT içindir. SSH bellekle açıldıktan sonra, bellek ve ENET kablosu takılıyken basın.",
     permanentBtn: "SSH'yi Kalıcı Yap",
     permanentRunning: "Çalışıyor... Kontağı kapatmayın",
 
@@ -686,7 +686,7 @@ const translations = {
     writingUsb: "Writing to USB...",
     permanentTitle: "Make SSH permanent",
     permanentHint:
-      "The stick opens SSH on port 31 only. This step stores a setting on the head unit (SYS_DEBUG = 1). After the car has slept, SSH should answer on port 22. Only for the original NBT. Press it after the stick has opened SSH, with the stick and the ENET cable still in.",
+      "The stick opens SSH on port 31 only. This step stores a setting on the head unit (SYS_DEBUG = 1). After the car has slept, SSH should answer on port 22. SSH as root then stays open on the ENET side with the same password, and a BMW diagnosis may list a fault about it. The app cannot undo this setting. Only for the original NBT. Press it after the stick has opened SSH, with the stick and the ENET cable still in.",
     permanentBtn: "Make SSH Permanent",
     permanentRunning: "Working... Keep the ignition on",
 

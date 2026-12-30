@@ -1513,7 +1513,7 @@ pub fn write_nbt_off_stick(drive: &UsbDrive, logger: &Logger) -> Result<Operatio
         host_key_fingerprint: None,
         details: vec![
             "1. Eject the stick safely. Unplug the phone in the car and plug the stick into the USB port of the head unit.".into(),
-            "2. Restart the head unit. The restart button on this page needs only the ENET cable, no SSH. Or hold the power button of the head unit for about 30 seconds.".into(),
+            "2. Restart the head unit. The restart button on this page needs only the ENET cable, no SSH. You see it when \"SSH (ENET Cable)\" is chosen as the install method. Or hold the power button of the head unit for about 30 seconds.".into(),
             "3. CarPlay / Android Auto stays off while the stick is in. Now remove the package or install it again. Do not code or flash the car while the head unit keeps restarting.".into(),
             "4. Take the stick out and restart the head unit again. If the package is still installed, it starts again.".into(),
         ],
