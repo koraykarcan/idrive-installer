@@ -212,6 +212,10 @@ pub(crate) const EVO_NEEDS_ID5: &str = "This is an NBT EVO without iDrive 5 or 6
      iDrive 4 has a page of its own here: NBT EVO iDrive 4. If the head unit was only just switched on, wait 2 minutes and check again. \
      Nothing was written.";
 
+/// The same unit on the page for iDrive 4.
+const EVO_NEEDS_ID4: &str = "The iDrive 4 software of this NBT EVO was not found. If the head unit was only just switched on, \
+     wait 2 minutes and check again. Nothing was written.";
+
 pub(crate) fn still_starting(node: &str) -> String {
     format!(
         "Could not tell yet whether this is an NBT or an NBT EVO (node {node}: no hu-intel and no hu-omap board seen). \
@@ -265,7 +269,7 @@ fn detect_family(text: &str) -> Option<UnitFamily> {
 /// Why the unit does not fit, for the user.
 fn unit_warning(text: &str, expected: Option<UnitFamily>, detected: Option<UnitFamily>) -> Option<String> {
     if is_evo_without_hmi(text) {
-        return Some(EVO_NEEDS_ID5.into());
+        return Some(if expected == Some(UnitFamily::NbtevoId4) { EVO_NEEDS_ID4 } else { EVO_NEEDS_ID5 }.into());
     }
     let want = expected.filter(|want| detected != Some(*want))?;
     let first_line = text.lines().next().unwrap_or("unknown").trim();
@@ -290,7 +294,7 @@ fn existing_install(text: &str, detected: Option<UnitFamily>) -> Option<&'static
         let ours = [nbtevo_id4::AA_FOLDER, nbtevo_id4::CARPLAY_FOLDER];
         return ours
             .iter()
-            .any(|folder| has(&format!("{OMAP}{}/{folder}", nbtevo_id4::PLUGINS)))
+            .any(|folder| has(&format!("{OMAP}{}/{folder}/{folder}.manifest", nbtevo_id4::PLUGINS)))
             .then_some("NBT EVO iDrive 4 CarPlay/AA detected");
     }
     if text.contains("NbtAndroidAutoRT") {
@@ -314,7 +318,7 @@ async fn probe_unit(
         [ -d /fs/sda0/opt/hmi ] && echo 'HAS_SDA0_HMI'; \
         [ -d /var/opt/hmi/data/rw ] && echo 'HAS_NBT_RW'; \
         ([ -e /lib/ld-linux-armhf.so.3 ] && [ -d /opt/hmi ]) && echo 'HAS_EN2'; \
-        ls -d /var/opt/hmi/data/rw/NbtAndroidAutoRT /opt/hmi/ID5/data/ro/Plugins/NbtAad /var/opt/hmi/data/ID5/Plugins/NbtAad /opt/aa /opt/carplay $P4/NbtAad4 $P4/NbtCarPlay4 2>/dev/null; \
+        ls -d /var/opt/hmi/data/rw/NbtAndroidAutoRT /opt/hmi/ID5/data/ro/Plugins/NbtAad /var/opt/hmi/data/ID5/Plugins/NbtAad /opt/aa /opt/carplay $P4/NbtAad4/NbtAad4.manifest $P4/NbtCarPlay4/NbtCarPlay4.manifest 2>/dev/null; \
         echo '---ID4---'; [ -d $ID4 ] && { cat /net/hu-omap/fs/sda0/opt/sys/etc/nbt_version.txt; echo; on -f /net/hu-omap df -k; } 2>/dev/null; \
         echo '---DF---'; df -k /var/opt /fs/sda0 / 2>/dev/null | tail -n 3; echo IDI_ANSWER_END";
 
@@ -559,6 +563,7 @@ mod tests {
             for expected in [None, Some(UnitFamily::Nbt), Some(UnitFamily::Nbtevo)] {
                 assert_eq!(unit_warning(id4, expected, None).as_deref(), Some(EVO_NEEDS_ID5));
             }
+            assert_eq!(unit_warning(id4, Some(UnitFamily::NbtevoId4), None).as_deref(), Some(EVO_NEEDS_ID4));
         }
     }
 
@@ -595,7 +600,8 @@ mod tests {
         let known = probe("SW: NBTevo_E16382A", 20480, "");
         assert!(known.matches_expected);
         assert_eq!((known.free_space_mb, known.warnings.len(), known.existing_install), (Some(20), 0, None));
-        let folder = format!("{OMAP}{}/{}\n", nbtevo_id4::PLUGINS, nbtevo_id4::CARPLAY_FOLDER);
+        // iDrive needs this file. A first installation that failed leaves only the folder.
+        let folder = format!("{OMAP}{}/{1}/{1}.manifest\n", nbtevo_id4::PLUGINS, nbtevo_id4::CARPLAY_FOLDER);
         let other = probe("NBTevo_Z99999X", 1024, &folder);
         assert_eq!(other.existing_install.as_deref(), Some("NBT EVO iDrive 4 CarPlay/AA detected"));
         assert_eq!(other.warnings.len(), 2);
