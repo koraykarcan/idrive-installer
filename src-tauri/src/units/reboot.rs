@@ -44,11 +44,20 @@ impl SshRestart {
 
 pub const CIC_HAS_NO_SSH: &str = "CIC HIGH has no SSH.";
 const NO_ANSWER: &str = "The head unit did not answer over SSH before the restart.";
+const UPDATE_RUNS: &str = "Not restarted: a software update of the car is running. Let it finish, and do not switch the head unit off meanwhile.";
+const SAID_NOTHING: &str = "The head unit did not say whether it restarts. Wait 3 minutes. If it did not restart by then, try again.";
 const JOB_RUNS: &str = "Not restarted: the head unit is still installing or removing a package. Wait a few minutes, then try again.";
 
-/// The unit is there, but gave no answer that can be used. An EntryNav2 may be busy with a job, which any
-/// restart would cut off: it must say clearly that it is not. Without a connection this is never asked.
+/// The unit is there, but gave no answer that can be used. An EntryNav2 may be busy with a job, and an NBT EVO
+/// with iDrive 4 with a software update, which any restart would cut off: it must say clearly that it is not.
+/// Without a connection this is never asked.
 fn no_clear_answer(unit: UnitFamily, reason: String) -> SshRestart {
+    if unit == UnitFamily::NbtevoId4 {
+        return SshRestart::Refused(format!(
+            "Not restarted: the head unit did not say whether a software update of the car is running. Wait a few minutes, then try again. \
+             If no update is running, hold the head unit power button for about 30 seconds. ({reason})"
+        ));
+    }
     if unit != UnitFamily::Entrynav2 {
         return SshRestart::Failed(reason);
     }
@@ -121,11 +130,14 @@ async fn restart(session: &SshSession, unit: UnitFamily, pause: Duration, taken:
     };
     // Only a unit that answers now can be seen to go down below.
     if !answers(session, &are_you_there).await {
-        return SshRestart::Failed(NO_ANSWER.into());
+        return match unit {
+            UnitFamily::NbtevoId4 => no_clear_answer(unit, NO_ANSWER.into()),
+            _ => SshRestart::Failed(NO_ANSWER.into()),
+        };
     }
     *taken = true;
-    // The script on an iDrive 4 unit first stops its programs, which can take minutes.
-    let timeout = Duration::from_secs(if unit == UnitFamily::NbtevoId4 { 330 } else { 60 });
+    // The script on an iDrive 4 unit first stops its programs, which can take minutes, and may have to do it twice.
+    let timeout = Duration::from_secs(if unit == UnitFamily::NbtevoId4 { 540 } else { 60 });
     let reply = session
         .exec(&command, timeout)
         .await
@@ -133,10 +145,12 @@ async fn restart(session: &SshSession, unit: UnitFamily, pause: Duration, taken:
     let printed = |marker| reply.as_ref().is_ok_and(|(_, out)| out.contains(marker));
     let still_up =
         printed(STILL_UP) || printed(NO_TOOL) || keeps_answering(session, &are_you_there, pause).await;
-    if still_up && did_not_begin(&reply) {
+    // The script has said no. A unit that is slow after that, as during an update, does not restart.
+    let said_no = unit == UnitFamily::NbtevoId4 && matches!(&reply, Ok((1, out)) if !out.trim().is_empty());
+    if (still_up || said_no) && did_not_begin(&reply) {
         *taken = false;
     }
-    if unit == UnitFamily::NbtevoId4 && still_up {
+    if unit == UnitFamily::NbtevoId4 && (still_up || said_no) {
         if let Some(refused) = id4_refusal(&reply) {
             return refused;
         }
@@ -146,14 +160,22 @@ async fn restart(session: &SshSession, unit: UnitFamily, pause: Duration, taken:
 
 /// Why the script on an iDrive 4 unit did not restart it. It refuses during a software update of the car, and
 /// while the hotspot has other settings than the car's own. Then the gateway must not reset the unit either.
+/// So this is the answer to everything but the few replies that show that nothing speaks against a reset.
 fn id4_refusal(reply: &Result<(i32, String), String>) -> Option<SshRestart> {
     let reason = match reply {
-        Err(e) if e.starts_with(COMMAND_REFUSED) => return None,
+        Err(e) if e.starts_with(COMMAND_REFUSED) => return Some(no_clear_answer(UnitFamily::NbtevoId4, e.clone())),
         Err(e) => e.as_str(),
-        Ok((_, out)) => out.lines().map(str::trim).find(|l| l.contains("no reboot") && !l.contains("not found"))?,
+        Ok((_, out)) if [NO_TOOL, nbtevo_id4::RESTART_ASKED, "OnOffDSICommander not found"].iter().any(|ok| out.contains(ok)) => {
+            return None;
+        }
+        Ok((_, out)) if out.contains(nbtevo_id4::UPDATE_RUNS) => return Some(SshRestart::Refused(UPDATE_RUNS.into())),
+        // The shell can have ended because the unit goes down.
+        Ok((_, out)) if out.trim().is_empty() => return Some(SshRestart::Refused(SAID_NOTHING.into())),
+        Ok((_, out)) => out.lines().map(str::trim).rfind(|l| !l.is_empty()).unwrap_or_default(),
     };
     Some(SshRestart::Refused(format!(
-        "Not restarted: the package on the head unit did not allow it ({reason}). Wait a few minutes, then try again."
+        "Not restarted: the package on the head unit did not allow it ({reason}). Wait a few minutes, then try again. \
+         If it says the same again, hold the head unit power button for about 30 seconds."
     )))
 }
 
@@ -299,8 +321,15 @@ mod tests {
     /// The gateway resets a unit after `Failed`, but not after `Refused`.
     #[test]
     fn the_script_on_an_idrive_4_unit_can_refuse_the_restart() {
-        let refusals: [fn() -> Vec<Step>; 4] = [
-            || done(1, "a software update is running: no reboot\n"),
+        let update = run(UnitFamily::NbtevoId4, ID4_PROBE, || done(1, "a software update is running: no reboot\n"), 0).0;
+        assert_eq!(update, SshRestart::Refused(UPDATE_RUNS.into()));
+        for reply in [|| done(1, ""), || done(0, ""), || done(143, "")] {
+            assert_eq!(run(UnitFamily::NbtevoId4, ID4_PROBE, reply, 0).0, SshRestart::Refused(SAID_NOTHING.into()));
+        }
+        let refusals: [fn() -> Vec<Step>; 5] = [
+            // It waited for another start or stop.
+            || done(1, "another start or stop has not ended after 150 s\n"),
+            || done(1, "Killed\n"),
             || done(1, "stopped\nstop failed: no reboot\n"),
             || done(1, "the car's hotspot settings are not back: no reboot\n"),
             // It may still be stopping its programs.
@@ -310,17 +339,21 @@ mod tests {
             let (result, _) = run(UnitFamily::NbtevoId4, ID4_PROBE, reply, 0);
             assert!(matches!(&result, SshRestart::Refused(e) if e.starts_with("Not restarted: the package")), "{result:?}");
         }
-        let failures: [fn() -> Vec<Step>; 5] = [
+        // It did not get as far as the question about an update, or was not heard again after its answer.
+        let (result, _, taken) = run_and_mark(UnitFamily::NbtevoId4, ID4_PROBE, || vec![Step::Refuse], 0);
+        assert!(matches!(&result, SshRestart::Refused(e) if e.contains("did not say whether a software update")) && !taken);
+        let (result, _, taken) =
+            run_and_mark(UnitFamily::NbtevoId4, ID4_PROBE, || done(1, "a software update is running: no reboot\n"), 1);
+        assert!(result == SshRestart::Refused(UPDATE_RUNS.into()) && !taken, "{result:?}");
+        let failures: [fn() -> Vec<Step>; 3] = [
             || done(1, "OnOffDSICommander not found: no reboot\n"),
             || done(0, NO_TOOL),
-            || done(1, ""),
             || done(0, "reboot: /opt/car/bin/OnOffDSICommander ecureset\nIDI_STILL_UP\n"),
-            || vec![Step::Refuse],
         ];
         for (n, reply) in failures.into_iter().enumerate() {
             let (result, _, taken) = run_and_mark(UnitFamily::NbtevoId4, ID4_PROBE, reply, 0);
-            // Number 3 took the restart and may still go down.
-            assert!(matches!(result, SshRestart::Failed(_)) && taken == (n == 3), "{n}: {result:?}");
+            // Number 2 took the restart and may still go down.
+            assert!(matches!(result, SshRestart::Failed(_)) && taken == (n == 2), "{n}: {result:?}");
         }
     }
 
@@ -371,6 +404,30 @@ mod tests {
             assert!(matches!(result, SshRestart::Failed(_)));
             assert!(!seen.commands.lock().unwrap().iter().any(|c| is_restart(c)));
         });
+    }
+
+    /// Nobody has asked it for a software update then, so the gateway must not reset it.
+    #[test]
+    fn an_idrive_4_unit_without_a_clear_answer_is_not_reset() {
+        let unclear = |result: SshRestart| {
+            assert!(matches!(&result, SshRestart::Refused(e) if e.contains("did not say whether a software update")), "{result:?}")
+        };
+        // hu-omap runs no command, the probe is cut, nothing runs at all.
+        let units: [fn(&str) -> Vec<Step>; 3] = [
+            |c| if c.starts_with("on -f") { done(1, "") } else if c == "true" { done(0, "") } else { done(0, &format!("{ID4_PROBE}{ANSWER_END}\n")) },
+            |c| if c == "true" { done(0, "") } else { done(143, "QNX") },
+            |_| done(1, ""),
+        ];
+        for unit in units {
+            block_on(async {
+                let (session, seen) = connect(unit).await;
+                unclear(restart(&session, UnitFamily::NbtevoId4, Duration::ZERO, &mut false).await);
+                assert!(!seen.commands.lock().unwrap().iter().any(|c| is_restart(c)));
+            });
+        }
+        for error in ["SSH authentication failed. Check root password.", LOGIN_TIMED_OUT] {
+            unclear(SshRestart::without_connection(UnitFamily::NbtevoId4, error.into()));
+        }
     }
 
     #[test]
