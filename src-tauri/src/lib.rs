@@ -72,6 +72,7 @@ pub fn run() {
             commands::uninstall_ssh_package_cmd,
             commands::reboot_unit_cmd,
             commands::prepare_nbt_usb_cmd,
+            commands::write_nbt_off_stick_cmd,
             commands::prepare_cic_usb_cmd,
             commands::read_cic_usb_logs_cmd,
             commands::write_nbt_ssh_usb_cmd,

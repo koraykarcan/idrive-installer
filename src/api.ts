@@ -342,6 +342,11 @@ export function prepareNbtUsb(
   return invoke<OperationResult>("prepare_nbt_usb_cmd", { release, usbMount });
 }
 
+/** Adds the empty file that keeps CarPlay / Android Auto off while the stick is in the car. */
+export function writeNbtOffStick(usbMount: string): Promise<OperationResult> {
+  return invoke<OperationResult>("write_nbt_off_stick_cmd", { usbMount });
+}
+
 export type CicStickMode = "install" | "update" | "uninstall";
 
 export function prepareCicUsb(

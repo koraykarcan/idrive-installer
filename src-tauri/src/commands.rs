@@ -10,7 +10,7 @@ use crate::releases::{
 };
 use crate::units::cic::{prepare_cic_usb, read_cic_usb_logs, CicStickMode, CicStickReport};
 use crate::units::entrynav2::{install_entrynav2, uninstall_entrynav2};
-use crate::units::nbt::{install_nbt, prepare_nbt_valinet_usb, uninstall_nbt};
+use crate::units::nbt::{install_nbt, prepare_nbt_valinet_usb, uninstall_nbt, write_nbt_off_stick};
 use crate::units::nbt_check::{check_nbt, NbtCheckReport};
 use crate::units::nbtevo::{install_nbtevo, uninstall_nbtevo};
 use crate::units::nbtevo_id4::{install_nbtevo_id4, uninstall_nbtevo_id4};
@@ -506,6 +506,17 @@ pub async fn prepare_nbt_usb_cmd(
         let mount = std::path::Path::new(&usb_mount);
         validate_removable_mount(mount)?;
         prepare_nbt_valinet_usb(&archive_path, mount, &logger)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn write_nbt_off_stick_cmd(usb_mount: String, state: State<'_, AppState>) -> Result<OperationResult, String> {
+    let logger = state.logger.clone();
+    tokio::task::spawn_blocking(move || {
+        let drive = validate_removable_mount(std::path::Path::new(&usb_mount))?;
+        write_nbt_off_stick(&drive, &logger)
     })
     .await
     .map_err(|e| e.to_string())?

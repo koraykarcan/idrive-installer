@@ -225,6 +225,15 @@ const translations = {
     checkStateUnknown: "Bilinmiyor",
     checkStateNote: "Bilgi",
 
+    // Emergency USB stick
+    offStickTitle: "iDrive sürekli yeniden mi başlıyor?",
+    offStickHint:
+      "Acil durum USB belleği takılıyken CarPlay / Android Auto kapalı kalır. Böylece paketi kaldırabilir veya yeniden kurabilirsiniz. Bellek için SSH gerekmez.",
+    offStickOpenBtn: "Acil Durum USB Belleği...",
+    offStickWrites:
+      "Uygulama belleğe disable_aacp.txt adında boş bir dosya ekler. Bellekteki başka hiçbir şeyi silmez veya değiştirmez.",
+    offStickBtn: "Acil Durum USB Belleğini Hazırla",
+
     // Logs of the head unit
     unitLogsTitle: "Sorun mu var? Kayıtları kaydet",
     unitLogsHint:
@@ -571,6 +580,15 @@ const translations = {
     checkStateProblem: "Problem",
     checkStateUnknown: "Not known",
     checkStateNote: "Info",
+
+    // Emergency USB stick
+    offStickTitle: "iDrive keeps restarting?",
+    offStickHint:
+      "While an emergency USB stick is in the car, CarPlay / Android Auto stays off, so that you can remove the package or install it again. The stick needs no SSH.",
+    offStickOpenBtn: "Emergency USB Stick...",
+    offStickWrites:
+      "The app adds an empty file named disable_aacp.txt. It deletes and changes nothing else on the stick.",
+    offStickBtn: "Make the Emergency USB Stick",
 
     // Logs of the head unit
     unitLogsTitle: "Something wrong? Save the logs",
