@@ -12,7 +12,7 @@ use crate::units::cic::{prepare_cic_usb, read_cic_usb_logs, CicStickMode, CicSti
 use crate::units::entrynav2::{install_entrynav2, uninstall_entrynav2};
 use crate::units::nbt::{install_nbt, prepare_nbt_valinet_usb, uninstall_nbt, write_nbt_off_stick};
 use crate::units::nbt_check::{check_nbt, NbtCheckReport};
-use crate::units::nbt_ssh::make_nbt_ssh_permanent;
+use crate::units::nbt_ssh::{make_nbt_ssh_permanent, switch_nbt_online_services, OnlineStep};
 use crate::units::nbtevo::{install_nbtevo, uninstall_nbtevo};
 use crate::units::nbtevo_id4::{install_nbtevo_id4, uninstall_nbtevo_id4};
 use crate::units::own_work::{may_start_a_job, own_job_may_run, Operation, Restarting, OWN_JOB_MAY_RUN};
@@ -315,6 +315,17 @@ pub async fn make_nbt_ssh_permanent_cmd(
 ) -> Result<OperationResult, String> {
     let operation = Operation::start(UnitFamily::Nbt)?;
     make_nbt_ssh_permanent(&operation, &params, &state.logger).await
+}
+
+/// Renames the start entry of the SSH unlock file on an NBT, which blocks the BMW online services, or undoes that.
+#[tauri::command]
+pub async fn switch_nbt_online_cmd(
+    params: SshConnectionParams,
+    step: OnlineStep,
+    state: State<'_, AppState>,
+) -> Result<OperationResult, String> {
+    let operation = Operation::start(UnitFamily::Nbt)?;
+    switch_nbt_online_services(&operation, &params, step, &state.logger).await
 }
 
 /// Reading a head unit counts as an operation, see `Operation`. A unit that this app restarts would only give

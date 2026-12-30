@@ -330,8 +330,8 @@ export const GUIDES: Record<UnitFamily, UnitGuide> = {
       {
         problem: ["NBT_SSH.BIN'den sonra ConnectedDrive çalışmıyor", "ConnectedDrive stopped after NBT_SSH.BIN"],
         answer: [
-          "HU Tool dosyası güvenlik duvarını kapatır ve ConnectedDrive'ı bozar. Çözümü valinet'in sorun giderme sayfasındadır.",
-          "The HU Tool file switches the firewall off and breaks ConnectedDrive. The fix is on valinet's troubleshooting page.",
+          "HU Tool dosyası güvenlik duvarını kapatır ve ConnectedDrive'ı bozar. Önce \"{navSshOpen}\" sayfasında SSH'yi kalıcı yapın. Sonra NBT sayfasında 22 numaralı portla bağlanıp \"{checkBtn}\" düğmesine basın: uygulama sorunu bulursa altında düzeltmeyi sunar. Geri alınabilir.",
+          "The HU Tool file switches the firewall off and breaks ConnectedDrive. First make SSH permanent on the \"{navSshOpen}\" page. Then connect on the NBT page over port 22 and press \"{checkBtn}\": if the app finds this problem, it offers the fix below. The fix can be undone.",
         ],
       },
       {

@@ -225,6 +225,19 @@ const translations = {
     checkStateUnknown: "Bilinmiyor",
     checkStateNote: "Bilgi",
 
+    // BMW online services
+    onlineFixTitle: "BMW çevrimiçi hizmetlerini yeniden aç",
+    onlineFixHint:
+      "SSH kilit açma dosyası BMW'nin çevrimiçi bağlantısının kullandığı paket filtresini kapatır. Uygulama bu dosyanın başlangıç kaydını srm.cfg.off adıyla kenara alır, hiçbir şeyi silmez. Bundan sonra 31 numaralı port kapanır. Bu yüzden yalnızca 22 numaralı porttan çalışır: önce SSH'yi kalıcı yapın ve yukarıda 22 numaralı portu seçin.",
+    onlineFixConfirm: "SSH 22 numaralı porttan yanıt veriyor. 31 numaralı portun kapanacağını biliyorum.",
+    onlineFixBtn: "Çevrimiçi Hizmetleri Aç",
+    onlineUndoTitle: "Çevrimiçi hizmet düzeltmesini geri al",
+    onlineUndoHint:
+      "SSH kilit açma dosyasının başlangıç kaydı srm.cfg.off adıyla kenarda duruyor. Geri alırsanız SSH yeniden 31 numaralı porttan da yanıt verir, ama BMW çevrimiçi hizmetleri yine çalışmaz.",
+    onlineUndoConfirm: "BMW çevrimiçi hizmetlerinin yeniden duracağını biliyorum.",
+    onlineUndoBtn: "Geri Al",
+    onlineRunning: "Değiştiriliyor...",
+
     // Emergency USB stick
     offStickTitle: "iDrive sürekli yeniden mi başlıyor?",
     offStickHint:
@@ -585,6 +598,19 @@ const translations = {
     checkStateProblem: "Problem",
     checkStateUnknown: "Not known",
     checkStateNote: "Info",
+
+    // BMW online services
+    onlineFixTitle: "Bring the BMW online services back",
+    onlineFixHint:
+      "The SSH unlock file switches off the packet filter that BMW's online connection needs. The app moves the start entry of that file aside under the name srm.cfg.off and deletes nothing. Port 31 is closed after that. So this works only over port 22: make SSH permanent first and choose port 22 above.",
+    onlineFixConfirm: "SSH answers on port 22. I know that port 31 will be closed.",
+    onlineFixBtn: "Bring the Online Services Back",
+    onlineUndoTitle: "Undo the fix for the online services",
+    onlineUndoHint:
+      "The start entry of the SSH unlock file is set aside as srm.cfg.off. If you undo that, SSH answers on port 31 again too, but the BMW online services stop again.",
+    onlineUndoConfirm: "I know that the BMW online services will stop again.",
+    onlineUndoBtn: "Undo",
+    onlineRunning: "Changing...",
 
     // Emergency USB stick
     offStickTitle: "iDrive keeps restarting?",

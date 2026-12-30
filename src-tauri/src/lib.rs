@@ -69,6 +69,7 @@ pub fn run() {
             commands::check_nbt_cmd,
             commands::save_unit_logs_cmd,
             commands::make_nbt_ssh_permanent_cmd,
+            commands::switch_nbt_online_cmd,
             commands::install_ssh_package_cmd,
             commands::uninstall_ssh_package_cmd,
             commands::reboot_unit_cmd,
