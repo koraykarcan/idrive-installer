@@ -90,7 +90,10 @@ If SSH is closed, see the **Open SSH** page. For NBT and NBT EVO with iDrive 5 o
 - **Survives a short interruption (NBT, valinet):** if the connection drops while the files are sent, the app waits and sends only the missing ones.
 - **Works offline:** downloaded packages are kept on your computer for use in the car.
 - **Verified downloads:** checks SHA-256 whenever the project publishes it, also later without internet. A file that cannot be checked is marked **Not verified**.
-- **SSH helpers:** writes your own `NBT_SSH.BIN` to USB for NBT, and starts `bavarian-ssh-client` or `Xayanix/nbt-evo-ssh-unlocker` for NBT EVO. The second one opens only on `007.xxx` software.
+- **SSH helpers:** writes your own `NBT_SSH.BIN` to USB for NBT, and starts `bavarian-ssh-client` or `Xayanix/nbt-evo-ssh-unlocker` for NBT EVO. The second one opens only on `007.xxx` software, which is no guarantee: owners had black screens there too. Press **Test** in it first.
+- **Permanent SSH (NBT):** stores the setting with which SSH answers on port 22 after the USB unlock. It stores nothing unless the unit confirms the value.
+- **BMW online services (NBT):** when the check finds that the SSH unlock file blocks them, the app can switch the start entry of that file off, and on again.
+- **Emergency USB stick (NBT):** keeps CarPlay / Android Auto off when iDrive restarts again and again.
 - **Logs:** shows every step and saves it to a file. Also saves the logs of an NBT, NBT EVO or EntryNav2 as a zip file. The app removes the personal data that it knows and sends nothing to anybody.
 - **Check (NBT):** reads what works, what does not and what to do next. Changes nothing on the head unit.
 - **Updates itself,** beta versions included, with signed updates.
@@ -101,7 +104,7 @@ If SSH is closed, see the **Open SSH** page. For NBT and NBT EVO with iDrive 5 o
 |---|---|
 | No head unit found | Check the ENET cable and the ignition. Then type the address yourself: `169.254.1.0` for EntryNav2, usually `169.254.199.99` for NBT and NBT EVO |
 | Login failed | Check the root password. Leave it empty on an unlocked NBT EVO |
-| Connection refused on port 22 | Try port 31, which the NBT unlock file opens |
+| Connection refused on port 22 | Try port 31, which the NBT unlock file opens. **Make SSH Permanent** on the **Open SSH Access** page opens port 22 |
 | USB stick not accepted | Format it as FAT32 |
 
 Still stuck? [Open an issue](https://github.com/koraykarcan/idrive-installer/issues/new/choose) and attach the file from **Save Head Unit Logs** on the page of your head unit, or from **Logs > Save Logs**. Look through it first: the app removes only the personal data that it knows.

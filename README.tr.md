@@ -99,7 +99,10 @@ SSH kapalıysa **SSH Aç** sayfasına bakın. NBT ve iDrive 5/6'lı NBT EVO içi
 - **Kısa kesintide sürdürür (NBT, valinet):** dosyalar gönderilirken bağlantı koparsa program bekler ve yalnızca eksik olanları gönderir.
 - **İnternetsiz çalışır:** indirilen paketler araçta kullanılmak üzere bilgisayarınızda kalır.
 - **Doğrulanmış indirme:** proje yayımladığında SHA-256 değerini denetler, sonra internet olmadan da. Denetlenemeyen dosyanın yanında **Doğrulanmadı** yazar.
-- **SSH yardımcıları:** NBT için kendi `NBT_SSH.BIN` dosyanızı USB belleğe yazar. NBT EVO için `bavarian-ssh-client` veya `Xayanix/nbt-evo-ssh-unlocker` aracını başlatır. İkincisi yalnızca `007.xxx` yazılımda açılır.
+- **SSH yardımcıları:** NBT için kendi `NBT_SSH.BIN` dosyanızı USB belleğe yazar. NBT EVO için `bavarian-ssh-client` veya `Xayanix/nbt-evo-ssh-unlocker` aracını başlatır. İkincisi yalnızca `007.xxx` yazılımda açılır, ama bu bir güvence değildir: orada da ekranı kararan araç sahipleri oldu. O programda önce **Test** düğmesine basın.
+- **Kalıcı SSH (NBT):** USB ile açılan SSH'nin 22 numaralı porttan yanıt vermesini sağlayan ayarı kaydeder. Ünite değeri doğrulamazsa hiçbir şey kaydetmez.
+- **BMW çevrimiçi hizmetleri (NBT):** kontrol, SSH kilit açma dosyasının bunları engellediğini bulursa program o dosyanın başlangıç kaydını kapatabilir ve yeniden açabilir.
+- **Acil durum USB belleği (NBT):** iDrive sürekli yeniden başlıyorsa CarPlay / Android Auto'yu kapalı tutar.
 - **Kayıtlar:** her adımı gösterir ve dosyaya kaydeder. NBT, NBT EVO ve EntryNav2 ünitelerinin kayıtlarını da zip dosyası olarak kaydeder. Program tanıdığı kişisel verileri çıkarır ve hiç kimseye bir şey göndermez.
 - **Kontrol (NBT):** neyin çalıştığını, neyin çalışmadığını ve ne yapmanız gerektiğini gösterir. Ünitede hiçbir şeyi değiştirmez.
 - **Kendini günceller:** beta sürümler dahil, imzalı güncellemelerle.
@@ -110,7 +113,7 @@ SSH kapalıysa **SSH Aç** sayfasına bakın. NBT ve iDrive 5/6'lı NBT EVO içi
 |---|---|
 | Ünite bulunamıyor | ENET kablosunu ve kontağı kontrol edin. Sonra adresi elle yazın: EntryNav2 için `169.254.1.0`, NBT ve NBT EVO için genellikle `169.254.199.99` |
 | Giriş başarısız | root parolasını kontrol edin. Kilidi açılmış NBT EVO'da boş bırakın |
-| 22 numaralı porta bağlanılamıyor | 31 numaralı portu deneyin; NBT açma dosyası bu portu açar |
+| 22 numaralı porta bağlanılamıyor | 31 numaralı portu deneyin; NBT açma dosyası bu portu açar. **SSH Erişimi Aç** sayfasındaki **SSH'yi Kalıcı Yap** düğmesi 22 numaralı portu açar |
 | USB bellek kabul edilmiyor | Belleği FAT32 olarak biçimlendirin |
 
 Çözülmediyse [sorun bildirin](https://github.com/koraykarcan/idrive-installer/issues/new/choose) ve ünitenizin sayfasındaki **Ünite Kayıtlarını Kaydet** veya **Kayıtlar > Kayıtları Kaydet** ile aldığınız dosyayı ekleyin. Önce dosyaya göz atın: program yalnızca tanıdığı kişisel verileri çıkarır.
