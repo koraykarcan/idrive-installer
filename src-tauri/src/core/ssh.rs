@@ -560,6 +560,39 @@ impl SshSession {
         }
 
         let tmp_path = format!("{remote_path}.tmp");
+        self.write_checked(remote_path, &tmp_path, data, piece_bytes).await?;
+
+        let chmod_part = match mode {
+            Some(m) => format!("chmod {m} '{tmp_path}' && "),
+            None => String::new(),
+        };
+        let mv = self
+            .exec(
+                &format!("{chmod_part}mv -f '{tmp_path}' '{remote_path}'"),
+                Duration::from_secs(15),
+            )
+            .await?;
+        if mv.exit_code != 0 {
+            return Err(format!("Atomic rename failed for {remote_path}: {}", mv.stderr));
+        }
+        Ok(())
+    }
+
+    /// Writes `data` to `path` and compares the copy, without a rename. For a unit whose files are on another
+    /// board, where the caller switches several files over together.
+    pub async fn write_and_compare(&self, path: &str, data: &[u8]) -> Result<(), String> {
+        validate_remote_path(path)?;
+        self.write_checked(path, path, data, usize::MAX).await
+    }
+
+    /// Writes `data` to `tmp_path` and compares it. `remote_path` is the name for the user.
+    async fn write_checked(
+        &self,
+        remote_path: &str,
+        tmp_path: &str,
+        data: &[u8],
+        piece_bytes: usize,
+    ) -> Result<(), String> {
         let parent = remote_path.rsplit_once('/').map(|(p, _)| p).unwrap_or("/");
 
         let (mut rest, mut write) = (data, ">");
@@ -599,7 +632,7 @@ impl SshSession {
         let parts: Vec<&str> = chk.stdout.split_whitespace().collect();
         if chk.exit_code == NOT_FOUND {
             // The unit cannot count, so the whole file comes back for the check.
-            let there = self.download_bytes(&tmp_path, transfer_timeout(want_len)).await?;
+            let there = self.download_bytes(tmp_path, transfer_timeout(want_len)).await?;
             if there != data {
                 return Err(format!(
                     "The copy of {remote_path} on the head unit is not the same as the original ({} of {want_len} bytes).",
@@ -616,20 +649,6 @@ impl SshSession {
                 "Checksum mismatch after uploading {remote_path}: expected {want_crc} {want_len}, got {}",
                 chk.stdout.trim()
             ));
-        }
-
-        let chmod_part = match mode {
-            Some(m) => format!("chmod {m} '{tmp_path}' && "),
-            None => String::new(),
-        };
-        let mv = self
-            .exec(
-                &format!("{chmod_part}mv -f '{tmp_path}' '{remote_path}'"),
-                Duration::from_secs(15),
-            )
-            .await?;
-        if mv.exit_code != 0 {
-            return Err(format!("Atomic rename failed for {remote_path}: {}", mv.stderr));
         }
         Ok(())
     }

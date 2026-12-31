@@ -17,6 +17,7 @@ const translations = {
     navEntrynav2: "EntryNav2",
     navNbt: "NBT",
     navNbtevo: "NBT EVO",
+    navNbtevoId4: "NBT EVO iDrive 4",
     navCic: "CIC HIGH",
     navSshOpen: "SSH Aç",
     navLogs: "Kayıtlar",
@@ -57,7 +58,7 @@ const translations = {
     identifyOpenPage: "{unit} sayfasını aç",
     identifyMapHint:
       "Kurulumdan önce uygulama üniteye bağlanıp bunu bir kez daha doğrular; uyuşmazsa hiçbir şey yazmaz.",
-    identifyEvoHint: "Paketler iDrive 5 ve 6 için. 2014-2015 yapımı bazı araçlardaki iDrive 4 yazılımlı NBT EVO desteklenmez. Emin değilseniz ENET kablosuyla kontrol edin, uyumsuzsa program kurulumu durdurur.",
+    identifyEvoHint: "NBT EVO'nun iki sayfası var: biri iDrive 5 ve 6, diğeri iDrive 4 için. iDrive 4 çoğunlukla 2015-2016 yapımı araçlarda bulunur ve paketi ayrıdır. Emin değilseniz ENET kablosuyla kontrol edin, uyumsuzsa program kurulumu durdurur.",
     identifyCicHint:
       "CIC HIGH kurulumu USB bellekle yapılır. Araçtaki kurulum dosyası yazılım sürümünüzü ayrıca denetler.",
     identifyUnsupportedTitle: "Bu ünite desteklenmiyor",
@@ -126,6 +127,8 @@ const translations = {
     unitNbtDesc: "SSH veya USB bellek üzerinden CarPlay & Android Auto kurulumu.",
     unitNbtevoTitle: "NBT EVO (iDrive 5 / 6)",
     unitNbtevoDesc: "SSH üzerinden CarPlay Advanced Settings veya NBT-AAD kurulumu.",
+    unitNbtevoId4Title: "NBT EVO (iDrive 4)",
+    unitNbtevoId4Desc: "SSH üzerinden Apple CarPlay ve Android Auto kurulumu. iDrive 5 ve 6 paketleri bu üniteye uymaz.",
 
     // Step 1: Discover & Connect
     step1Title: "1. Üniteyi Bul & Bağlan",
@@ -228,6 +231,8 @@ const translations = {
       "Uygulama ünitenin kayıtlarını bu bilgisayara zip dosyası olarak kaydeder. Kimseye göndermez, ünitede hiçbir şey değiştirmez. Tanıdığı kişisel verileri siler (şasi numarası, telefon adları, numaralar, adresler, parolalar). Paylaşmadan önce zip dosyasına yine de bakın.",
     unitLogsHintEvo:
       "Android Auto'da \"Save logs to USB\" veya \"Disable logging\" işaretliyse burada kaydı bulunmaz.",
+    unitLogsHintId4:
+      "Kayıtları, üniteyi yeniden başlatmadan önce kaydedin. Yeniden başlatınca SSH kapanabilir.",
     unitLogsHintEntrynav2:
       "Android Auto yalnızca kendi menüsünde \"Keep logs\" işaretliyken kayıt tutar.",
     unitLogsBtn: "Ünite Kayıtlarını Kaydet",
@@ -286,16 +291,16 @@ const translations = {
     writeNbtSshBtn: "NBT_SSH.BIN Dosyasını USB'ye Yaz",
     writingUsb: "USB'ye yazılıyor...",
 
-    sshEvoCardTitle: "NBT EVO (iDrive 5 / 6) — SSH Açma Seçenekleri",
+    sshEvoCardTitle: "NBT EVO — SSH Açma Seçenekleri",
     sshEvoOptATitle: "Seçenek A: Bavarian SSH Client (Geçici)",
     sshEvoOptADesc:
-      "Ünite yeniden başlatılana kadar geçici SSH erişimi açar. Windows, macOS ve Linux için SHA-256 doğrulamalı çalıştırılır.",
+      "Ünite yeniden başlatılana kadar geçici SSH erişimi açar. Geliştiricisi kalıcı bir şey yazmadığını söylüyor. iDrive 4'te çalıştığı doğrulanmadı. Windows, macOS ve Linux için SHA-256 doğrulamalı çalıştırılır.",
     launchBavarianBtn: "Bavarian SSH Client'ı Başlat",
     launching: "Başlatılıyor...",
 
     sshEvoOptBTitle: "Seçenek B: NBT-Evo SSH Unlocker — Xayanix (Kalıcı + Geri Alınabilir)",
     sshEvoOptBDesc:
-      "Kalıcı SSH erişimi açar veya geri alır. Güvenlik nedeniyle yalnızca 007.xxx SVK sürümlerinde çalışacak şekilde kısıtlıdır. İşi bitince penceresini kapatın: açık kaldıkça kurulum ve kaldırma başlatılmaz.",
+      "Kalıcı SSH erişimi açar veya geri alır. Güvenlik nedeniyle yalnızca 007.xxx SVK sürümlerinde (iDrive 5/6) çalışacak şekilde kısıtlıdır; iDrive 4'te çalışmaz. İşi bitince penceresini kapatın: açık kaldıkça kurulum ve kaldırma başlatılmaz.",
     gatewayIpLabel: "Ağ Geçidi (Gateway) IP Adresi (İsteğe bağlı)",
     gatewayIpPlaceholder: "Boş bırakılırsa otomatik bulunur (örn. 169.254.199.99)",
     launchXayanixBtn: "Xayanix EVO SSH Unlocker'ı Başlat",
@@ -357,6 +362,7 @@ const translations = {
     navEntrynav2: "EntryNav2",
     navNbt: "NBT",
     navNbtevo: "NBT EVO",
+    navNbtevoId4: "NBT EVO iDrive 4",
     navCic: "CIC HIGH",
     navSshOpen: "Open SSH",
     navLogs: "Logs",
@@ -396,7 +402,7 @@ const translations = {
     identifyOpenPage: "Open the {unit} page",
     identifyMapHint:
       "Before installing, the app connects to the unit and checks this again. If it doesn't match, nothing is written.",
-    identifyEvoHint: "The packages are for iDrive 5 and 6. An NBT EVO with iDrive 4 software, found in some 2014-2015 cars, is not supported. If you are not sure, check with the ENET cable; the app stops if it does not fit.",
+    identifyEvoHint: "NBT EVO has two pages: one for iDrive 5 and 6, and one for iDrive 4, which is mostly found in cars from 2015 and 2016 and has a package of its own. If you are not sure, check with the ENET cable; the app stops if it does not fit.",
     identifyCicHint:
       "CIC HIGH is installed from a USB stick. The installer in the car also checks your software version.",
     identifyUnsupportedTitle: "This head unit is not supported",
@@ -465,6 +471,8 @@ const translations = {
     unitNbtDesc: "Install CarPlay & Android Auto over SSH or USB stick.",
     unitNbtevoTitle: "NBT EVO (iDrive 5 / 6)",
     unitNbtevoDesc: "Install CarPlay Advanced Settings or NBT-AAD over SSH.",
+    unitNbtevoId4Title: "NBT EVO (iDrive 4)",
+    unitNbtevoId4Desc: "Install Apple CarPlay and Android Auto over SSH. The packages for iDrive 5 and 6 do not fit this unit.",
 
     // Step 1: Discover & Connect
     step1Title: "1. Find & Connect Head Unit",
@@ -567,6 +575,7 @@ const translations = {
       "The app saves the logs of the head unit as a zip file on this computer. It sends them to nobody and changes nothing on the head unit. It removes the personal data that it knows (VIN, phone names, numbers, addresses, passwords). Still look through the zip file before you share it.",
     unitLogsHintEvo:
       "Android Auto has no logs here while \"Save logs to USB\" or \"Disable logging\" is ticked.",
+    unitLogsHintId4: "Save the logs before you restart the head unit. SSH may close with a restart.",
     unitLogsHintEntrynav2: "Android Auto keeps logs only while \"Keep logs\" is ticked in its menu.",
     unitLogsBtn: "Save Head Unit Logs",
     unitLogsSaving: "Reading the logs...",
@@ -624,16 +633,16 @@ const translations = {
     writeNbtSshBtn: "Write NBT_SSH.BIN to USB",
     writingUsb: "Writing to USB...",
 
-    sshEvoCardTitle: "NBT EVO (iDrive 5 / 6) — SSH Unlock Options",
+    sshEvoCardTitle: "NBT EVO — SSH Unlock Options",
     sshEvoOptATitle: "Option A: Bavarian SSH Client (Temporary)",
     sshEvoOptADesc:
-      "Opens temporary SSH access until reboot. Verified via SHA-256 for Windows, macOS, and Linux.",
+      "Opens temporary SSH access until reboot. Its developer says that nothing is stored on the unit. Not confirmed on iDrive 4. Verified via SHA-256 for Windows, macOS, and Linux.",
     launchBavarianBtn: "Launch Bavarian SSH Client",
     launching: "Launching...",
 
     sshEvoOptBTitle: "Option B: NBT-Evo SSH Unlocker — Xayanix (Permanent + Revert)",
     sshEvoOptBDesc:
-      "Permanently unlocks or reverts SSH access. Strictly gated to 007.xxx SVK firmware versions for safety. Close its window when it has finished: no installation or removal starts while it is open.",
+      "Permanently unlocks or reverts SSH access. Strictly gated to 007.xxx SVK firmware versions (iDrive 5/6) for safety; it does not work on iDrive 4. Close its window when it has finished: no installation or removal starts while it is open.",
     gatewayIpLabel: "Gateway IP Address (Optional)",
     gatewayIpPlaceholder: "Leave empty for auto-discovery (e.g. 169.254.199.99)",
     launchXayanixBtn: "Launch Xayanix EVO SSH Unlocker",

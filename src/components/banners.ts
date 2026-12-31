@@ -23,7 +23,7 @@ export function renderOperationBanner(
   ]);
   if (res.details.length > 0) {
     box.appendChild(
-      el("div", { className: "notes-box", text: res.details.join("\n") })
+      el("div", { className: "notes-box", text: res.details.map(backendText).join("\n") })
     );
   }
   return box;

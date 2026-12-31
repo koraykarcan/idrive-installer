@@ -8,6 +8,7 @@ export type NavTab =
   | "entrynav2"
   | "nbt"
   | "nbtevo"
+  | "nbtevo_id4"
   | "cic"
   | "ssh_open"
   | "logs"
@@ -32,6 +33,7 @@ interface NavItemDef {
     | "navEntrynav2"
     | "navNbt"
     | "navNbtevo"
+    | "navNbtevoId4"
     | "navCic"
     | "navSshOpen"
     | "navLogs"
@@ -80,6 +82,12 @@ export function renderSidebar(container: HTMLElement, props: SidebarProps): void
     {
       id: "nbtevo",
       labelKey: "navNbtevo",
+      badgeText: () => t("badgeBeta"),
+      badgeClass: "badge badge-beta",
+    },
+    {
+      id: "nbtevo_id4",
+      labelKey: "navNbtevoId4",
       badgeText: () => t("badgeBeta"),
       badgeClass: "badge badge-beta",
     },
