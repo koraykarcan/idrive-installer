@@ -76,7 +76,8 @@ const OLD_FIRMWARE: [&str; 10] = [
 /// Stays free after copying, for the settings and for iDrive itself.
 const SPARE_KB: u64 = 1024;
 /// The head unit software that the project has run on.
-const KNOWN_SOFTWARE: [&str; 8] = [
+const KNOWN_SOFTWARE: [&str; 9] = [
+    "NBTevo_C14484J",
     "NBTevo_D15182I",
     "NBTevo_D15252I",
     "NBTevo_E15351B",

@@ -837,6 +837,8 @@ static RULES: LazyLock<Vec<Step>> = LazyLock::new(|| {
             r"(?i)(^|[^\p{Alphabetic}\pN]|\\[nrt])(?:0x)?(?:[0-9a-f]{8}|[0-9a-f]{4}|[0-9a-f]{2})(?:[ \t,:]{1,3}(?:0x)?(?:[0-9a-f]{8}|[0-9a-f]{4}|[0-9a-f]{2})){7,}\b.*$",
             "${1}<hex removed>",
         ),
+        // The last row of such a dump can be short, and still be a name.
+        with(r"(?i)^\s{6,}[0-9a-f]{2}(?: [0-9a-f]{2}){0,15}\s*$", "        <hex removed>"),
         // Keys in files and in the form of SSH. A checksum has the name of its file on the same line.
         when(r"(^|\s)([A-Za-z0-9+][A-Za-z0-9+/]{39,}={0,2})\s*$", |c| {
             // Not a long path or name.
@@ -1744,6 +1746,32 @@ mod tests {
 
     /// What stands after the name of a secret goes, also if it has only ordinary words or looks like a path or a
     /// number. In quotes it goes even if it says that there is none.
+    /// Lines as the iDrive 4 package wrote them up to 1.7.6. All made up.
+    #[test]
+    fn the_logs_of_an_iphone_name_nobody() {
+        let text = concat!(
+            "      iap2: wireless CarPlay (51 bytes):\n        00 16 00 00 30 30 3a 31 31 3a\n        32 32 3a 33 33 00\n        41 6c 69\n        5a\n",
+            "   30.664 iap2: wireless CarPlay available: yes\n",
+            "   89.368 airplay: pair-setup M5: iPhone 00000000-0000-0000-0000-0011223344ab paired\n",
+            "   89.886 airplay: SETUP {name: \"Eve \"E\" Doe\", osName: \"iPhone OS\", sessionUUID: \"F3D9AD64-1111\"}\n",
+            "   89.886 airplay: iPhone \"Eve \"E\" Doe\" (iPhone16,2, 00:11:22:33:44:ab)\n   10.000 usb: NCM MAC address 0011223344ab\n",
+            "   10.200 airplay: connection from [fe80::211:22ff:fe33:44ab]:50123\n",
+            "type=8\ndist_m=420\nroad=Long Street\nroad2=Short Lane\ntitle=A Song\nartist=A Singer\nalbum=A Record\n",
+            "[cluster] street 'Long 'Old' Street', distance '400'\n",
+            "[cluster] big arrow: type 8 (420 m) exit 0, next: type 7 'Short Lane'\n",
+        );
+        let clean = clean(text);
+        for private in [
+            "30 30", "32 32", "41 6c", " 5a", "0011223344", "11:22", "211:22ff", "Eve", "Doe", "F3D9AD64", "Long", "Old", "Short", "Song",
+            "Singer", "Record",
+        ] {
+            assert!(!clean.contains(private), "{private} in {clean}");
+        }
+        for useful in ["wireless CarPlay (51 bytes)", "available: yes", "iPhone16,2", "type=8\ndist_m=420\n", "big arrow: type 8 (420 m) exit 0"] {
+            assert!(clean.contains(useful), "{useful} not in {clean}");
+        }
+    }
+
     #[test]
     fn a_secret_is_never_judged() {
         let labels = [
