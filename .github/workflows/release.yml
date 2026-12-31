@@ -53,5 +53,6 @@ jobs:
           releaseName: "iDrive Installer ${{ github.ref_name }}"
           releaseBody: "Cross-platform CarPlay & Android Auto installer for BMW NBT, NBT EVO, EntryNav2, and CIC HIGH. Verify SHA-256 checksums before use."
           releaseDraft: true
-          prerelease: true
+          # v1.0.0 is a release, v1.1.0-beta.1 is a pre-release.
+          prerelease: ${{ contains(github.ref_name, '-') }}
           args: ${{ matrix.args }}
