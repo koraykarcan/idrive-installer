@@ -6,17 +6,21 @@ import { createServer } from "vite";
 let server;
 let backendText;
 let TURKISH;
+let GERMAN;
 let isHostKeyMismatchError;
+let setLang;
 
 before(async () => {
   globalThis.localStorage = { getItem: () => "tr", setItem: () => {} };
+  globalThis.document = { documentElement: {} };
   server = await createServer({
     server: { middlewareMode: true, hmr: false, ws: false },
     appType: "custom",
     logLevel: "error",
   });
-  ({ backendText, TURKISH } = await server.ssrLoadModule("/src/backendText.ts"));
+  ({ backendText, TURKISH, GERMAN } = await server.ssrLoadModule("/src/backendText.ts"));
   ({ isHostKeyMismatchError } = await server.ssrLoadModule("/src/views/unitView.ts"));
+  ({ setLang } = await server.ssrLoadModule("/src/i18n.ts"));
 });
 
 after(() => server?.close());
@@ -150,6 +154,18 @@ test("restart and SSH messages are shown in Turkish", () => {
   }
 });
 
+test("restart and SSH messages are shown in German", () => {
+  setLang("de");
+  try {
+    for (const [english] of cases) {
+      const shown = backendText(english);
+      assert.notEqual(shown, english, `not translated: ${english}`);
+    }
+  } finally {
+    setLang("tr");
+  }
+});
+
 /** A message that the pattern matches, as short as it can be. */
 function sampleOf(pattern) {
   const literal = [];
@@ -176,12 +192,18 @@ const WITH_SPECIAL_CASES = [
 
 test("no message has two translations", () => {
   assert.ok(TURKISH.length > 40, `${TURKISH.length} patterns found`);
+  assert.equal(GERMAN.length, TURKISH.length);
+  for (const table of [TURKISH, GERMAN]) {
+    for (const [i, [pattern]] of table.entries()) {
+      const message = sampleOf(pattern);
+      const matching = table.flatMap(([other], j) => (other.test(message) ? [j] : []));
+      assert.equal(matching[0], i, `${pattern} is not used for: ${message}`);
+      if (WITH_SPECIAL_CASES.some((start) => message.startsWith(start))) continue;
+      assert.equal(matching.length, 1, `${pattern} and ${table[matching[1]]?.[0]} match: ${message}`);
+    }
+  }
   for (const [i, [pattern]] of TURKISH.entries()) {
-    const message = sampleOf(pattern);
-    const matching = TURKISH.flatMap(([other], j) => (other.test(message) ? [j] : []));
-    assert.equal(matching[0], i, `${pattern} is not used for: ${message}`);
-    if (WITH_SPECIAL_CASES.some((start) => message.startsWith(start))) continue;
-    assert.equal(matching.length, 1, `${pattern} and ${TURKISH[matching[1]]?.[0]} match: ${message}`);
+    assert.equal(String(GERMAN[i][0]), String(pattern), `German pattern ${i} differs from Turkish`);
   }
 });
 

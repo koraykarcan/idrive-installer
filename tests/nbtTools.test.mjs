@@ -188,7 +188,7 @@ test("the emergency stick is offered only for the NBT and writes only to the cho
 });
 
 /** The texts are read from the source, so a changed or new one cannot lose its translation. */
-test("every text of the NBT tools has a Turkish translation", () => {
+test("every text of the NBT tools has a Turkish and a German translation", () => {
   const read = (file) => readFileSync(`src-tauri/src/units/${file}.rs`, "utf8").split("#[cfg(test)]")[0];
   const offStick = read("nbt").match(/pub fn write_nbt_off_stick[\s\S]*?\n}\n/)[0];
   const code = (read("nbt_ssh") + offStick).replace(/^\s*\/\/.*$/gm, "").replace(/\\\n\s*/g, "");
@@ -200,11 +200,13 @@ test("every text of the NBT tools has a Turkish translation", () => {
     ...reasons.map((why) => `Refused: ${why}. Nothing was changed.`),
   ];
   assert.ok(sentences.length > 35, `${sentences.length} texts found`);
-  setLang("tr");
-  try {
-    const english = sentences.map((text) => text.replace(/\{[^}]*\}/g, "1"));
-    assert.deepEqual(english.filter((text) => backendText(text) === text), []);
-  } finally {
-    setLang("en");
+  for (const lang of ["tr", "de"]) {
+    setLang(lang);
+    try {
+      const english = sentences.map((text) => text.replace(/\{[^}]*\}/g, "1"));
+      assert.deepEqual(english.filter((text) => backendText(text) === text), [], lang);
+    } finally {
+      setLang("en");
+    }
   }
 });

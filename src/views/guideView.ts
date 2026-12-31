@@ -14,9 +14,11 @@ export interface GuideViewProps {
 
 const UNITS: readonly UnitFamily[] = ["entrynav2", "nbt", "nbtevo", "nbtevo_id4", "cic"];
 
+const GUIDE_LANG_INDEX = { tr: 0, en: 1, de: 2 } as const;
+
 /** Picks the language and replaces `{key}` with that button's or page's current label. */
 function guideText(text: GuideText): string {
-  return text[getLang() === "tr" ? 0 : 1].replace(/\{(\w+)\}/g, (_, key: string) =>
+  return text[GUIDE_LANG_INDEX[getLang()]].replace(/\{(\w+)\}/g, (_, key: string) =>
     t(key as TranslationKey)
   );
 }

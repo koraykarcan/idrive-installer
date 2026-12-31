@@ -47,7 +47,7 @@ test("every map card is recognised as the unit it names", () => {
   }
 });
 
-test("every result of a search has its own text, in both languages", () => {
+test("every result of a search has its own text, in every language", () => {
   const i18n = readFileSync(new URL("../src/i18n.ts", import.meta.url), "utf8");
   // The names that the Rust side sends: ConnectionState and PortState in core/net.rs.
   assert.deepEqual(Object.keys(CONNECTION_HELP), ["no_adapter", "no_answer", "gateway_only", "ssh_closed", "ready"]);
@@ -55,7 +55,7 @@ test("every result of a search has its own text, in both languages", () => {
   assert.equal(CONNECTION_HELP.ready, null);
   const keys = [...Object.values(CONNECTION_HELP), ...Object.values(PORT_TEXT)].filter(Boolean);
   assert.equal(new Set(keys).size, 8);
-  for (const key of keys) assert.equal(i18n.match(new RegExp(`^ {4}${key}:`, "gm"))?.length, 2, key);
+  for (const key of keys) assert.equal(i18n.match(new RegExp(`^ {4}${key}:`, "gm"))?.length, 3, key);
 });
 
 test("a gateway without SSH is not offered as the head unit", () => {

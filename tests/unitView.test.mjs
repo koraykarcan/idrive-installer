@@ -147,7 +147,7 @@ test("a click during work on another page shows why it was refused", async () =>
     throw refusal;
   };
   try {
-    for (const [lang, text] of [["en", refusal], ["tr", "Başlatılmadı: bu uygulamanın başka bir kurulum, kaldırma veya kontrol işlemi hâlâ sürüyor. Bitmesini bekleyip tekrar deneyin."]]) {
+    for (const [lang, text] of [["en", refusal], ["tr", "Başlatılmadı: bu uygulamanın başka bir kurulum, kaldırma veya kontrol işlemi hâlâ sürüyor. Bitmesini bekleyip tekrar deneyin."], ["de", "Nicht gestartet: eine andere Installation, Entfernung oder Prüfung dieser App läuft noch. Warte, bis sie fertig ist, und versuch es erneut."]]) {
       setLang(lang);
       for (const button of ["install", "remove"]) {
         const state = readyState();
@@ -164,7 +164,7 @@ test("a click during work on another page shows why it was refused", async () =>
   } finally {
     setLang("en");
   }
-  assert.deepEqual(asked, Array(2).fill(["install_ssh_package_cmd", "uninstall_ssh_package_cmd"]).flat());
+  assert.deepEqual(asked, Array(3).fill(["install_ssh_package_cmd", "uninstall_ssh_package_cmd"]).flat());
 });
 
 test("a changed host key can be accepted only when the new one is known", async () => {

@@ -182,9 +182,17 @@ export function renderSidebar(container: HTMLElement, props: SidebarProps): void
   });
   enBtn.addEventListener("click", () => setLang("en"));
 
+  const deBtn = el("button", {
+    className: lang === "de" ? "active" : "",
+    text: "DE",
+    attrs: { type: "button", "aria-pressed": String(lang === "de") },
+  });
+  deBtn.addEventListener("click", () => setLang("de"));
+
   const langSeg = el("div", { className: "segmented", attrs: { role: "group", "aria-label": t("langLabel") } }, [
     trBtn,
     enBtn,
+    deBtn,
   ]);
 
   const themeBtn = el("button", {

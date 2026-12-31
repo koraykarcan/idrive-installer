@@ -1,6 +1,6 @@
 # iDrive Installer
 
-[English](README.md) | **Türkçe**
+[English](README.md) | [Deutsch](README.de.md) | **Türkçe**
 
 [![Latest Release](https://img.shields.io/github/v/release/koraykarcan/idrive-installer?include_prereleases&label=release&color=0a84ff)](https://github.com/koraykarcan/idrive-installer/releases)
 [![Total Downloads](https://img.shields.io/github/downloads/koraykarcan/idrive-installer/total?label=downloads&color=2ea44f)](https://github.com/koraykarcan/idrive-installer/releases)
@@ -8,7 +8,7 @@
 [![GitHub Sponsors](https://img.shields.io/badge/Sponsor-GitHub-ea4aaa?logo=githubsponsors)](https://github.com/sponsors/koraykarcan)
 [![Ko-fi](https://img.shields.io/badge/Support-Ko--fi-ff5e5b?logo=ko-fi&logoColor=white)](https://ko-fi.com/koraykarcan)
 
-BMW araç ünitelerine **macOS, Windows veya Linux** bilgisayardan CarPlay ve Android Auto kurar. Uygulama Türkçe ve İngilizcedir, sisteminizin diliyle açılır.
+BMW araç ünitelerine **macOS, Windows veya Linux** bilgisayardan CarPlay ve Android Auto kurar. Uygulama Türkçe, Almanca ve İngilizcedir, sisteminizin diliyle açılır.
 
 > [!WARNING]
 > Bu paketler deneyseldir ve ünitenizin yazılımını değiştirir. Başlamadan önce aracı P konumuna alın, kontağı açın, akünün dolu ve kablonun sağlam takılı olduğundan emin olun. Kullanım sorumluluğu size aittir.
@@ -132,7 +132,7 @@ npm run build && npm test
 cd src-tauri && cargo test
 ```
 
-Ekrandaki tüm metinler [`src/i18n.ts`](src/i18n.ts) dosyasındadır. Rust tarafının mesajları İngilizcedir, Türkçeleri [`src/backendText.ts`](src/backendText.ts) dosyasındadır.
+Ekrandaki tüm metinler [`src/i18n.ts`](src/i18n.ts) dosyasındadır. Rust tarafının mesajları İngilizcedir, Türkçe ve Almanca karşılıkları [`src/backendText.ts`](src/backendText.ts) dosyasındadır.
 
 ## Katkıda bulunanlar
 

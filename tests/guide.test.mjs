@@ -14,16 +14,16 @@ function labels(lang) {
   assert.ok(block, `no "${lang}" block in i18n.ts`);
   return new Set([...block[1].matchAll(/^ {4}(\w+):/gm)].map((m) => m[1]));
 }
-const LABELS = [labels("tr"), labels("en")];
+const LABELS = [labels("tr"), labels("en"), labels("de")];
 
 const hostList = read("../src/api.ts").match(/ALLOWED_EXTERNAL_HOSTS = new Set\(\[([^\]]*)\]/);
 assert.ok(hostList, "no ALLOWED_EXTERNAL_HOSTS in api.ts");
 const HOSTS = new Set([...hostList[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]));
 
-/** Every [Turkish, English] pair inside a value. */
+/** Every [Turkish, English, German] triple inside a value. */
 function pairs(value) {
   if (!value || typeof value !== "object") return [];
-  if (Array.isArray(value) && value.length === 2 && value.every((v) => typeof v === "string")) return [value];
+  if (Array.isArray(value) && value.length === 3 && value.every((v) => typeof v === "string")) return [value];
   return Object.values(value).flatMap(pairs);
 }
 
@@ -38,12 +38,13 @@ for (const [name, content] of [...Object.entries(GUIDES), ["glossary", GLOSSARY]
     for (const text of strings(content)) assert.ok(text.trim());
   });
 
-  test(`${name}: both languages name the same, existing buttons`, () => {
+  test(`${name}: every language names the same, existing buttons`, () => {
     const all = pairs(content);
     assert.ok(all.length > 5);
     for (const pair of all) {
       const keys = (text) => [...text.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
       assert.deepEqual(keys(pair[0]), keys(pair[1]), pair[0]);
+      assert.deepEqual(keys(pair[2]), keys(pair[1]), pair[2]);
       pair.forEach((text, i) => {
         for (const key of keys(text)) assert.ok(LABELS[i].has(key), `no label "${key}" for "${text}"`);
       });
@@ -66,6 +67,14 @@ test("the NBT guide says not to force TERMINAL_UI wherever it names it", () => {
   const texts = strings(GUIDES.nbt);
   assert.ok(texts.some((t) => t.includes("REMOTE_HMI must be active")));
   const terminal = texts.filter((t) => t.includes("TERMINAL_UI"));
-  assert.equal(terminal.length, 4);
-  for (const text of terminal) assert.match(text, /never force|asla zorlama|not have TERMINAL_UI forced|zorla açtırmayın/);
+  assert.equal(terminal.length, 6);
+  for (const text of terminal) {
+    assert.match(text, /never force|asla zorlama|not have TERMINAL_UI forced|zorla açtırmayın|niemals|nicht erzwingen/);
+  }
+});
+
+test("Turkish, English and German UI labels use the same keys", () => {
+  const [tr, en, de] = LABELS;
+  assert.deepEqual([...tr].sort(), [...en].sort());
+  assert.deepEqual([...de].sort(), [...en].sort());
 });
