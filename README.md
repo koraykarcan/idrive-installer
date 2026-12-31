@@ -86,7 +86,7 @@ If SSH is closed, see the **Open SSH** page. For NBT and NBT EVO with iDrive 5 o
 
 - **Finds your head unit** by map name or over the cable.
 - **Checks before writing:** a package for another head unit is refused.
-- **Choice of versions:** lists stable, beta and pre-release versions of each project.
+- **Choice of versions:** selects the newest release of each project. Versions that the project marks as pre-release are listed when you tick **Pre-release**.
 - **Survives a short interruption (NBT, valinet):** if the connection drops while the files are sent, the app waits and sends only the missing ones.
 - **Works offline:** downloaded packages are kept on your computer for use in the car.
 - **Verified downloads:** checks SHA-256 whenever the project publishes it, also later without internet. A file that cannot be checked is marked **Not verified**.
