@@ -95,7 +95,7 @@ SSH kapalıysa **SSH Aç** sayfasına bakın. NBT ve iDrive 5/6'lı NBT EVO içi
 
 - **Ünitenizi bulur:** harita adından veya kabloyla.
 - **Yazmadan önce denetler:** başka bir ünitenin paketini kurmaz.
-- **Sürüm seçimi:** her projenin normal, beta ve deneme sürümlerini listeler.
+- **Sürüm seçimi:** her projenin en yeni sürümünü seçer. Projenin deneme sürümü (pre-release) olarak işaretledikleri, **Deneme sürümü (Pre-release)** kutusu işaretlenince listelenir.
 - **Kısa kesintide sürdürür (NBT, valinet):** dosyalar gönderilirken bağlantı koparsa program bekler ve yalnızca eksik olanları gönderir.
 - **İnternetsiz çalışır:** indirilen paketler araçta kullanılmak üzere bilgisayarınızda kalır.
 - **Doğrulanmış indirme:** proje yayımladığında SHA-256 değerini denetler, sonra internet olmadan da. Denetlenemeyen dosyanın yanında **Doğrulanmadı** yazar.

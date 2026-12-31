@@ -101,8 +101,8 @@ export const GUIDES: Record<UnitFamily, UnitGuide> = {
             "Open the EntryNav2 page and choose Apple CarPlay or Android Auto.",
           ],
           [
-            "Günlük kullanım için yanında \"{channelBeta}\" yazmayan bir sürüm seçin. CarPlay test sürümünde park sensörleri ekrana kendiliğinden gelmeyebilir, onlara güvenmeyin.",
-            "For daily use, choose a release that is not marked \"{channelBeta}\". With the CarPlay test version, the parking sensors may not come up by themselves, so do not rely on them.",
+            "Günlük kullanım için yanında \"{badgePrerelease}\" veya \"{channelBeta}\" yazmayan bir sürüm seçin. CarPlay test sürümünde park sensörleri ekrana kendiliğinden gelmeyebilir, onlara güvenmeyin.",
+            "For daily use, choose a release that is not marked \"{badgePrerelease}\" or \"{channelBeta}\". With the CarPlay test version, the parking sensors may not come up by themselves, so do not rely on them.",
           ],
           PRE_DOWNLOAD,
         ],
