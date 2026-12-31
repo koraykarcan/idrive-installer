@@ -13,6 +13,7 @@ import {
 import { backendText } from "../backendText";
 import { t } from "../i18n";
 import type { UnitViewState } from "../views/unitView";
+import { renderOnlineBox } from "./onlineBox";
 
 /** A state has a word and not only a colour. "Could not check" must never look like "fine". */
 function stateBadge(state: CheckState): HTMLElement {
@@ -112,6 +113,10 @@ export function renderCheckCard(
     state.checkReport = null;
     state.savedLogs = null;
     state.checkError = null;
+    state.onlineStep = null;
+    state.onlineConfirmed = false;
+    state.onlineResult = null;
+    state.onlineError = null;
     opts.rerender();
     try {
       opts.onHostKey((await work()).host_key_fingerprint);
@@ -133,7 +138,12 @@ export function renderCheckCard(
     });
     checkBtn.disabled = state.busyAction !== null;
     checkBtn.addEventListener("click", () =>
-      run("check", async () => (state.checkReport = await checkNbt(opts.params())))
+      run("check", async () => {
+        const report = await checkNbt(opts.params());
+        state.checkReport = report;
+        state.onlineStep = report.online_step;
+        return report;
+      })
     );
     buttons.push(checkBtn);
   }
@@ -169,5 +179,7 @@ export function renderCheckCard(
   }
   if (state.savedLogs) card.appendChild(renderSavedLogs(state.savedLogs));
   if (state.checkReport) card.appendChild(renderReport(state.checkReport));
+  const online = renderOnlineBox(state, opts);
+  if (online) card.appendChild(online);
   return card;
 }

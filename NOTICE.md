@@ -93,6 +93,13 @@ changed in December 2026. The list of the kinds of data follows
 [`valinet/nbt-aacp`](https://github.com/valinet/nbt-aacp) and
 [`kdrcoding/bmw-headunit-carplay`](https://github.com/kdrcoding/bmw-headunit-carplay); no code of them is in it.
 
+## NBT Tools
+
+`src-tauri/src/units/nbt_ssh.rs` (permanent SSH and the fix for the BMW online services) and the emergency USB stick
+in `src-tauri/src/units/nbt.rs` follow `src/sshopen.rs` of
+[`kdrcoding/bmw-headunit-carplay`](https://github.com/kdrcoding/bmw-headunit-carplay) (GPL-3.0-only), changed in
+December 2026.
+
 ## External SSH Unlock Tools (Downloaded on Demand, Not Bundled)
 
 - **Bavarian SSH Client**: <https://ssh.bavarian-aa.uk/> (Freeware, non-commercial; opens temporary SSH on NBT EVO until reboot).

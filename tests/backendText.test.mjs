@@ -132,6 +132,13 @@ const cases = [
   ["is a link to another place", "başka bir yere giden bir kısayol, okunmadı"],
   ["The upload did not finish: 2 of 46 files are not complete on the head unit. Nothing was installed. Start the installation again: it sends only the missing files.", "Yükleme tamamlanmadı: ünitede 46 dosyadan 2 tanesi eksik veya hatalı. Hiçbir şey kurulmadı. Kurulumu yeniden başlatın: yalnızca eksik dosyalar gönderilir."],
   ["The upload did not finish: 2 of 46 files are not complete on the head unit. Nothing was installed. Keep the ignition on for 5 minutes, then start the installation again: it sends only the missing files.", "Yükleme tamamlanmadı: ünitede 46 dosyadan 2 tanesi eksik veya hatalı. Hiçbir şey kurulmadı. Kontağı 5 dakika açık tutun, sonra kurulumu yeniden başlatın: yalnızca eksik dosyalar gönderilir."],
+  ["NBT-Evo SSH Unlocker started. In its window press Detect, then Test. Go on only if Test finds the head unit in its normal state. The 007.xxx software is no guarantee: some owners had a black screen. If that happens, do not unlock or revert again: press Test, then Exit transport mode.", "NBT-Evo SSH Unlocker başlatıldı."],
+  ["SSH was not made permanent (SYS_DEBUG is 0 after the change). Nothing was stored. Wait 5 minutes, restart the head unit with the USB stick still in, then try again.", "SSH kalıcı yapılmadı (SYS_DEBUG is 0 after the change). Hiçbir şey kaydedilmedi."],
+  ["It is not known whether the head unit has stored the setting for permanent SSH (SSH command timed out after 60s). Leave the ignition on for 5 minutes, restart the head unit with the USB stick still in, then try again: that shows what is stored.", "Ünitenin kalıcı SSH ayarını kaydedip kaydetmediği bilinmiyor (SSH command timed out after 60s)."],
+  ["The setting for permanent SSH is there already (SYS_DEBUG = 1). Nothing was changed.", "Kalıcı SSH ayarı zaten var (SYS_DEBUG = 1)."],
+  ["It is not known whether /var/opt/sys/srm.cfg was renamed: the head unit gave no clear answer after that. Wait 2 minutes, then check the head unit again.", "/var/opt/sys/srm.cfg dosyasının adının değişip değişmediği bilinmiyor"],
+  ["Refused: /var/opt/sys/srm.cfg.off is there already. Nothing was changed.", "Yapılmadı: /var/opt/sys/srm.cfg.off zaten var."],
+  ["The head unit did not rename /var/opt/sys/srm.cfg (exit 1: Read-only file system). Nothing was changed.", "Ünite /var/opt/sys/srm.cfg dosyasının adını değiştirmedi (exit 1: Read-only file system)."],
   ["Refused saving logs through symlink: /x/a.log", "Kaydedilmedi: seçilen dosya başka bir yere giden bir kısayol (/x/a.log)."],
   ["Failed to save logs to C:\\x\\a.log: Access is denied. (os error 5)", "Kayıtlar kaydedilemedi (C:\\x\\a.log): Access is denied."],
 ];
