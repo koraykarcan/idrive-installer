@@ -88,19 +88,22 @@ pub struct ReleaseCache {
     inner: Arc<RwLock<HashMap<String, CachedRepoReleases>>>,
 }
 
-pub fn classify_channel(tag: &str, name: &str, prerelease: bool) -> ReleaseChannel {
+/// The project's own mark on GitHub decides what a pre-release is. A name such as "1.8 beta" without that mark
+/// is an ordinary release with a badge. `prerelease`: `None` if the mark is not known, as without internet.
+pub fn classify_channel(tag: &str, name: &str, prerelease: Option<bool>) -> ReleaseChannel {
     let t = tag.to_ascii_lowercase();
     let n = name.to_ascii_lowercase();
-    if t.contains("beta") || n.contains("beta") {
+    if prerelease == Some(true) {
+        ReleaseChannel::Prerelease
+    } else if t.contains("beta") || n.contains("beta") {
         ReleaseChannel::Beta
-    } else if prerelease
-        || t.contains("alpha")
+    } else if t.contains("alpha")
         || t.contains("-rc")
         || t.contains(".rc")
         || t.contains("pre")
         || t.contains("dev")
     {
-        ReleaseChannel::Prerelease
+        if prerelease.is_some() { ReleaseChannel::Beta } else { ReleaseChannel::Prerelease }
     } else {
         ReleaseChannel::Stable
     }
@@ -227,7 +230,7 @@ fn filter_gh_releases(
             .name
             .clone()
             .unwrap_or_else(|| rel.tag_name.clone());
-        let channel = classify_channel(&rel.tag_name, &display_name, rel.prerelease);
+        let channel = classify_channel(&rel.tag_name, &display_name, Some(rel.prerelease));
         let allowed = match channel {
             ReleaseChannel::Stable => include_stable,
             ReleaseChannel::Beta => include_beta,
@@ -268,7 +271,7 @@ fn filter_gh_releases(
             recommended: false,
         });
     }
-    mark_recommended(pkg, &mut out);
+    mark_recommended(pkg, &mut out, true);
     Ok(out)
 }
 
@@ -328,20 +331,27 @@ fn tag_order(tag: &str) -> (Vec<u64>, bool, Vec<SuffixPart>, String) {
     (numbers, suffix.is_empty(), suffix, tag.to_string())
 }
 
-/// Marks the newest stable release, or the newest one of a project that has none. For a package with
+/// Marks the newest release that is no pre-release, or the newest one of a project that has only those. For a package with
 /// a `first_safe_version` only versions from there on count, and the highest one wins.
-fn mark_recommended(pkg: &PackageCatalogItem, releases: &mut [ReleaseInfo]) {
+///
+/// `marks_known`: the projects' own marks are known. Otherwise "beta" in a name may well mean a pre-release.
+fn mark_recommended(pkg: &PackageCatalogItem, releases: &mut [ReleaseInfo], marks_known: bool) {
+    let settled = |r: &ReleaseInfo| match r.channel {
+        ReleaseChannel::Stable => true,
+        ReleaseChannel::Beta => marks_known,
+        ReleaseChannel::Prerelease => false,
+    };
     let pick = match pkg.first_safe_version {
         Some(safe) => releases
             .iter()
             .enumerate()
-            .filter_map(|(i, r)| Some((r.channel == ReleaseChannel::Stable, parse_version(&r.tag_name)?, i)))
+            .filter_map(|(i, r)| Some((settled(r), parse_version(&r.tag_name)?, i)))
             .filter(|(_, v, _)| parse_version(safe).is_some_and(|safe| *v >= safe))
             .max()
             .map(|(_, _, i)| i),
         None => releases
             .iter()
-            .position(|r| r.channel == ReleaseChannel::Stable)
+            .position(settled)
             .or(if releases.is_empty() { None } else { Some(0) }),
     };
     if let Some(i) = pick {
@@ -384,7 +394,7 @@ pub async fn list_releases_cached(
         }
     };
 
-    let url = format!("https://api.github.com/repos/{}/releases?per_page=40", pkg.repo);
+    let url = format!("https://api.github.com/repos/{}/releases?per_page=100", pkg.repo);
     let mut req = client
         .get(&url)
         .header("Accept", "application/vnd.github+json");
@@ -572,7 +582,7 @@ fn scan_offline_cache(cache_root: &Path, pkg: &PackageCatalogItem) -> Vec<Releas
                 uninstall_asset = Some(asset);
                 continue;
             }
-            let channel = classify_channel(&tag, &tag, false);
+            let channel = classify_channel(&tag, &tag, None);
             releases.push(ReleaseInfo {
                 package_id: pkg.id.to_string(),
                 repo: pkg.repo.to_string(),
@@ -596,7 +606,7 @@ fn scan_offline_cache(cache_root: &Path, pkg: &PackageCatalogItem) -> Vec<Releas
     }
     // `read_dir` has no order of its own, and the first stable release is the recommended one.
     found.sort_by_cached_key(|r| (Reverse(tag_order(&r.tag_name)), r.asset.name.clone()));
-    mark_recommended(pkg, &mut found);
+    mark_recommended(pkg, &mut found, false);
     found
 }
 
@@ -708,10 +718,15 @@ mod tests {
 
     #[test]
     fn channel_classification_works() {
-        assert_eq!(classify_channel("v1.2.0", "Release 1.2.0", false), ReleaseChannel::Stable);
-        assert_eq!(classify_channel("v1.3.0-beta.1", "Beta 1", true), ReleaseChannel::Beta);
-        assert_eq!(classify_channel("v1.3.0-rc.1", "RC 1", true), ReleaseChannel::Prerelease);
-        assert_eq!(classify_channel("v1.3.0", "Preview", true), ReleaseChannel::Prerelease);
+        assert_eq!(classify_channel("v1.2.0", "Release 1.2.0", Some(false)), ReleaseChannel::Stable);
+        assert_eq!(classify_channel("v1.3.0-beta.1", "Beta 1", Some(true)), ReleaseChannel::Prerelease);
+        assert_eq!(classify_channel("v1.8-beta", "1.8 beta", Some(false)), ReleaseChannel::Beta);
+        assert_eq!(classify_channel("2026.12.19-pr3dev", "", Some(false)), ReleaseChannel::Beta);
+        assert_eq!(classify_channel("v1.3.0-rc.1", "RC 1", Some(true)), ReleaseChannel::Prerelease);
+        // Without internet only the name is known.
+        assert_eq!(classify_channel("v1.3.0-beta.1", "", None), ReleaseChannel::Beta);
+        assert_eq!(classify_channel("v1.3.0-rc.1", "", None), ReleaseChannel::Prerelease);
+        assert_eq!(classify_channel("v1.3.0", "Preview", Some(true)), ReleaseChannel::Prerelease);
     }
 
     #[test]
@@ -733,6 +748,9 @@ mod tests {
             out.into_iter().find(|r| r.recommended).map(|r| r.tag_name)
         };
         assert_eq!(pick("entrynav2_carplay", &[("v0.4.4-beta.4", true), ("v0.4.3", false), ("v0.4.2", false)]).as_deref(), Some("v0.4.3"));
+        // The mark of the project counts, not the word in the name.
+        assert_eq!(pick("nbtevo_id4_aacp", &[("v1.9-beta", true), ("v1.8-beta", false), ("v1.7", false)]).as_deref(), Some("v1.8-beta"));
+        assert_eq!(pick("cic_carplay", &[("2026.12.20", true), ("2026.12.19-pr3dev", false), ("2026.12.16", false)]).as_deref(), Some("2026.12.19-pr3dev"));
         assert_eq!(pick("nbt_jayjay", &[("v2026.12.14", true), ("v2026.12.08", true)]).as_deref(), Some("v2026.12.14"));
         let cpa = [("v1.5.5", true), ("v2.0.0-rc.1", true), ("v2.0.0-beta.19", true), ("v1.5.3", false)];
         assert_eq!(pick("nbtevo_carplay_adv", &cpa).as_deref(), Some("v2.0.0-rc.1"));
