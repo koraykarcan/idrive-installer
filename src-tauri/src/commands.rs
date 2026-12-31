@@ -13,6 +13,7 @@ use crate::units::entrynav2::{install_entrynav2, uninstall_entrynav2};
 use crate::units::nbt::{install_nbt, prepare_nbt_valinet_usb, uninstall_nbt};
 use crate::units::nbt_check::{check_nbt, NbtCheckReport};
 use crate::units::nbtevo::{install_nbtevo, uninstall_nbtevo};
+use crate::units::nbtevo_id4::{install_nbtevo_id4, uninstall_nbtevo_id4};
 use crate::units::own_work::{may_start_a_job, own_job_may_run, Operation, Restarting, OWN_JOB_MAY_RUN};
 use crate::units::reboot::{restart_over_ssh, SshRestart, CIC_HAS_NO_SSH};
 use crate::units::ssh_unlock::{
@@ -349,6 +350,9 @@ async fn install_ssh_package(
         UnitFamily::Nbtevo => {
             install_nbtevo(&operation, &params, &package_id, &archive_path, &state.logger).await
         }
+        UnitFamily::NbtevoId4 => {
+            install_nbtevo_id4(&operation, &params, &package_id, &archive_path, &state.logger).await
+        }
         UnitFamily::Cic => Err("CIC HIGH uses USB stick installation, not SSH.".into()),
     }
 }
@@ -387,6 +391,7 @@ async fn uninstall_ssh_package(
             };
             uninstall_nbtevo(&operation, &params, &package_id, archive.as_deref(), &state.logger).await
         }
+        UnitFamily::NbtevoId4 => uninstall_nbtevo_id4(&operation, &params, &package_id, &state.logger).await,
         UnitFamily::Cic => Err("CIC HIGH uses USB stick uninstallation, not SSH.".into()),
     }
 }
@@ -653,7 +658,7 @@ mod tests {
     use crate::core::ssh::fake::{block_on, done, listen, Step};
     use crate::releases::cache_path_for;
     use crate::units::own_work::{with_own_work, Following, OwnWork};
-    use crate::units::{entrynav2, nbt, nbtevo};
+    use crate::units::{entrynav2, nbt, nbtevo, nbtevo_id4};
     use std::io::{Read, Write};
     use std::time::{Duration, Instant};
 
@@ -978,7 +983,8 @@ mod tests {
         assert!(error == OWN_JOB_MAY_RUN && asked, "{error}");
     }
 
-    const SSH_FAMILIES: [UnitFamily; 3] = [UnitFamily::Entrynav2, UnitFamily::Nbt, UnitFamily::Nbtevo];
+    const SSH_FAMILIES: [UnitFamily; 4] =
+        [UnitFamily::Entrynav2, UnitFamily::Nbt, UnitFamily::Nbtevo, UnitFamily::NbtevoId4];
 
     /// The app without its window.
     fn app(name: &str) -> (AppState, PathBuf) {
@@ -1002,6 +1008,7 @@ mod tests {
             }
             UnitFamily::Entrynav2 => "@@end\n",
             UnitFamily::Nbt => "QNX hu 6.5.0 x86pc x86\nQNX\nHAS_NBT_RW\nOK_HMI\nIDI_ANSWER_END\n",
+            UnitFamily::NbtevoId4 => "QNX hu-jacinto 6.5.0 J5 armle\nHAS_ID4\nHAS_DATA\nHAS_DECODER\nIDI_ANSWER_END\n",
             _ => "QNX hu-omap 6.5.0 omap armle\nHAS_ID5\nS=QNX\nN=hu-omap\nEVO_ID5\nIDI_ANSWER_END\n",
         })
     }
@@ -1011,6 +1018,7 @@ mod tests {
         let (package, name, data) = match unit {
             UnitFamily::Entrynav2 => entrynav2::tests::small_package(),
             UnitFamily::Nbt => nbt::tests::small_package(),
+            UnitFamily::NbtevoId4 => nbtevo_id4::tests::small_package(),
             _ => nbtevo::tests::small_package(),
         };
         let tag = if cached { "v1" } else { "v2" };
@@ -1032,6 +1040,7 @@ mod tests {
         let package = match unit {
             UnitFamily::Entrynav2 => "entrynav2_carplay",
             UnitFamily::Nbt => "nbt_valinet",
+            UnitFamily::NbtevoId4 => "nbtevo_id4_aacp",
             _ => "nbtevo_aa",
         };
         uninstall_ssh_package(at_port(port).unwrap(), unit, package.into(), None, app).await

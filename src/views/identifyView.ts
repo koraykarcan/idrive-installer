@@ -89,6 +89,8 @@ export function unitDisplayName(unit: UnitFamily): string {
       return "NBT";
     case "nbtevo":
       return "NBT EVO";
+    case "nbtevo_id4":
+      return "NBT EVO iDrive 4";
     case "cic":
       return "CIC HIGH";
   }
@@ -120,13 +122,15 @@ function button(text: string, className: string, onClick: () => void): HTMLButto
 function supportedBanner(
   unit: UnitFamily,
   hint: string,
-  open: () => void
+  open: () => void,
+  other?: HTMLElement
 ): HTMLElement {
   return el("div", { className: "banner banner-success" }, [
     el("div", { className: "banner-title", text: `${t("identifyYourUnit")} ${unitDisplayName(unit)}` }),
     el("div", { text: hint }),
     el("div", { className: "btn-row banner-actions" }, [
       button(openPageLabel(unit), "btn btn-primary btn-sm", open),
+      other ?? null,
     ]),
   ]);
 }
@@ -139,7 +143,11 @@ function finderBanner(result: FinderResult, props: IdentifyViewProps): HTMLEleme
         result.unit === "cic"
           ? t("identifyCicHint")
           : t(result.unit === "nbtevo" ? "identifyEvoHint" : "identifyMapHint"),
-        () => props.onOpenUnit(result.unit)
+        () => props.onOpenUnit(result.unit),
+        // The map's name does not tell which iDrive an NBT EVO has.
+        result.unit === "nbtevo"
+          ? button(openPageLabel("nbtevo_id4"), "btn btn-sm", () => props.onOpenUnit("nbtevo_id4"))
+          : undefined
       );
     case "unsupported":
       return el("div", { className: "banner banner-danger" }, [

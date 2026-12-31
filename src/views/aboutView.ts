@@ -77,6 +77,12 @@ const CREDITS: CreditItem[] = [
     url: "https://github.com/Sq00ky/Supra-iDrive6-Android-Auto",
   },
   {
+    name: "Kordoff @ Cars Done",
+    project: "cars-done/NBT-EVO-ID4-AACP — NBT EVO iDrive 4 CarPlay & Android Auto",
+    license: "PolyForm Noncommercial 1.0.0, parts GPL-3.0-only",
+    url: "https://github.com/cars-done/NBT-EVO-ID4-AACP",
+  },
+  {
     name: "josemalm32",
     project: "josemalm32/bmw-cic-androidauto — CIC HIGH AAPlugin",
     license: "PolyForm Noncommercial 1.0.0",

@@ -6,6 +6,7 @@
 //! - NBT EVO Android Auto: `tools/nbtpkg/README.md` of Sq00ky/Supra-iDrive6-Android-Auto
 //! - NBT EVO CarPlay Advanced: `LOGS` in `tools/nbtapps_pkg.py` of st1ng/nbtevo-carplay-advanced. It leaves out
 //!   the log of its iPod hook, which can hold the route, and so does this.
+//! - NBT EVO iDrive 4: `save_logs` in `installer/headunit.py` of cars-done/NBT-EVO-ID4-AACP
 //! - EntryNav2 CarPlay: `desktop/internal/unit/logs.go` of oguzkarcan/EntryNav2-CarPlay
 //! - EntryNav2 Android Auto: `docs/MAINTENANCE.md` of Jiraiya43/EntryNav2-Android-Auto
 //!
@@ -19,8 +20,9 @@ use crate::releases::catalog::UnitFamily;
 use crate::units::nbt::{NO_HMI_DATA, PLUGIN_DIR, RT_DIR, SLOT_INFO, UPDATE_DIR};
 use crate::units::nbt_check::{read_nbt_state, NbtCheckReport, NATIVE_DIR};
 use crate::units::nbtevo::{detect_omap_target, HMI_VERSION};
+use crate::units::nbtevo_id4;
 use crate::units::own_work::Operation;
-use crate::units::{probe_ssh_unit, safe_segment, SshConnectionParams};
+use crate::units::{probe_ssh_unit, safe_segment, SshConnectionParams, OMAP};
 use chrono::Utc;
 use serde::Serialize;
 use std::io::{Cursor, Write};
@@ -95,6 +97,13 @@ fn nbt_ram_log(name: &str) -> bool {
 fn nbt_kept_log(name: &str) -> bool {
     nbt_ram_log(name)
         || ["states.txt", "nbt-aa-boot.log", "nbt-aa-plugin.log", "cluster-tail.log"].contains(&name)
+}
+
+/// `-ap.` in a name stands for files with the settings of the hotspot.
+fn id4_log(name: &str) -> bool {
+    let log = name.strip_suffix(".a").or(name.strip_suffix(".b")).unwrap_or(name);
+    name == "nbt-aad-state"
+        || (name.starts_with("nbt-") && !name.contains("-ap.") && (log.ends_with(".log") || name.ends_with(".state")))
 }
 
 /// The report of the watchdog: the time each program used before a freeze.
@@ -175,6 +184,23 @@ fn sources(unit: UnitFamily, prefix: &str) -> Vec<Source> {
             file("/dev/shmem/nbt-aad-pf_aa.out"),
             file("/dev/shmem/carplaymenu.log"),
         ],
+        UnitFamily::NbtevoId4 => {
+            let plugins = format!("{prefix}{}", nbtevo_id4::PLUGINS);
+            let (aa, carplay) = (nbtevo_id4::AA_FOLDER, nbtevo_id4::CARPLAY_FOLDER);
+            let mut all = vec![
+                Source::Lines(
+                    "overview.txt".into(),
+                    format!("uname -a; date; on -f {OMAP} df -k; ls -l {plugins}/{aa} {plugins}/{carplay}; echo end"),
+                    all_lines,
+                ),
+                file(nbtevo_id4::SOFTWARE),
+                file(&format!("{}/{aa}/VERSION", nbtevo_id4::PLUGINS)),
+                Source::Folder(format!("{prefix}/dev/shmem"), id4_log),
+            ];
+            // Of this start of the head unit and the two before.
+            all.extend(["now", "1", "2"].map(|start| Source::Folder(format!("{plugins}/{aa}/logs/{start}"), id4_log)));
+            all
+        }
         UnitFamily::Entrynav2 => vec![
             Source::Lines("overview.txt".into(), "uname -a; date; df -k; echo end".into(), all_lines),
             file("/var/local/data/CarPlay/app.log"),
@@ -276,7 +302,7 @@ impl Reader<'_> {
 
     async fn read_folder(&mut self, dir: &str, known: fn(&str) -> bool) {
         // The folders of the system can be links. The list has its own line, because `for` hides how `ls` ended.
-        let own = [RT_DIR, NATIVE_DIR].iter().any(|package| dir.starts_with(package));
+        let own = [RT_DIR, NATIVE_DIR].iter().any(|package| dir.starts_with(package)) || dir.contains(nbtevo_id4::PLUGINS);
         let link = if own { format!("test -h '{dir}' && exit {IS_LINK}; ") } else { String::new() };
         let command = format!(
             "{link}test -d '{dir}' || exit {NOT_THERE}; cd '{dir}' || exit 1; L=`ls -t` || exit 1; \
@@ -433,6 +459,7 @@ pub async fn save_unit_logs(
     }
     let prefix = match unit {
         UnitFamily::Nbtevo => detect_omap_target(&session).await?.fs_prefix,
+        UnitFamily::NbtevoId4 => OMAP.into(),
         _ => String::new(),
     };
     let check = match unit {
@@ -521,6 +548,34 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn the_logs_of_idrive_4_come_without_the_files_of_the_hotspot() {
+        for log in ["nbt-aad-id4.log", "nbt-carplay.log.a", "nbt-wifi.log.b", "nbt-x.state", "nbt-aad-state", "nbt-aad4-app.log", "nbt-cp4-app.log.a"] {
+            assert!(id4_log(log), "{log}");
+        }
+        for other in ["nbt-aad-id4-ap.log", "nbt-aad-id4-ap.conf", "nbt-aad-id4-cp.cfg", "ap.bak", "ap.key", "stick.cfg", "other.log", "nbt-x.log.c"] {
+            assert!(!id4_log(other), "{other}");
+        }
+        let (result, archive, _) = save("id4", UnitFamily::NbtevoId4, |command| {
+            let answer = |text: &str| done(0, text);
+            match command {
+                c if c.starts_with("uname -a; echo") => answer("QNX hu-jacinto 6.5.0 J5 armle\nHAS_ID4\nHAS_OMAP\nIDI_ANSWER_END\n"),
+                c if c.starts_with("uname -a; date; on -f /net/hu-omap df -k") => answer("QNX hu-jacinto\nend\n"),
+                c if c.contains("ls -t") && c.contains("/dev/shmem'") => answer("nbt-aad-id4.log\nnbt-aad-id4-ap.conf\n.\n"),
+                c if c.contains("ls -t") && c.contains("/logs/1'") => answer("nbt-carplay.log.a\n.\n"),
+                c if c.contains("ls -t") => done(NOT_THERE as u32, ""),
+                c if c.contains("cat '/net/hu-omap/dev/shmem/nbt-aad-id4.log'") => answer("started, password=Swordfish9\n"),
+                c if c.contains("nbt-carplay.log.a'") => answer("an older start\n"),
+                c if c.contains("cat '/net/hu-omap/fs/") => answer("NBTevo_E16382A\n"),
+                c => panic!("{c}"),
+            }
+        });
+        let (result, archive) = (result.unwrap(), archive.unwrap());
+        assert!(result.complete && result.message.contains("(files: 4)"), "{result:?}");
+        let all: String = archive.values().cloned().collect();
+        assert!(all.contains("an older start") && all.contains("NBTevo_E16382A") && !all.contains("Swordfish9"));
     }
 
     /// Saves the logs of a unit that answers like this. Returns the result, the archive and the session log.

@@ -4,7 +4,7 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { relaunch } from "@tauri-apps/plugin-process";
 
-export type UnitFamily = "entrynav2" | "nbt" | "nbtevo" | "cic";
+export type UnitFamily = "entrynav2" | "nbt" | "nbtevo" | "nbtevo_id4" | "cic";
 type TestingStatus = "beta";
 export type PackageFeature = "carplay" | "android_auto";
 export type ReleaseChannel = "stable" | "beta" | "prerelease";

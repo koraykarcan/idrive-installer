@@ -190,6 +190,8 @@ function unitHeaderTexts(unit: SshUnitFamily): { title: string; desc: string } {
       return { title: t("unitNbtTitle"), desc: t("unitNbtDesc") };
     case "nbtevo":
       return { title: t("unitNbtevoTitle"), desc: t("unitNbtevoDesc") };
+    case "nbtevo_id4":
+      return { title: t("unitNbtevoId4Title"), desc: t("unitNbtevoId4Desc") };
   }
 }
 
