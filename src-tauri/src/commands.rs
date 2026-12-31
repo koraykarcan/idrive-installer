@@ -10,8 +10,9 @@ use crate::releases::{
 };
 use crate::units::cic::{prepare_cic_usb, read_cic_usb_logs, CicStickMode, CicStickReport};
 use crate::units::entrynav2::{install_entrynav2, uninstall_entrynav2};
-use crate::units::nbt::{install_nbt, prepare_nbt_valinet_usb, uninstall_nbt};
+use crate::units::nbt::{install_nbt, prepare_nbt_valinet_usb, uninstall_nbt, write_nbt_off_stick};
 use crate::units::nbt_check::{check_nbt, NbtCheckReport};
+use crate::units::nbt_ssh::{make_nbt_ssh_permanent, switch_nbt_online_services, OnlineStep};
 use crate::units::nbtevo::{install_nbtevo, uninstall_nbtevo};
 use crate::units::nbtevo_id4::{install_nbtevo_id4, uninstall_nbtevo_id4};
 use crate::units::own_work::{may_start_a_job, own_job_may_run, Operation, Restarting, OWN_JOB_MAY_RUN};
@@ -306,6 +307,27 @@ pub async fn save_unit_logs_cmd(
     save_unit_logs(&operation, &params, unit, &path, &state.logger).await
 }
 
+/// Makes the SSH that the USB unlock file has opened on an NBT stay without the stick.
+#[tauri::command]
+pub async fn make_nbt_ssh_permanent_cmd(
+    params: SshConnectionParams,
+    state: State<'_, AppState>,
+) -> Result<OperationResult, String> {
+    let operation = Operation::start(UnitFamily::Nbt)?;
+    make_nbt_ssh_permanent(&operation, &params, &state.logger).await
+}
+
+/// Renames the start entry of the SSH unlock file on an NBT, which blocks the BMW online services, or undoes that.
+#[tauri::command]
+pub async fn switch_nbt_online_cmd(
+    params: SshConnectionParams,
+    step: OnlineStep,
+    state: State<'_, AppState>,
+) -> Result<OperationResult, String> {
+    let operation = Operation::start(UnitFamily::Nbt)?;
+    switch_nbt_online_services(&operation, &params, step, &state.logger).await
+}
+
 /// Reading a head unit counts as an operation, see `Operation`. A unit that this app restarts would only give
 /// half an answer.
 fn start_reading(unit: UnitFamily) -> Result<Operation, String> {
@@ -506,6 +528,17 @@ pub async fn prepare_nbt_usb_cmd(
         let mount = std::path::Path::new(&usb_mount);
         validate_removable_mount(mount)?;
         prepare_nbt_valinet_usb(&archive_path, mount, &logger)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn write_nbt_off_stick_cmd(usb_mount: String, state: State<'_, AppState>) -> Result<OperationResult, String> {
+    let logger = state.logger.clone();
+    tokio::task::spawn_blocking(move || {
+        let drive = validate_removable_mount(std::path::Path::new(&usb_mount))?;
+        write_nbt_off_stick(&drive, &logger)
     })
     .await
     .map_err(|e| e.to_string())?

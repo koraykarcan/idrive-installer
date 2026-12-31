@@ -262,8 +262,8 @@ export const GUIDES: Record<UnitFamily, UnitGuide> = {
         title: ["2. yol: ENET kablosu", "Way 2: ENET cable"],
         steps: [
           [
-            "SSH kapalıysa önce onu açtırın. HU Tool ile hazırlanmış NBT_SSH.BIN dosyanız varsa \"{navSshOpen}\" sayfası onu USB belleğe yazar. Dikkat: bu dosya ünitenin güvenlik duvarını kapalı, SSH'yi açık tutar. 1. yol (USB bellek) için SSH gerekmez.",
-            "If SSH is closed, get it opened first. If you have an NBT_SSH.BIN file made with HU Tool, the \"{navSshOpen}\" page writes it to a USB stick. Be aware: this file keeps the head unit's firewall off and SSH open. Way 1 (USB stick) needs no SSH.",
+            "SSH kapalıysa önce onu açtırın. HU Tool ile hazırlanmış NBT_SSH.BIN dosyanız varsa \"{navSshOpen}\" sayfası onu USB belleğe yazar. Dikkat: bu dosya ünitenin güvenlik duvarını kapalı, SSH'yi açık tutar. 1. yol (USB bellek) için SSH gerekmez. SSH açılınca aynı sayfadaki \"{permanentBtn}\" düğmesi, SSH'nin araba uyuduktan sonra 22 numaralı porttan yanıt vermesini sağlayan ayarı kaydeder.",
+            "If SSH is closed, get it opened first. If you have an NBT_SSH.BIN file made with HU Tool, the \"{navSshOpen}\" page writes it to a USB stick. Be aware: this file keeps the head unit's firewall off and SSH open. Way 1 (USB stick) needs no SSH. When SSH is open, \"{permanentBtn}\" on the same page stores the setting with which SSH answers on port 22 after the car has slept.",
           ],
           [
             "Evde NBT sayfasında bir paket seçin. Bir sürümün yanındaki \"{preDownloadBtn}\" düğmesine basın.",
@@ -330,8 +330,8 @@ export const GUIDES: Record<UnitFamily, UnitGuide> = {
       {
         problem: ["NBT_SSH.BIN'den sonra ConnectedDrive çalışmıyor", "ConnectedDrive stopped after NBT_SSH.BIN"],
         answer: [
-          "HU Tool dosyası güvenlik duvarını kapatır ve ConnectedDrive'ı bozar. Çözümü valinet'in sorun giderme sayfasındadır.",
-          "The HU Tool file switches the firewall off and breaks ConnectedDrive. The fix is on valinet's troubleshooting page.",
+          "HU Tool dosyası güvenlik duvarını kapatır ve ConnectedDrive'ı bozar. Önce \"{navSshOpen}\" sayfasında SSH'yi kalıcı yapın. Sonra NBT sayfasında 22 numaralı portla bağlanıp \"{checkBtn}\" düğmesine basın: uygulama sorunu bulursa altında düzeltmeyi sunar. Geri alınabilir.",
+          "The HU Tool file switches the firewall off and breaks ConnectedDrive. First make SSH permanent on the \"{navSshOpen}\" page. Then connect on the NBT page over port 22 and press \"{checkBtn}\": if the app finds this problem, it offers the fix below. The fix can be undone.",
         ],
       },
       {
@@ -386,8 +386,8 @@ export const GUIDES: Record<UnitFamily, UnitGuide> = {
       {
         problem: ["iDrive düzgün açılmıyor", "iDrive does not start properly"],
         answer: [
-          "Telefonu çıkarın. FAT32 bir USB belleğe disable_aacp.txt adında boş bir dosya koyup araca takın ve üniteyi yeniden başlatın. Bellek takılıyken paket çalışmaz. Bu sırada kodlama veya yazılım yüklemesi yapmayın.",
-          "Unplug the phone. Put an empty file named disable_aacp.txt on a FAT32 stick, plug it into the car and restart the head unit. The package stays off while the stick is in. Do not code or flash the car meanwhile.",
+          "Telefonu çıkarın. NBT sayfasının sonundaki \"{offStickOpenBtn}\" ile acil durum USB belleği hazırlayın (içinde disable_aacp.txt adında boş bir dosya olan FAT32 bellek). Belleği araca takıp üniteyi yeniden başlatın. Bellek takılıyken paket çalışmaz. Bu sırada kodlama veya yazılım yüklemesi yapmayın.",
+          "Unplug the phone. Make an emergency USB stick with \"{offStickOpenBtn}\" at the end of the NBT page (a FAT32 stick with an empty file named disable_aacp.txt). Plug it into the car and restart the head unit. The package stays off while the stick is in. Do not code or flash the car meanwhile.",
         ],
       },
       PROBLEM_CONNECTION_LOST_NBT,

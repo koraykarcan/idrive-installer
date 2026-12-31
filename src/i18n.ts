@@ -225,6 +225,28 @@ const translations = {
     checkStateUnknown: "Bilinmiyor",
     checkStateNote: "Bilgi",
 
+    // BMW online services
+    onlineFixTitle: "BMW çevrimiçi hizmetlerini yeniden aç",
+    onlineFixHint:
+      "SSH kilit açma dosyası BMW'nin çevrimiçi bağlantısının kullandığı paket filtresini kapatır. Uygulama bu dosyanın başlangıç kaydını srm.cfg.off adıyla kenara alır, hiçbir şeyi silmez. Bundan sonra 31 numaralı port kapanır. Bu yüzden yalnızca 22 numaralı porttan çalışır: önce SSH'yi kalıcı yapın ve yukarıda 22 numaralı portu seçin.",
+    onlineFixConfirm: "SSH 22 numaralı porttan yanıt veriyor. 31 numaralı portun kapanacağını biliyorum.",
+    onlineFixBtn: "Çevrimiçi Hizmetleri Aç",
+    onlineUndoTitle: "Çevrimiçi hizmet düzeltmesini geri al",
+    onlineUndoHint:
+      "SSH kilit açma dosyasının başlangıç kaydı srm.cfg.off adıyla kenarda duruyor. Geri alırsanız SSH yeniden 31 numaralı porttan da yanıt verir, ama BMW çevrimiçi hizmetleri yine çalışmaz.",
+    onlineUndoConfirm: "BMW çevrimiçi hizmetlerinin yeniden duracağını biliyorum.",
+    onlineUndoBtn: "Geri Al",
+    onlineRunning: "Değiştiriliyor...",
+
+    // Emergency USB stick
+    offStickTitle: "iDrive sürekli yeniden mi başlıyor?",
+    offStickHint:
+      "Acil durum USB belleği takılıyken CarPlay / Android Auto kapalı kalır. Böylece paketi kaldırabilir veya yeniden kurabilirsiniz. Bellek için SSH gerekmez.",
+    offStickOpenBtn: "Acil Durum USB Belleği...",
+    offStickWrites:
+      "Uygulama belleğe disable_aacp.txt adında boş bir dosya ekler. Bellekteki başka hiçbir şeyi silmez veya değiştirmez.",
+    offStickBtn: "Acil Durum USB Belleğini Hazırla",
+
     // Logs of the head unit
     unitLogsTitle: "Sorun mu var? Kayıtları kaydet",
     unitLogsHint:
@@ -290,6 +312,11 @@ const translations = {
     nbtBinLabel: "Yerel NBT_SSH.BIN Dosyası",
     writeNbtSshBtn: "NBT_SSH.BIN Dosyasını USB'ye Yaz",
     writingUsb: "USB'ye yazılıyor...",
+    permanentTitle: "SSH'yi kalıcı yap",
+    permanentHint:
+      "Bellek SSH'yi yalnızca 31 numaralı portta açar. Bu adım üniteye bir ayar kaydeder (SYS_DEBUG = 1). Araba uyuduktan sonra SSH 22 numaralı porttan yanıt vermelidir. Bundan sonra root SSH erişimi ENET tarafında aynı parolayla sürekli açık kalır ve BMW arıza tespiti bununla ilgili bir kayıt gösterebilir. Uygulama bu ayarı geri alamaz. Yalnızca orijinal NBT içindir. SSH bellekle açıldıktan sonra, bellek ve ENET kablosu takılıyken basın.",
+    permanentBtn: "SSH'yi Kalıcı Yap",
+    permanentRunning: "Çalışıyor... Kontağı kapatmayın",
 
     sshEvoCardTitle: "NBT EVO — SSH Açma Seçenekleri",
     sshEvoOptATitle: "Seçenek A: Bavarian SSH Client (Geçici)",
@@ -298,9 +325,12 @@ const translations = {
     launchBavarianBtn: "Bavarian SSH Client'ı Başlat",
     launching: "Başlatılıyor...",
 
-    sshEvoOptBTitle: "Seçenek B: NBT-Evo SSH Unlocker — Xayanix (Kalıcı + Geri Alınabilir)",
+    sshEvoOptBTitle: "Seçenek B: NBT-Evo SSH Unlocker — Xayanix (Kalıcı, riskli)",
     sshEvoOptBDesc:
-      "Kalıcı SSH erişimi açar veya geri alır. Güvenlik nedeniyle yalnızca 007.xxx SVK sürümlerinde (iDrive 5/6) çalışacak şekilde kısıtlıdır; iDrive 4'te çalışmaz. İşi bitince penceresini kapatın: açık kaldıkça kurulum ve kaldırma başlatılmaz.",
+      "Üniteye yazarak SSH'yi kalıcı açar veya yeniden kapatır. Bazı araç sahiplerinde yarım kalan bir denemeden sonra ekran karardı ve ses kesildi, 007.xxx yazılımlı ünitelerde de. Program bu aracı yalnızca 007.xxx yazılımda (iDrive 5/6) açar, ama bu bir güvence değildir. iDrive 4'te kullanılamaz. Önce Test düğmesine basın ve yalnızca Test ünitenin durumunu normal bulursa devam edin. İşi bitince penceresini kapatın: açık kaldıkça kurulum ve kaldırma başlatılmaz.",
+    sshEvoOptBBlackTitle: "Bu araçtan sonra ekran karardıysa veya ses yoksa",
+    sshEvoOptBBlackBody:
+      "Unlock SSH veya Restore factory düğmesine yeniden basmayın, ikisi de üniteye yazar. Aküyü şarj cihazına, ENET kablosunu bilgisayara bağlı tutun. Araçta Detect, sonra Test düğmesine basın. Test etkin 026300 hatası veya energy=03 gösterirse Exit transport mode düğmesine basıp EXIT yazın. Ünite yeniden başlayabilir. Aracın geliştiricisi bu düğmeyi henüz gerçek bir ünitede doğrulamadı. Düğme işe yaramazsa durun ve BMW ISTA ile \"Delete transport mode\" işlemini yaptırın.",
     gatewayIpLabel: "Ağ Geçidi (Gateway) IP Adresi (İsteğe bağlı)",
     gatewayIpPlaceholder: "Boş bırakılırsa otomatik bulunur (örn. 169.254.199.99)",
     launchXayanixBtn: "Xayanix EVO SSH Unlocker'ı Başlat",
@@ -569,6 +599,28 @@ const translations = {
     checkStateUnknown: "Not known",
     checkStateNote: "Info",
 
+    // BMW online services
+    onlineFixTitle: "Bring the BMW online services back",
+    onlineFixHint:
+      "The SSH unlock file switches off the packet filter that BMW's online connection needs. The app moves the start entry of that file aside under the name srm.cfg.off and deletes nothing. Port 31 is closed after that. So this works only over port 22: make SSH permanent first and choose port 22 above.",
+    onlineFixConfirm: "SSH answers on port 22. I know that port 31 will be closed.",
+    onlineFixBtn: "Bring the Online Services Back",
+    onlineUndoTitle: "Undo the fix for the online services",
+    onlineUndoHint:
+      "The start entry of the SSH unlock file is set aside as srm.cfg.off. If you undo that, SSH answers on port 31 again too, but the BMW online services stop again.",
+    onlineUndoConfirm: "I know that the BMW online services will stop again.",
+    onlineUndoBtn: "Undo",
+    onlineRunning: "Changing...",
+
+    // Emergency USB stick
+    offStickTitle: "iDrive keeps restarting?",
+    offStickHint:
+      "While an emergency USB stick is in the car, CarPlay / Android Auto stays off, so that you can remove the package or install it again. The stick needs no SSH.",
+    offStickOpenBtn: "Emergency USB Stick...",
+    offStickWrites:
+      "The app adds an empty file named disable_aacp.txt. It deletes and changes nothing else on the stick.",
+    offStickBtn: "Make the Emergency USB Stick",
+
     // Logs of the head unit
     unitLogsTitle: "Something wrong? Save the logs",
     unitLogsHint:
@@ -632,6 +684,11 @@ const translations = {
     nbtBinLabel: "Local NBT_SSH.BIN File",
     writeNbtSshBtn: "Write NBT_SSH.BIN to USB",
     writingUsb: "Writing to USB...",
+    permanentTitle: "Make SSH permanent",
+    permanentHint:
+      "The stick opens SSH on port 31 only. This step stores a setting on the head unit (SYS_DEBUG = 1). After the car has slept, SSH should answer on port 22. SSH as root then stays open on the ENET side with the same password, and a BMW diagnosis may list a fault about it. The app cannot undo this setting. Only for the original NBT. Press it after the stick has opened SSH, with the stick and the ENET cable still in.",
+    permanentBtn: "Make SSH Permanent",
+    permanentRunning: "Working... Keep the ignition on",
 
     sshEvoCardTitle: "NBT EVO — SSH Unlock Options",
     sshEvoOptATitle: "Option A: Bavarian SSH Client (Temporary)",
@@ -640,9 +697,12 @@ const translations = {
     launchBavarianBtn: "Launch Bavarian SSH Client",
     launching: "Launching...",
 
-    sshEvoOptBTitle: "Option B: NBT-Evo SSH Unlocker — Xayanix (Permanent + Revert)",
+    sshEvoOptBTitle: "Option B: NBT-Evo SSH Unlocker — Xayanix (Permanent, with a risk)",
     sshEvoOptBDesc:
-      "Permanently unlocks or reverts SSH access. Strictly gated to 007.xxx SVK firmware versions (iDrive 5/6) for safety; it does not work on iDrive 4. Close its window when it has finished: no installation or removal starts while it is open.",
+      "Writes to the head unit to open SSH permanently or to close it again. Some owners had a black screen and no sound after a failed attempt, also on 007.xxx software. The app opens this tool only on 007.xxx software (iDrive 5/6), but that is no guarantee. It cannot be used on iDrive 4. Press Test first and go on only if Test finds the head unit in its normal state. Close its window when it has finished: no installation or removal starts while it is open.",
+    sshEvoOptBBlackTitle: "If the screen is black or there is no sound after using this tool",
+    sshEvoOptBBlackBody:
+      "Do not press Unlock SSH or Restore factory again: both write to the head unit. Keep the battery on a charger and the ENET cable connected. In the tool press Detect, then Test. If Test shows an active fault 026300 or energy=03, press Exit transport mode and type EXIT. The head unit may restart. The tool's developer has not confirmed this button on a real unit yet. If it does not help, stop and have \"Delete transport mode\" done with BMW ISTA.",
     gatewayIpLabel: "Gateway IP Address (Optional)",
     gatewayIpPlaceholder: "Leave empty for auto-discovery (e.g. 169.254.199.99)",
     launchXayanixBtn: "Launch Xayanix EVO SSH Unlocker",

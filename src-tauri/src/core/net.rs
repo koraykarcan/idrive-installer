@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::{Error, ErrorKind, Read, Result as IoResult, Write};
-use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
 use std::process::Command;
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -636,6 +636,12 @@ fn port_state(connected: IoResult<TcpStream>) -> PortState {
         Err(e) if e.kind() == ErrorKind::ConnectionRefused => PortState::Refused,
         Err(_) => PortState::NoAnswer,
     }
+}
+
+/// Whether an SSH server answers there. `false` also means that nobody knows.
+pub fn ssh_answers(host: &str, port: u16) -> bool {
+    let addr = (host, port).to_socket_addrs().ok().and_then(|mut found| found.next());
+    addr.is_some_and(|addr| port_state(tcp_connect_car(&addr, GREETING)) == PortState::Ssh)
 }
 
 /// What one address does on the SSH ports, seen from one adapter.

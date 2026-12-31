@@ -26,16 +26,18 @@ const KNOWN_HUTOOL_NBT_SSH_SHA256: &str =
 const BAVARIAN_BASE_URL: &str = "https://ssh.bavarian-aa.uk/downloads";
 const BAVARIAN_SHA256SUMS_URL: &str = "https://ssh.bavarian-aa.uk/downloads/SHA256SUMS";
 
-/// Pinned Xayanix/nbt-evo-ssh-unlocker commit and exact SHA-256 hashes (from upstream extras.rs).
-const XAYANIX_COMMIT: &str = "1791228bb5d8";
+/// Pinned Xayanix/nbt-evo-ssh-unlocker commit and the SHA-256 of each file that it needs. This version writes only
+/// after the unit has reported its normal state, and can take a unit out of transport mode. Its author has tested
+/// that part only without a head unit.
+const XAYANIX_COMMIT: &str = "be3dec1c00c26774425afbae1b83d8b604a95fd6";
 const XAYANIX_FILES: [(&str, &str); 3] = [
     (
         "nbt_optdebug_flash.py",
-        "1bb80ecab6f209364ed9d498407597aac5a9008ac9eb3a7599221470d652e426",
+        "1c02cc60b63426b615ee5dda3f53535a0d65926c26ccb69a3e55baef79d6d2e3",
     ),
     (
         "nbt_ssh_unlock_gui.py",
-        "37f68e326ab0e87058617bf2279689b15077dc2064d4e796a4e698e0523c71ae",
+        "b303d7d06702d262796fcea76a27f38055f09ea04125ef08eb8e6305773e8427",
     ),
     (
         "Start_SSH_Unlock.bat",
@@ -431,9 +433,10 @@ fn open_unlocker(mut command: Command, name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Safety-gated launcher for `Xayanix/nbt-evo-ssh-unlocker` (commit `1791228bb5d8`).
+/// Gated launcher for `Xayanix/nbt-evo-ssh-unlocker` (`XAYANIX_COMMIT`).
 /// FIRST performs the read-only HSFZ/UDS `22 F1 01` SVK check and immediately refuses if any SWFL
-/// is not `007.xxx` (preventing bricking on non-007.xxx units) BEFORE downloading or opening anything.
+/// is not `007.xxx` BEFORE downloading or opening anything. The gate keeps out units that the tool cannot fit. It
+/// does not make the others safe: owners of 007.xxx units had black screens too.
 pub async fn launch_xayanix_evo_ssh_unlocker(
     client: &reqwest::Client,
     tools_dir: &Path,
@@ -496,7 +499,7 @@ pub async fn launch_xayanix_evo_ssh_unlocker(
     }
     logger.success(
         LOG_SRC,
-        "SVK safety gate passed: all SWFL parts are in the 007.xxx family.",
+        "SVK check passed: all SWFL parts are in the 007.xxx family. This is no proof that the unlocker works on this unit.",
     );
 
     // 2. Download and SHA-256 verify all 3 pinned files
@@ -548,7 +551,7 @@ pub async fn launch_xayanix_evo_ssh_unlocker(
 
     Ok(OperationResult {
         success: true,
-        message: "SVK 007.xxx verified. Xayanix NBT-Evo SSH Unlocker downloaded (SHA-256 verified) and launched.".into(),
+        message: "NBT-Evo SSH Unlocker started. In its window press Detect, then Test. Go on only if Test finds the head unit in its normal state. The 007.xxx software is no guarantee: some owners had a black screen. If that happens, do not unlock or revert again: press Test, then Exit transport mode.".into(),
         verified: true,
         requires_reboot: false,
         host_key_fingerprint: None,
@@ -559,6 +562,16 @@ pub async fn launch_xayanix_evo_ssh_unlocker(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A branch or a short name could later lead to other files.
+    #[test]
+    fn the_unlocker_is_pinned_completely() {
+        let hex = |text: &str, len: usize| text.len() == len && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+        assert!(hex(XAYANIX_COMMIT, 40));
+        for (file, sha) in XAYANIX_FILES {
+            assert!(hex(sha, 64), "{file}");
+        }
+    }
 
     #[cfg(unix)]
     #[test]
