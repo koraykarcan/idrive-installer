@@ -178,40 +178,44 @@ test("saved logs show what is missing, and a closed window saves nothing", async
   assert.deepEqual(asked.slice(before).map(([command]) => command), ["plugin:dialog|save"]);
 });
 
-test("every text about the logs of a head unit has a Turkish translation", () => {
+test("every text about the logs of a head unit has a Turkish and a German translation", () => {
   const code = readFileSync("src-tauri/src/units/unit_logs.rs", "utf8").split("#[cfg(test)]")[0];
   const reasons = [...code.matchAll(/\bmiss\([^;]*?,\s*(?:format!\()?"([^"]+)"/g)].map((m) => m[1]);
   assert.ok(reasons.length >= 10, reasons.join("\n"));
   const texts = [...code.matchAll(/"((?:Logs of|Only a part|The head unit has|The logs of|Failed to build)[^"]*)"/g)].map((m) => m[1]);
   assert.equal(texts.length, 6, texts.join("\n"));
-  setLang("tr");
-  try {
-    for (const text of [...reasons, ...texts, "a file with an unusual name"]) {
-      const english = text.replace(/\{[^}]*\}/g, "1");
-      assert.notEqual(backendText(english), english, `not translated: ${english}`);
+  for (const lang of ["tr", "de"]) {
+    setLang(lang);
+    try {
+      for (const text of [...reasons, ...texts, "a file with an unusual name"]) {
+        const english = text.replace(/\{[^}]*\}/g, "1");
+        assert.notEqual(backendText(english), english, `${lang}: not translated: ${english}`);
+      }
+    } finally {
+      setLang("en");
     }
-  } finally {
-    setLang("en");
   }
 });
 
 /** The texts are read from the source, so a changed or new one cannot lose its translation. */
-test("every text of the check has a Turkish translation", () => {
+test("every text of the check has a Turkish and a German translation", () => {
   const source = readFileSync("src-tauri/src/units/nbt_check.rs", "utf8").split("#[cfg(test)]")[0];
   const code = source.replace(/^\s*\/\/.*$/gm, "");
   const literals = [...code.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) => m[1].replaceAll('\\"', '"'));
   const sentences = literals.filter((text) => /^[A-Z][^\n]* .*\.$/.test(text) && !text.startsWith("Could not check {what}"));
   const unknown = [...code.matchAll(/\bunknown\(\s*"([^"]+)"/g)].map((m) => `Could not check ${m[1]}.`);
   assert.ok(sentences.length > 60 && unknown.length > 12, `${sentences.length} and ${unknown.length} texts found`);
-  setLang("tr");
-  try {
-    for (const text of [...sentences, ...unknown]) {
-      const english = text.replace(/\{[^}]*\}/g, "1");
-      // Only for the session log, which stays English.
-      if (english.startsWith("Checking the NBT at ")) continue;
-      assert.notEqual(backendText(english), english, `not translated: ${english}`);
+  for (const lang of ["tr", "de"]) {
+    setLang(lang);
+    try {
+      for (const text of [...sentences, ...unknown]) {
+        const english = text.replace(/\{[^}]*\}/g, "1");
+        // Only for the session log, which stays English.
+        if (english.startsWith("Checking the NBT at ")) continue;
+        assert.notEqual(backendText(english), english, `${lang}: not translated: ${english}`);
+      }
+    } finally {
+      setLang("en");
     }
-  } finally {
-    setLang("en");
   }
 });

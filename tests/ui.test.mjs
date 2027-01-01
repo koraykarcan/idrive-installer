@@ -226,6 +226,20 @@ test("head unit messages reach Turkish users in Turkish", () => {
   setLang("en");
 });
 
+test("head unit messages reach German users in German", () => {
+  setLang("de");
+  const messages = [
+    EVO_IDRIVE4,
+    "Could not tell yet whether this is an NBT or an NBT EVO (node hu-jacinto: no hu-intel and no hu-omap board seen). " +
+      "Wait until iDrive has fully started (about 2 minutes after ignition) and try again. Nothing was written.",
+    "Could not read from the head unit which CarPlay Advanced Settings is installed (exit 1). Try again. Nothing was changed.",
+    "The head unit has a record of CarPlay Advanced Settings, but its version cannot be read. " +
+      "It is not clear which release can remove it completely. Nothing was changed.",
+  ];
+  for (const message of messages) assert.notEqual(backendText(message), message, message);
+  setLang("en");
+});
+
 test("an error of saving the logs reaches Turkish users in Turkish", async () => {
   const logs = await vite.ssrLoadModule("/src/views/logsView.ts");
   const invoke = window.__TAURI_INTERNALS__.invoke;

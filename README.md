@@ -1,6 +1,6 @@
 # iDrive Installer
 
-**English** | [Türkçe](README.tr.md)
+**English** | [Deutsch](README.de.md) | [Türkçe](README.tr.md)
 
 [![Latest Release](https://img.shields.io/github/v/release/koraykarcan/idrive-installer?include_prereleases&label=release&color=0a84ff)](https://github.com/koraykarcan/idrive-installer/releases)
 [![Total Downloads](https://img.shields.io/github/downloads/koraykarcan/idrive-installer/total?label=downloads&color=2ea44f)](https://github.com/koraykarcan/idrive-installer/releases)
@@ -8,7 +8,7 @@
 [![GitHub Sponsors](https://img.shields.io/badge/Sponsor-GitHub-ea4aaa?logo=githubsponsors)](https://github.com/sponsors/koraykarcan)
 [![Ko-fi](https://img.shields.io/badge/Support-Ko--fi-ff5e5b?logo=ko-fi&logoColor=white)](https://ko-fi.com/koraykarcan)
 
-Installs CarPlay and Android Auto on BMW head units from a **macOS, Windows or Linux** computer. The app is in English and Turkish and starts in your system's language.
+Installs CarPlay and Android Auto on BMW head units from a **macOS, Windows or Linux** computer. The app is in English, German and Turkish and starts in your system's language.
 
 > [!WARNING]
 > These packages are experimental and change the software of your head unit. Before you start, put the car in Park, turn the ignition on, and make sure the battery is charged and the cable is firmly connected. You use this at your own risk.
@@ -123,7 +123,7 @@ npm run build && npm test
 cd src-tauri && cargo test
 ```
 
-All text on screen is in [`src/i18n.ts`](src/i18n.ts). Messages from the Rust side are in English, with Turkish versions in [`src/backendText.ts`](src/backendText.ts).
+All text on screen is in [`src/i18n.ts`](src/i18n.ts). Messages from the Rust side are in English, with Turkish and German versions in [`src/backendText.ts`](src/backendText.ts).
 
 ## Contributors
 

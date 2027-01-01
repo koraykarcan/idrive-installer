@@ -1,4 +1,8 @@
-export type Lang = "tr" | "en";
+export type Lang = "tr" | "en" | "de";
+
+export function isLang(value: string | null | undefined): value is Lang {
+  return value === "tr" || value === "en" || value === "de";
+}
 
 const STORAGE_KEY = "idrive-installer-lang";
 
@@ -749,6 +753,380 @@ const translations = {
     disclaimerText:
       "This is an independent open-source tool and is not affiliated with, endorsed by, or sponsored by BMW AG, MINI, or Apple Inc.",
   },
+
+  de: {
+    appTitle: "iDrive Installer",
+    appSubtitle: "Installationshilfe für die Headunit",
+    langLabel: "Sprache",
+    themeLight: "Helles Design",
+    themeDark: "Dunkles Design",
+    themeToggleAria: "Farbschema umschalten",
+
+    // Sidebar
+    navUnits: "Headunits",
+    navTools: "Werkzeuge & System",
+    navEntrynav2: "EntryNav2",
+    navNbt: "NBT",
+    navNbtevo: "NBT EVO",
+    navNbtevoId4: "NBT EVO iDrive 4",
+    navCic: "CIC HIGH",
+    navSshOpen: "SSH öffnen",
+    navLogs: "Protokolle",
+    navAbout: "Über",
+
+    // How to install
+    navGuide: "So installierst du",
+    guideTitle: "So installierst du",
+    guideDesc: "Fang hier an, wenn du zum ersten Mal installierst. Diese Seite öffnet sich auch ohne Internet.",
+    guideLink: "Zum ersten Mal? Schritt-für-Schritt-Anleitung",
+    guideFirstTitle: "Zum ersten Mal?",
+    guideFirstBody: "In der Anleitung steht, was du brauchst und wann du welchen Schritt machst.",
+    guideOpen: "Anleitung öffnen",
+    guidePickUnit: "Wähle deine Headunit",
+    guideWarningTitle: "Lies das, bevor du anfängst",
+    guideNeed: "Was du brauchst",
+    guideProblems: "Wenn etwas schiefgeht",
+    guideLinksHint: "Die eigenen Seiten der Projekte (Englisch, Internet nötig):",
+    guideGlossary: "Was bedeuten diese Wörter?",
+
+    // Unit finder
+    navAria: "Navigation",
+    navIdentify: "Meine Headunit finden",
+    identifyTitle: "Welche Headunit habe ich?",
+    identifyDesc:
+      "Jedes Paket passt nur zu einer Headunit. Wenn du deine nicht kennst, nutze einen der Wege unten.",
+    identifyNotSure: "Nicht sicher, welche Headunit du hast?",
+    identifyMapTitle: "Über den Kartennamen finden (kein Kabel nötig)",
+    identifyMapSubtitle: "Jede Headunit nutzt ihre eigene Karte, deshalb verrät der Kartenname die Headunit.",
+    identifyMapStep1: "Drück im Auto MENU und öffne Navigation.",
+    identifyMapStep2:
+      "Drück OPTION und wähle am Ende der Liste \"Navigationssystem-Version\". Bei manchen Autos liegt das unter Einstellungen > Position und Version.",
+    identifyMapStep3: "Wähle unten das Wort aus dem Kartennamen, oder tippe, was auf dem Bildschirm steht.",
+    identifyTextLabel: "Was der Bildschirm zeigt",
+    identifyTextPlaceholder: "Beispiel: Road Map EUROPE Next 2022-1 oder NBT_O16255A",
+    identifyYourUnit: "Deine Headunit:",
+    identifyOpenPage: "Seite {unit} öffnen",
+    identifyMapHint:
+      "Vor der Installation verbindet sich die App mit der Headunit und prüft das noch einmal. Passt es nicht, wird nichts geschrieben.",
+    identifyEvoHint: "NBT EVO hat zwei Seiten: eine für iDrive 5 und 6 und eine für iDrive 4. iDrive 4 steckt vor allem in Autos von 2015 und 2016 und hat ein eigenes Paket. Wenn du unsicher bist, prüf mit dem ENET-Kabel; die App stoppt, wenn es nicht passt.",
+    identifyCicHint:
+      "CIC HIGH wird vom USB-Stick installiert. Der Installer im Auto prüft zusätzlich deine Softwareversion.",
+    identifyUnsupportedTitle: "Diese Headunit wird nicht unterstützt",
+    identifyUnsupportedEntrynav:
+      "Das ist die erste Generation EntryNav. Der Name ähnelt EntryNav2, es ist aber eine andere Headunit; EntryNav2-Pakete laufen darauf nicht.",
+    identifyUnsupportedChamp2: "Das ist CHAMP2 (Business-Navigation). Diese App hat kein Paket dafür.",
+    identifyUnsupportedCcc: "Das ist CCC. Diese App hat kein Paket dafür.",
+    identifyUnsupportedMgu: "Das ist MGU (iDrive 7 oder neuer). Diese App hat kein Paket dafür.",
+    identifyAmbiguous:
+      "Dieser Text passt zu mehr als einer Headunit. Tippe nur den Kartennamen, oder nutze den Kabelweg unten.",
+    identifyNoMatch:
+      "Aus diesem Text geht die Headunit nicht hervor. Tippe den Kartennamen genau so, wie er angezeigt wird. ID5 oder ID6 reicht nicht, weil NBT EVO und EntryNav2 dieselben Menüs nutzen.",
+    identifyCableTitle: "Per Kabel finden (am sichersten)",
+    identifyCableSubtitle:
+      "Steck das ENET-Kabel an und schalte die Zündung ein. Die App fragt die Headunit, was sie ist, und ändert nichts. SSH muss auf der Headunit offen sein. CIC HIGH lässt sich so nicht finden.",
+    identifyScanBtn: "Suchen und erkennen",
+    identifying: "Headunit wird erkannt...",
+    identifyHostLabel: "IP-Adresse (optional)",
+    identifyHostPlaceholder: "Wird beim Suchen gefunden",
+    identifyManualBtn: "Erkennen",
+    identifyPickOne: "Mehr als ein Gerät wurde gefunden. Wähle deine Headunit:",
+    identifyUseMapName: "Du kannst die Headunit auch oben über den Kartennamen finden.",
+    connNoAdapter:
+      "Auf diesem Computer wurde keine Kabelverbindung zum Auto gefunden. Steck beide Enden des ENET-Kabels ein, schalte die Zündung ein, warte eine Minute und such erneut. Ändert sich nichts, probier ein anderes Kabel oder einen USB-Netzwerkadapter.",
+    connNoAnswer:
+      "Dieser Computer hat eine Verbindung, die zum Kabel passt, aber das Auto hat nicht geantwortet. Schalte die Zündung ein, prüf beide Enden des ENET-Kabels und schalte ein VPN aus. Warte eine Minute und such erneut.",
+    connGatewayOnly:
+      "Das Auto hat geantwortet, Kabel und Zündung sind also in Ordnung. Die Headunit hat aber nicht geantwortet. Warte, bis iDrive vollständig gestartet ist, und such erneut. Hilft das nicht, ist SSH auf der Headunit vielleicht zu, oder die Headunit hat eine andere Adresse.",
+    connSshClosed:
+      "Ein Gerät hat geantwortet, aber SSH ist dort zu. Das kann deine Headunit oder ein anderes Gerät im Netz sein. Wenn iDrive gerade erst gestartet ist, warte 2 Minuten und such erneut. Für NBT und NBT EVO sieh auf der Seite \"SSH öffnen\" nach. Diese App kann SSH auf EntryNav2 nicht öffnen: lass es von jemandem öffnen, der BMWs codiert.",
+    portSsh: "SSH antwortet",
+    portNotSsh: "offen, aber kein SSH",
+    portRefused: "geschlossen",
+    portNoAnswer: "keine Antwort",
+    identifyConfirmed: "Direkt von der Headunit gelesen:",
+    identifyUnknownSystem: "Verbunden, aber das ist keine unterstützte Headunit:",
+    identifyNoNavTitle: "Keine Navigation im Auto?",
+    identifyNoNavBody:
+      "Schau auf einer VIN-Decoder-Seite nach den Ausstattungscodes deines Autos. Sie grenzen es ein; nimm den Kabelweg, um sicher zu sein.",
+    identifyCode609: "609 (Navigation Professional): CIC HIGH, NBT oder NBT EVO",
+    identifyCode606: "606 (Navigation Business): meist EntryNav oder EntryNav2",
+    identifyCode6u3: "6U3 (Live Cockpit Professional): MGU, nicht unterstützt",
+    logsLevelAria: "Filter für die Protokollstufe",
+
+    // Badges
+    badgeBeta: "Beta",
+    badgeCached: "Offline gespeichert",
+    badgeNotVerified: "Nicht geprüft",
+    badgeStable: "Stabil",
+    badgePrerelease: "Vorabversion",
+    badgeRecommended: "Empfohlen",
+    badgeMatch: "Kompatibel",
+    badgeMismatch: "Passt nicht — Installation gesperrt",
+    badgeFat32: "FAT32",
+    badgeNotFat32: "Kein FAT32",
+
+    // Safety banner
+    safetyTitle: "Sicherheitscheck am Fahrzeug",
+    safetyBody:
+      "Bevor du weitermachst: Auto in P, Zündung an, Batterie ausreichend geladen und ENET-/USB-Kabel fest gesteckt. Schalte die Zündung während der Installation nicht aus.",
+
+    // Unit View headers
+    unitEntrynav2Title: "EntryNav2 (iDrive 6 Entry)",
+    unitEntrynav2Desc: "Apple CarPlay oder Android Auto per SSH installieren.",
+    unitNbtTitle: "NBT (iDrive 4)",
+    unitNbtDesc: "CarPlay & Android Auto per SSH oder USB-Stick installieren.",
+    unitNbtevoTitle: "NBT EVO (iDrive 5 / 6)",
+    unitNbtevoDesc: "CarPlay Advanced Settings oder NBT-AAD per SSH installieren.",
+    unitNbtevoId4Title: "NBT EVO (iDrive 4)",
+    unitNbtevoId4Desc: "Apple CarPlay und Android Auto per SSH installieren. Die Pakete für iDrive 5 und 6 passen nicht zu dieser Headunit.",
+
+    // Step 1: Discover & Connect
+    step1Title: "1. Headunit finden & verbinden",
+    discoverBtn: "Headunit automatisch finden",
+    discovering: "Netzwerk wird durchsucht...",
+    discoveredEmpty: "Noch keine Headunit gefunden. Steck das ENET-Kabel an und such erneut, oder gib die IP von Hand ein.",
+    discoveredCount: "Gerät(e) haben mit SSH geantwortet",
+    useCandidate: "Auswählen",
+    hostLabel: "IP-Adresse der Headunit",
+    portLabel: "SSH-Port",
+    userLabel: "Benutzername",
+    passwordLabel: "SSH-Passwort",
+    passwordPlaceholder: "Passwort (wird nie gespeichert oder protokolliert)",
+    passwordHintEvo: "Auf entsperrten NBT-EVO-Headunits kann das Passwort leer bleiben. Es wird nie gespeichert oder protokolliert.",
+    passwordHintDefault: "Das Passwort bleibt nur für diesen Vorgang im Speicher; es wird nie auf die Festplatte oder ins Protokoll geschrieben.",
+    hostKeyLabel: "Erwarteter SSH-Hostschlüssel-Fingerabdruck (TOFU)",
+    hostKeyPlaceholder: "Wird beim ersten Prüfen automatisch ausgefüllt",
+    hostKeyClear: "Leeren",
+    tofuWarningTitle: "SSH-Hostschlüssel geändert oder ungeprüft",
+    tofuAcceptBtn: "Neuen Hostschlüssel akzeptieren & weiter",
+
+    // Step 2: Probe
+    step2Title: "2. Kompatibilitätsprüfung",
+    probeBtn: "Headunit prüfen",
+    probing: "Headunit wird geprüft...",
+    probeNotRun: "Führ vor der Installation eine reine Leseprüfung der Kompatibilität durch.",
+    probeDetected: "Erkannte Headunit",
+    probeOs: "Betriebssystem",
+    probeArch: "Architektur",
+    probeHostKey: "SSH-Fingerabdruck",
+    probeFreeSpace: "Freier Speicher",
+    probeExisting: "Vorhandene Installation",
+    probeNone: "Nichts erkannt",
+    probeUnknown: "Unbekannt",
+    probeMismatchBlock:
+      "Die erkannte Headunit passt nicht zum gewählten Tab. Die Installation ist gesperrt, um die Headunit zu schützen.",
+
+    // Step 3: Package & Release
+    step3Title: "3. Paket & Version wählen",
+    featureChoiceLabel: "Was möchtest du installieren?",
+    featureBothHint: "Dieses Paket installiert CarPlay und Android Auto zusammen.",
+    transportLabel: "Installationsweg",
+    transportSsh: "SSH (ENET-Kabel)",
+    transportUsb: "USB-Stick (kein SSH nötig)",
+    channelsLabel: "Versionskanäle",
+    channelStable: "Stabil",
+    channelBeta: "Beta",
+    channelPrerelease: "Vorabversion",
+    refreshReleasesBtn: "Versionen aktualisieren",
+    loadingReleases: "Versionen werden geladen...",
+    noReleasesFound: "Für die gewählten Kanäle wurde keine passende Version gefunden.",
+    offlineNotice: "Keine Internetverbindung — es werden nur lokal gespeicherte Offline-Versionen gezeigt.",
+    preDownloadBtn: "Vorab herunterladen (für Offline-Nutzung)",
+    downloading: "Wird heruntergeladen...",
+    downloadedOk: "Paket heruntergeladen und SHA-256 geprüft.",
+    downloadedNotVerified:
+      "Das Paket ist bereit, aber nicht geprüft: für diese Datei ist kein vom Projekt veröffentlichtes SHA-256 bekannt.",
+    releaseShaUnknown: "Unbekannt. Die Datei kann nicht geprüft werden.",
+    releaseSha: "SHA-256",
+    releaseSize: "Größe",
+    releaseNotesTitle: "Versionshinweise",
+    noReleaseNotes: "Keine Versionshinweise vorhanden.",
+    openOnGithub: "Auf GitHub öffnen",
+    openWebsite: "Website öffnen",
+    repoLinksTitle: "Entwickler-Repositories",
+
+    // Step 4: Install / Uninstall / Reboot
+    step4Title: "4. Installieren / Entfernen & Neustart",
+    untestedRiskCheck:
+      "Ich verstehe, dass diese Beta-Installation die Headunit verändert, und ich übernehme das Risiko.",
+    installBtn: "Paket installieren",
+    installing: "Wird installiert...",
+    uninstallBtn: "Paket entfernen",
+    uninstalling: "Wird entfernt...",
+    rebootBtn: "Headunit neu starten",
+    rebooting: "Wird neu gestartet...",
+    rebootHint:
+      "Die Headunit wird nie automatisch neu gestartet. Starte sie von Hand neu, wenn du bereit bist.",
+    prepareNbtUsbBtn: "NBT-USB-Stick vorbereiten",
+    preparingUsb: "USB-Stick wird vorbereitet...",
+    probeRequiredHint: "Schließ vor der Installation die Kompatibilitätsprüfung in Schritt 2 ab.",
+    releaseRequiredHint: "Wähle in Schritt 3 eine Version, um weiterzumachen.",
+    riskCheckRequiredHint: "Setz das Häkchen zur Risiko-Bestätigung oben, um weiterzumachen.",
+    busyElsewhereHint: "Auf der Seite einer anderen Headunit läuft eine Installation oder Entfernung. Warte, bis sie fertig ist.",
+
+    // Check
+    checkTitle: "Stimmt etwas nicht? Prüfen",
+    checkHint:
+      "Die App liest nur und ändert nichts an der Headunit. Sie zeigt, was geht, was nicht und was du tun sollst. Warte nach dem Start von iDrive mindestens 2 Minuten.",
+    checkBtn: "Prüfen",
+    checking: "Wird geprüft...",
+    checkStateOk: "OK",
+    checkStateProblem: "Problem",
+    checkStateUnknown: "Unbekannt",
+    checkStateNote: "Info",
+
+    // BMW online services
+    onlineFixTitle: "BMW-Onlinedienste wiederherstellen",
+    onlineFixHint:
+      "Die SSH-Freischaltdatei schaltet den Paketfilter aus, den BMWs Onlineverbindung braucht. Die App legt den Starteintrag dieser Datei unter dem Namen srm.cfg.off beiseite und löscht nichts. Danach ist Port 31 zu. Deshalb geht das nur über Port 22: mach SSH zuerst dauerhaft und wähle oben Port 22.",
+    onlineFixConfirm: "SSH antwortet auf Port 22. Ich weiß, dass Port 31 danach zu ist.",
+    onlineFixBtn: "Onlinedienste wiederherstellen",
+    onlineUndoTitle: "Die Korrektur der Onlinedienste rückgängig machen",
+    onlineUndoHint:
+      "Der Starteintrag der SSH-Freischaltdatei liegt als srm.cfg.off beiseite. Machst du das rückgängig, antwortet SSH wieder auch auf Port 31, aber die BMW-Onlinedienste funktionieren dann wieder nicht mehr.",
+    onlineUndoConfirm: "Ich weiß, dass die BMW-Onlinedienste dann wieder nicht mehr funktionieren.",
+    onlineUndoBtn: "Rückgängig",
+    onlineRunning: "Wird geändert...",
+
+    // Emergency USB stick
+    offStickTitle: "iDrive startet immer wieder neu?",
+    offStickHint:
+      "Solange ein Notfall-USB-Stick im Auto steckt, bleibt CarPlay / Android Auto aus, damit du das Paket entfernen oder neu installieren kannst. Der Stick braucht kein SSH.",
+    offStickOpenBtn: "Notfall-USB-Stick...",
+    offStickWrites:
+      "Die App legt eine leere Datei namens disable_aacp.txt an. Sie löscht und ändert sonst nichts auf dem Stick.",
+    offStickBtn: "Notfall-USB-Stick erstellen",
+
+    // Logs of the head unit
+    unitLogsTitle: "Stimmt etwas nicht? Protokolle speichern",
+    unitLogsHint:
+      "Die App speichert die Protokolle der Headunit als Zip-Datei auf diesem Computer. Sie schickt sie niemandem und ändert nichts an der Headunit. Persönliche Daten, die sie kennt, entfernt sie (VIN, Telefonnamen, Nummern, Adressen, Passwörter). Schau die Zip-Datei trotzdem durch, bevor du sie teilst.",
+    unitLogsHintEvo:
+      "Android Auto hat hier keine Protokolle, solange \"Save logs to USB\" oder \"Disable logging\" angehakt ist.",
+    unitLogsHintId4:
+      "Speichere die Protokolle, bevor du die Headunit neu startest. Mit einem Neustart kann SSH zugehen.",
+    unitLogsHintEntrynav2:
+      "Android Auto führt nur Protokoll, solange in seinem Menü \"Keep logs\" angehakt ist.",
+    unitLogsBtn: "Protokolle der Headunit speichern",
+    unitLogsSaving: "Protokolle werden gelesen...",
+    unitLogsLook: "Schau die Zip-Datei durch, bevor du sie teilst.",
+    unitLogsMissing: "Nicht in der Zip-Datei:",
+
+    // USB Picker
+    usbTitle: "USB-Laufwerk wählen",
+    usbRefreshBtn: "USB-Laufwerke aktualisieren",
+    usbScanning: "USB-Laufwerke werden gesucht...",
+    usbEmpty: "Kein wechselbares USB-Laufwerk gefunden. Steck einen FAT32-formatierten USB-Stick ein und aktualisiere.",
+    usbEjectBtn: "Sicher auswerfen",
+    usbEjecting: "Wird ausgeworfen...",
+    usbFat32Warn: "Das gewählte Laufwerk ist kein FAT32. Die Headunit kann nur FAT32-formatierte USB-Sticks lesen.",
+
+    // CIC View
+    cicTitle: "CIC HIGH (USB-Installation)",
+    cicDesc: "Einen FAT32-USB-Stick vorbereiten, um Android Auto (AAPlugin) oder Apple CarPlay (CPPlugin) auf CIC HIGH zu installieren.",
+    cicStep1Title: "1. Paket & Version wählen",
+    cicStep2Title: "2. Zertifikat- & Schlüsseldateien",
+    cicCertAaNote:
+      "Für AAPlugin werden mitgelieferte Zertifikate Dritter nie kopiert. Du musst deine eigenen Zertifikat- und Schlüsseldateien wählen, um zu installieren.",
+    cicCertCpNote:
+      "Für CPPlugin (Apple CarPlay) musst du dein eigenes MFi-Zertifikat und den privaten Schlüssel angeben. Ist CarPlay in diesem Auto schon installiert, wähle in Schritt 3 das Update: dann brauchst du keine Dateien.",
+    cicUpdateNote:
+      "Ein Update braucht keine Dateien. Die Zertifikatdateien und deine Einstellungen im Auto (Lenkseite, Name, Tasten) bleiben, wie sie sind. Wähle das nur, wenn CarPlay in diesem Auto schon installiert ist.",
+    certPathLabel: "Zertifikatdatei",
+    keyPathLabel: "Datei mit privatem Schlüssel",
+    browseBtn: "Durchsuchen...",
+    clearBtn: "Leeren",
+    notSelected: "Nicht gewählt",
+    cicStep3Title: "3. USB-Stick vorbereiten",
+    cicModeLabel: "Vorgang",
+    cicModeInstall: "Installations-USB vorbereiten",
+    cicModeUpdate: "Update-USB vorbereiten (CarPlay ist schon installiert)",
+    cicModeUninstall: "Deinstallations-USB vorbereiten",
+    prepareCicUsbBtn: "CIC-USB-Stick vorbereiten",
+    cicStep4Title: "4. Protokolle lesen, wenn du vom Auto zurück bist",
+    cicReadLogsDesc:
+      "Nachdem der USB-Stick im Auto gelaufen ist, steck ihn wieder an den Computer und lies die CIC-Protokolle.",
+    cicReadLogsBtn: "Protokolle vom USB lesen",
+    readingCicLogs: "USB-Protokolle werden gelesen...",
+    cicLogsPrivacyNote:
+      "Die Protokolle können die VIN, MAC-Adressen und Telefonnamen enthalten. Prüf sie, bevor du sie teilst.",
+
+    // SSH Open View
+    sshOpenTitle: "SSH-Zugang öffnen",
+    sshOpenDesc: "Werkzeuge, um SSH auf NBT- und NBT-EVO-Headunits zu öffnen.",
+    sshNbtCardTitle: "NBT (iDrive 4) — SSH per USB öffnen",
+    sshNbtCardDesc:
+      "Wähle deine eigene NBT_SSH.BIN-Datei, die du mit HU Tool erzeugt hast, und schreib sie auf einen FAT32-USB-Stick. Diese App enthält NBT_SSH.BIN nicht.",
+    sshNbtValinetNote:
+      "Hinweis: valinet/nbt-aacp lässt sich direkt per USB installieren, ohne SSH zu öffnen.",
+    nbtBinLabel: "Lokale NBT_SSH.BIN-Datei",
+    writeNbtSshBtn: "NBT_SSH.BIN auf USB schreiben",
+    writingUsb: "Wird auf USB geschrieben...",
+    permanentTitle: "SSH dauerhaft machen",
+    permanentHint:
+      "Der Stick öffnet SSH nur auf Port 31. Dieser Schritt speichert eine Einstellung auf der Headunit (SYS_DEBUG = 1). Nachdem das Auto geschlafen hat, sollte SSH auf Port 22 antworten. Root-SSH bleibt dann auf der ENET-Seite mit demselben Passwort offen, und eine BMW-Diagnose kann dazu einen Fehler listen. Die App kann diese Einstellung nicht rückgängig machen. Nur für das originale NBT. Drück den Knopf, nachdem der Stick SSH geöffnet hat, während Stick und ENET-Kabel noch stecken.",
+    permanentBtn: "SSH dauerhaft machen",
+    permanentRunning: "Läuft... Zündung anlassen",
+
+    sshEvoCardTitle: "NBT EVO — SSH-Freischaltoptionen",
+    sshEvoOptATitle: "Option A: Bavarian SSH Client (vorübergehend)",
+    sshEvoOptADesc:
+      "Öffnet vorübergehenden SSH-Zugang bis zum Neustart. Der Entwickler sagt, dass nichts auf der Headunit gespeichert wird. Auf iDrive 4 nicht bestätigt. Für Windows, macOS und Linux per SHA-256 geprüft.",
+    launchBavarianBtn: "Bavarian SSH Client starten",
+    launching: "Wird gestartet...",
+
+    sshEvoOptBTitle: "Option B: NBT-Evo SSH Unlocker — Xayanix (dauerhaft, mit Risiko)",
+    sshEvoOptBDesc:
+      "Schreibt auf die Headunit, um SSH dauerhaft zu öffnen oder wieder zu schließen. Bei manchen Besitzern blieb nach einem fehlgeschlagenen Versuch der Bildschirm schwarz und der Ton weg, auch bei Software 007.xxx. Die App öffnet dieses Werkzeug nur bei Software 007.xxx (iDrive 5/6), das ist aber keine Garantie. Auf iDrive 4 geht es nicht. Drück zuerst Test und mach nur weiter, wenn Test die Headunit im Normalzustand findet. Schließ das Fenster, wenn es fertig ist: solange es offen ist, startet keine Installation und keine Entfernung.",
+    sshEvoOptBBlackTitle: "Wenn der Bildschirm schwarz ist oder kein Ton kommt, nachdem du dieses Werkzeug genutzt hast",
+    sshEvoOptBBlackBody:
+      "Drück nicht noch einmal Unlock SSH oder Restore factory: beide schreiben auf die Headunit. Lass die Batterie am Ladegerät und das ENET-Kabel stecken. Drück im Werkzeug Detect, dann Test. Zeigt Test einen aktiven Fehler 026300 oder energy=03, drück Exit transport mode und tippe EXIT. Die Headunit startet dabei möglicherweise neu. Der Entwickler des Werkzeugs hat diesen Knopf noch nicht an einer echten Headunit bestätigt. Hilft er nicht, hör auf und lass \"Delete transport mode\" mit BMW ISTA machen.",
+    gatewayIpLabel: "Gateway-IP-Adresse (optional)",
+    gatewayIpPlaceholder: "Leer lassen für automatische Suche (z. B. 169.254.199.99)",
+    launchXayanixBtn: "Xayanix EVO SSH Unlocker starten",
+
+    // Logs View
+    logsTitle: "Sitzungsprotokolle",
+    logsDesc:
+      "Alle Netzwerk-, USB-, SSH- und Paketprüfprotokolle dieser Sitzung. Beim Speichern entfernt die App die persönlichen Daten, die sie kennt. Schau die Datei trotzdem durch, bevor du sie teilst.",
+    logsFilterAll: "Alle",
+    logsSearchPlaceholder: "Protokolle durchsuchen...",
+    logsClearBtn: "Leeren",
+    logsSaveBtn: "Protokolle speichern",
+    logsEmpty: "Keine Protokolleinträge zum Anzeigen.",
+    logsSavedMsg: "Protokolle gespeichert unter:",
+    logsShowMoreBtn: "Mehr anzeigen",
+
+    // About View
+    aboutTitle: "Über",
+    aboutDesc: "Plattformübergreifendes Installations- und Diagnosewerkzeug für Headunit-Pakete.",
+    aboutInfoTitle: "App-Informationen",
+    aboutVersion: "Version",
+    aboutPlatform: "Plattform",
+    aboutRepo: "Repository",
+    aboutLogFile: "Protokolldatei",
+    aboutCacheDir: "Cache-Ordner",
+    aboutOpenRepo: "GitHub-Repository öffnen",
+
+    updaterTitle: "App-Updates",
+    updaterDesc: "Nach neuen Versionen von koraykarcan/idrive-installer suchen.",
+    updaterCheckBtn: "Nach Updates suchen",
+    updaterChecking: "Updates werden gesucht...",
+    updaterUpToDate: "Die App ist aktuell.",
+    updaterAvailable: "Neue Version verfügbar:",
+    updaterDownloadInstallBtn: "Herunterladen & installieren",
+    updaterInstalling: "Update wird heruntergeladen und installiert...",
+    updaterRelaunchBtn: "App neu starten",
+    updaterReadyRelaunch: "Update installiert. Starte die App neu, damit die Änderungen gelten.",
+    updaterRelaunchFailed: "Die App konnte nicht neu starten. Schließ sie und öffne sie wieder.",
+    updaterUnavailable: "Updates konnten nicht geprüft werden (du bist vielleicht offline oder nutzt einen unsignierten Dev-Build).",
+
+    creditsTitle: "Danksagungen & Hinweise zu Drittanbietern",
+    creditsIntro:
+      "Dieses Werkzeug baut auf der Arbeit der Projekte und Community-Beitragenden unten auf. Jedes Paket bleibt unter seiner eigenen Lizenz und wird direkt aus seinem Repository geladen.",
+    disclaimerText:
+      "Dies ist ein unabhängiges Open-Source-Werkzeug und steht in keiner Verbindung zur BMW AG, MINI oder Apple Inc. und wird von ihnen weder unterstützt noch gesponsert.",
+  },
 } as const;
 
 export type TranslationKey = keyof typeof translations.tr;
@@ -759,12 +1137,15 @@ const listeners = new Set<() => void>();
 function loadInitialLang(): Lang {
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved === "tr" || saved === "en") return saved;
+    if (isLang(saved)) return saved;
   } catch {
     // ignore storage errors
   }
-  // First start: Turkish systems get Turkish, everyone else English.
-  return navigator.language.toLowerCase().startsWith("tr") ? "tr" : "en";
+  // First start: Turkish systems get Turkish, German systems get German, everyone else English.
+  const system = navigator.language.toLowerCase();
+  if (system.startsWith("tr")) return "tr";
+  if (system.startsWith("de")) return "de";
+  return "en";
 }
 
 export function getLang(): Lang {

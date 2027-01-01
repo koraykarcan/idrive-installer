@@ -198,3 +198,15 @@ test("CIC reports reach Turkish users in Turkish", () => {
   for (const [message, turkish] of cases) assert.match(backendText(message), turkish);
   setLang("en");
 });
+
+test("CIC reports reach German users in German", () => {
+  setLang("de");
+  const messages = [
+    "CIC CarPlay update stick is ready at /Volumes/CIC. Safely eject it, wait for CIC to fully boot, plug it into the glovebox USB port, choose Update CarPlay with the iDrive knob, and wait for the automatic restart. The CIC keeps its certificate files and your settings. If CarPlay was never installed on this CIC, no iPhone will connect: then prepare an install stick.",
+    "CarPlay removed. The CIC restarted and your coding remains intact.",
+    "Android Auto installation failed. Remake the stick and try again.",
+    "Unsupported CIC DSP image for this AAPlugin release.",
+  ];
+  for (const message of messages) assert.notEqual(backendText(message), message, message);
+  setLang("en");
+});
