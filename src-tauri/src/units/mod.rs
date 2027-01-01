@@ -1,6 +1,7 @@
 pub mod cic;
 pub mod entrynav2;
 pub mod entrynav2_job;
+pub mod idrivedeck;
 pub mod nbt;
 pub mod nbt_check;
 pub mod nbt_ssh;

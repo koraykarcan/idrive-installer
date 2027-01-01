@@ -10,6 +10,7 @@ use crate::releases::{
 };
 use crate::units::cic::{prepare_cic_usb, read_cic_usb_logs, CicStickMode, CicStickReport};
 use crate::units::entrynav2::{install_entrynav2, uninstall_entrynav2};
+use crate::units::idrivedeck::open_idrivedeck;
 use crate::units::nbt::{install_nbt, prepare_nbt_valinet_usb, uninstall_nbt, write_nbt_off_stick};
 use crate::units::nbt_check::{check_nbt, NbtCheckReport};
 use crate::units::nbt_ssh::{make_nbt_ssh_permanent, switch_nbt_online_services, OnlineStep};
@@ -627,6 +628,11 @@ pub async fn launch_xayanix_evo_ssh_cmd(
     .await
 }
 
+#[tauri::command]
+pub async fn open_idrivedeck_cmd(state: State<'_, AppState>) -> Result<OperationResult, String> {
+    open_idrivedeck(&state.http_client, &state.tools_dir, &state.logger).await
+}
+
 #[derive(Debug, Serialize)]
 pub struct AppUpdateInfo {
     pub version: String,
@@ -1188,11 +1194,13 @@ mod tests {
     fn an_operation_that_must_wait_does_nothing() {
         let (app, dir) = app("no-operation");
         let unlocker = OwnWork { unlockers: 1, ..OwnWork::NONE };
+        let deck = OwnWork { decks: 1, ..OwnWork::NONE };
         let [lost_job, lost_command] = LOST.map(|lost| lost(Instant::now() + HOUR));
         // Only the EntryNav2 can be asked, and it says itself when a job still runs there.
         let entrynav2 = |unit| unit == UnitFamily::Entrynav2;
         for (own, says, starts) in [
             (unlocker, "SSH unlocker", (|_| false) as fn(UnitFamily) -> bool),
+            (deck, "iDriveDeck installer", |_| false),
             (lost_command, "lost contact", entrynav2),
             (lost_job, "", |_| true),
         ] {

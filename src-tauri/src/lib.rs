@@ -80,6 +80,7 @@ pub fn run() {
             commands::write_nbt_ssh_usb_cmd,
             commands::launch_bavarian_ssh_cmd,
             commands::launch_xayanix_evo_ssh_cmd,
+            commands::open_idrivedeck_cmd,
             commands::check_app_update_cmd,
             commands::install_app_update_cmd,
         ])

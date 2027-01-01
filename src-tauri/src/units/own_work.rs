@@ -19,6 +19,8 @@ pub(crate) const UNIT_RESTARTS: &str = "Not started: this app is restarting the 
 pub const OWN_JOB_MAY_RUN: &str = "Not restarted: what this app started on the head unit may still be running. Keep the ignition on for 5 minutes, then connect again and check.";
 const UNLOCKER_IS_OPEN: &str = "Not restarted: the SSH unlocker that this app opened is still open and may be writing to the head unit. Let it finish and close its window, then try again.";
 const OPERATION_RUNS: &str = "Not started: another installation, removal or check of this app is still running. Wait until it has ended, then try again.";
+const DECK_IS_OPEN: &str = "Not restarted: the iDriveDeck installer that this app opened is still open and may be writing to the head unit. Let it finish and press Quit on its page, then try again. If you closed its page, show it again on the Extra Apps page.";
+const DECK_CAN_WRITE: &str = "Not started: the iDriveDeck installer that this app opened is still open and may be writing to the head unit. Let it finish and press Quit on its page, then try again. If you closed its page, show it again on the Extra Apps page.";
 const UNLOCKER_CAN_RESTART: &str = "Not started: the SSH unlocker that this app opened is still open and can restart the head unit at any time. Let it finish and close its window, then try again.";
 
 /// Two calls from the window can overlap, so everything is counted.
@@ -34,6 +36,8 @@ pub(crate) struct OwnWork {
     pub lost_command_until: Option<Instant>,
     /// Open windows of the unlocker that writes to the head unit.
     pub unlockers: usize,
+    /// Open iDriveDeck installers, which write to the head unit too.
+    pub decks: usize,
     /// Restarts that are being tried.
     pub restarts: usize,
     /// The head unit took a restart and may still be up until then.
@@ -47,6 +51,7 @@ impl OwnWork {
         lost_until: None,
         lost_command_until: None,
         unlockers: 0,
+        decks: 0,
         restarts: 0,
         going_down_until: None,
     };
@@ -63,9 +68,11 @@ impl OwnWork {
         self.allows_after_a_loss(self.lost_command_until.filter(|_| unit != UnitFamily::Entrynav2))
     }
 
-    fn allows_the_unlocker(&self) -> Result<(), String> {
+    /// The SSH unlocker or the iDriveDeck installer.
+    fn allows_a_tool(&self) -> Result<(), String> {
         self.allows_a_job()?;
-        // The gateway restarts whatever head unit is connected and asks none of them.
+        // The gateway restarts whatever head unit is connected and asks none of them. The iDriveDeck installer
+        // does not ask for a job of this app either.
         self.allows_after_a_loss(self.lost_command_until.max(self.lost_until))
     }
 
@@ -76,6 +83,9 @@ impl OwnWork {
         }
         if self.unlockers > 0 {
             return Err(UNLOCKER_CAN_RESTART.into());
+        }
+        if self.decks > 0 {
+            return Err(DECK_CAN_WRITE.into());
         }
         let left = lost_until.map_or(Duration::ZERO, |until| until.saturating_duration_since(Instant::now()));
         if !left.is_zero() {
@@ -233,12 +243,12 @@ pub(crate) struct Unlocker(());
 
 impl Unlocker {
     pub fn may_start() -> Result<(), String> {
-        own_work().allows_the_unlocker()
+        own_work().allows_a_tool()
     }
 
     pub fn start() -> Result<Self, String> {
         let mut own = own_work();
-        own.allows_the_unlocker()?;
+        own.allows_a_tool()?;
         own.unlockers += 1;
         Ok(Self(()))
     }
@@ -247,6 +257,33 @@ impl Unlocker {
 impl Drop for Unlocker {
     fn drop(&mut self) {
         own_work().unlockers -= 1;
+    }
+}
+
+/// The iDriveDeck installer, from the moment before it is unpacked until its process ends. It writes to an NBT EVO
+/// or EntryNav2 by itself. This app sees only the one that it opened, and only until this app is closed.
+pub(crate) struct DeckInstaller(());
+
+impl DeckInstaller {
+    pub fn may_start() -> Result<(), String> {
+        own_work().allows_a_tool()
+    }
+
+    pub fn start() -> Result<Self, String> {
+        let mut own = own_work();
+        own.allows_a_tool()?;
+        own.decks += 1;
+        Ok(Self(()))
+    }
+
+    pub fn is_open() -> bool {
+        own_work().decks > 0
+    }
+}
+
+impl Drop for DeckInstaller {
+    fn drop(&mut self) {
+        own_work().decks -= 1;
     }
 }
 
@@ -266,6 +303,9 @@ impl Restarting {
         }
         if own.unlockers > 0 {
             return Err(UNLOCKER_IS_OPEN);
+        }
+        if own.decks > 0 {
+            return Err(DECK_IS_OPEN);
         }
         own.restarts += 1;
         Ok(Self { taken: false })
@@ -351,6 +391,34 @@ mod tests {
             assert_eq!(refusal(Unlocker::start()), UNLOCKER_CAN_RESTART);
             drop(unlocker);
             assert!(Operation::start(UnitFamily::Nbtevo).is_ok());
+        });
+    }
+
+    #[test]
+    fn the_open_deck_installer_keeps_everything_else_away() {
+        with_own_work(OwnWork::NONE, || {
+            let deck = DeckInstaller::start().unwrap();
+            for unit in SSH_FAMILIES {
+                assert_eq!(refusal(Operation::start(unit)), DECK_CAN_WRITE, "{unit:?}");
+            }
+            assert_eq!(refusal(Unlocker::start()), DECK_CAN_WRITE);
+            assert_eq!(refusal(DeckInstaller::start()), DECK_CAN_WRITE);
+            assert_eq!(Restarting::start().err(), Some(DECK_IS_OPEN));
+            drop(deck);
+            assert!(!DeckInstaller::is_open() && Restarting::start().is_ok());
+
+            // The other way round.
+            let operation = operation();
+            assert_eq!(refusal(DeckInstaller::start()), OPERATION_RUNS);
+            drop(operation);
+            let unlocker = Unlocker::start().unwrap();
+            assert_eq!(refusal(DeckInstaller::start()), UNLOCKER_CAN_RESTART);
+            drop(unlocker);
+            let restart = Restarting::start().unwrap();
+            assert_eq!(refusal(DeckInstaller::may_start()), UNIT_RESTARTS);
+            drop(restart);
+            own_work().lost_until = Some(Instant::now() + LOST_JOB);
+            assert!(refusal(DeckInstaller::start()).contains("lost contact"));
         });
     }
 
