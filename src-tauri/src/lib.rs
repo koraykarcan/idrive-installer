@@ -24,6 +24,8 @@ pub fn run() {
     let _ = std::fs::create_dir_all(&cache_dir);
     let _ = std::fs::create_dir_all(&tools_dir);
 
+    units::idrivedeck::find_open_installer(&tools_dir, &logger);
+
     let logger_for_setup = logger.clone();
     let state = AppState {
         logger,
@@ -81,6 +83,7 @@ pub fn run() {
             commands::launch_bavarian_ssh_cmd,
             commands::launch_xayanix_evo_ssh_cmd,
             commands::open_idrivedeck_cmd,
+            commands::idrivedeck_state_cmd,
             commands::check_app_update_cmd,
             commands::install_app_update_cmd,
         ])

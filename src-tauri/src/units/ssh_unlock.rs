@@ -424,15 +424,19 @@ fn find_named_executable(written: &[PathBuf], name: &str) -> Option<PathBuf> {
 /// that. A reset in the middle can leave a unit that does not start. Its process does all the work, so nothing
 /// goes on after it has ended.
 fn open_unlocker(command: Command, name: &str) -> Result<(), String> {
-    open_tool(Unlocker::start()?, command, name)
+    let open = Unlocker::start()?;
+    open_tool(command, name, move |_| drop(open))
 }
 
-/// Runs another program and keeps `open` until its process ends.
-pub(super) fn open_tool(open: impl Send + 'static, mut command: Command, name: &str) -> Result<(), String> {
+/// Runs another program and calls `ended` when its process has ended.
+pub(super) fn open_tool(
+    mut command: Command,
+    name: &str,
+    ended: impl FnOnce(std::io::Result<std::process::ExitStatus>) + Send + 'static,
+) -> Result<(), String> {
     let mut child = command.spawn().map_err(|e| format!("Failed to launch {name}: {e}"))?;
     std::thread::spawn(move || {
-        let _ = child.wait();
-        drop(open);
+        ended(child.wait());
     });
     Ok(())
 }

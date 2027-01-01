@@ -16,7 +16,7 @@ use crate::units::nbt_check::{check_nbt, NbtCheckReport};
 use crate::units::nbt_ssh::{make_nbt_ssh_permanent, switch_nbt_online_services, OnlineStep};
 use crate::units::nbtevo::{install_nbtevo, uninstall_nbtevo};
 use crate::units::nbtevo_id4::{install_nbtevo_id4, uninstall_nbtevo_id4};
-use crate::units::own_work::{may_start_a_job, own_job_may_run, Operation, Restarting, OWN_JOB_MAY_RUN};
+use crate::units::own_work::{may_start_a_job, own_job_may_run, DeckInstaller, DeckState, Operation, Restarting, OWN_JOB_MAY_RUN};
 use crate::units::reboot::{restart_over_ssh, SshRestart, CIC_HAS_NO_SSH};
 use crate::units::ssh_unlock::{
     launch_bavarian_ssh_client, launch_xayanix_evo_ssh_unlocker, write_user_nbt_ssh_bin_to_usb,
@@ -633,6 +633,12 @@ pub async fn open_idrivedeck_cmd(state: State<'_, AppState>) -> Result<Operation
     open_idrivedeck(&state.http_client, &state.tools_dir, &state.logger).await
 }
 
+/// Whether the iDriveDeck installer is still open. Its page asks for this to take back what it said before.
+#[tauri::command]
+pub fn idrivedeck_state_cmd() -> DeckState {
+    DeckInstaller::state()
+}
+
 #[derive(Debug, Serialize)]
 pub struct AppUpdateInfo {
     pub version: String,
@@ -1195,12 +1201,14 @@ mod tests {
         let (app, dir) = app("no-operation");
         let unlocker = OwnWork { unlockers: 1, ..OwnWork::NONE };
         let deck = OwnWork { decks: 1, ..OwnWork::NONE };
+        let lost_deck = OwnWork { lost_deck_until: Some(Instant::now() + HOUR), ..OwnWork::NONE };
         let [lost_job, lost_command] = LOST.map(|lost| lost(Instant::now() + HOUR));
         // Only the EntryNav2 can be asked, and it says itself when a job still runs there.
         let entrynav2 = |unit| unit == UnitFamily::Entrynav2;
         for (own, says, starts) in [
             (unlocker, "SSH unlocker", (|_| false) as fn(UnitFamily) -> bool),
             (deck, "iDriveDeck installer", |_| false),
+            (lost_deck, "end with Quit", |_| false),
             (lost_command, "lost contact", entrynav2),
             (lost_job, "", |_| true),
         ] {
