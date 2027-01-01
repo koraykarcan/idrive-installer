@@ -306,7 +306,7 @@ const translations = {
     cicLogsPrivacyNote:
       "Kayıtlarda şasi numarası (VIN), MAC adresleri ve telefon adları bulunabilir. Paylaşmadan önce kontrol edin.",
 
-    // SSH Open View
+    // Extra Apps View
     extraTitle: "Ek Uygulamalar (Başkalarının Yaptığı)",
     extraDesc:
       "Bu programlar bu uygulamaya ait değildir, onları başkaları yapar. Uygulama yalnızca resmi kurulum programını indirir, denetler ve açar.",
@@ -358,6 +358,7 @@ const translations = {
     deckCardDesc:
       "Göstergeler, arıza kodları ve başka menüler ekleyen ayrı bir program. Bu uygulamaya ait değildir.",
     deckCardBtn: "Ek Uygulamalar sayfasını aç",
+    // SSH Open View
     sshOpenTitle: "SSH Erişimi Aç",
     sshOpenDesc: "NBT ve NBT EVO araç ünitelerinde SSH erişimini etkinleştirme araçları.",
     sshNbtCardTitle: "NBT (iDrive 4) — USB ile SSH Açma",
@@ -730,7 +731,7 @@ const translations = {
     cicLogsPrivacyNote:
       "The logs can contain the VIN, MAC addresses and phone names. Check them before sharing.",
 
-    // SSH Open View
+    // Extra Apps View
     extraTitle: "Extra Apps (Made by Others)",
     extraDesc:
       "These programs do not belong to this app. Other people make them. This app only downloads the official installer, checks it and opens it.",
@@ -781,6 +782,7 @@ const translations = {
     deckCardDesc:
       "A separate program that adds gauges, fault codes and other menus. It does not belong to this app.",
     deckCardBtn: "Open the Extra Apps page",
+    // SSH Open View
     sshOpenTitle: "Open SSH Access",
     sshOpenDesc: "Tools to enable SSH access on NBT and NBT EVO head units.",
     sshNbtCardTitle: "NBT (iDrive 4) — Enable SSH via USB",
@@ -1155,7 +1157,7 @@ const translations = {
     cicLogsPrivacyNote:
       "Die Protokolle können die VIN, MAC-Adressen und Telefonnamen enthalten. Prüf sie, bevor du sie teilst.",
 
-    // SSH Open View
+    // Extra Apps View
     extraTitle: "Zusatz-Apps (von anderen)",
     extraDesc:
       "Diese Programme gehören nicht zu dieser App. Andere machen sie. Diese App lädt nur das offizielle Installationsprogramm herunter, prüft es und öffnet es.",
@@ -1207,6 +1209,7 @@ const translations = {
     deckCardDesc:
       "Ein eigenes Programm, das Anzeigen, Fehlercodes und weitere Menüs hinzufügt. Es gehört nicht zu dieser App.",
     deckCardBtn: "Seite Zusatz-Apps öffnen",
+    // SSH Open View
     sshOpenTitle: "SSH-Zugang öffnen",
     sshOpenDesc: "Werkzeuge, um SSH auf NBT- und NBT-EVO-Headunits zu öffnen.",
     sshNbtCardTitle: "NBT (iDrive 4) — SSH per USB öffnen",

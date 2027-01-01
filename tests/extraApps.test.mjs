@@ -146,6 +146,20 @@ test("the page takes back that the installer is open once it has ended", async (
       await turns();
       assert.ok(!says("opened"));
       assert.equal(says(t("deckLost")), end === "lost");
+      if (end === "lost") {
+        // The wait goes on, also when somebody tries too early.
+        answer = (command) => {
+          if (command === "idrivedeck_state_cmd") return now;
+          throw "refused";
+        };
+        await open();
+        assert.ok(says("refused") && says(t("deckLost")));
+        now = "closed";
+        mock.timers.tick(2000);
+        await turns();
+        assert.ok(!says(t("deckLost")));
+        answer = (command) => (command === "idrivedeck_state_cmd" ? now : { success: true, message: "opened", details: [] });
+      }
       // Nobody asks any more.
       asked = [];
       mock.timers.tick(10_000);

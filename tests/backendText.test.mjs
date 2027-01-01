@@ -36,7 +36,7 @@ const cases = [
   ],
   [
     "NBT package 2026.12.20 uploaded and verified. Reboot the head unit: it installs the package at its next start. After an update, plug the phone in, hold BACK and tick the phone once under OPTION > Settings > Connections.",
-    "NBT paketi 2026.12.20 yüklendi ve doğrulandı. Üniteyi yeniden başlatın: paket bir sonraki açılışta kurulur. Güncellemeden sonra telefonu takın, BACK düğmesini basılı tutun ve OPTION > Settings > Connections altında telefonu bir kez işaretleyin.",
+    "NBT paketi 2026.12.20 yüklendi ve doğrulandı. Üniteyi yeniden başlatın: paket bir sonraki açılışta kurulur. Güncellemeden sonra telefonu takın, CarPlay / Android Auto ekranı açılana kadar BACK düğmesini basılı tutun, sonra OPTION > Settings > Connections altında telefonu bir kez işaretleyin.",
   ],
   [
     "Wrote and verified NBT_SSH.BIN on /Volumes/MY.STICK. Eject safely, insert in the NBT USB port, and run iDrive > Settings > Software Update (an error at the end is normal). Leave the stick in for 10 minutes with the ignition on, then restart the head unit with the stick still in: SSH opens on port 31. One owner needed 30 minutes, and some NBT software does not take the stick.",
@@ -260,7 +260,7 @@ test("German texts say what to do with the cable and the BACK button", () => {
     for (const [english, german] of [
       ["Use another data cable, straight in the USB port of the car and without a hub.", /^Steck ein anderes Datenkabel direkt in den USB-Anschluss des Autos, ohne Hub\.$/],
       ["Use a short, good data cable straight in the USB port of the car, and clean the port of the iPhone. More.", /^Steck ein kurzes, gutes Datenkabel direkt in den/],
-      ["NBT package 1 uploaded and verified. Reboot the head unit: more.", /halte BACK gedrückt, bis sich der CarPlay-Bildschirm öffnet, und hak das Telefon dann/],
+      ["NBT package 1 uploaded and verified. Reboot the head unit: more.", /halte BACK gedrückt, bis sich der CarPlay- \/ Android-Auto-Bildschirm öffnet, und hak das Telefon dann/],
       ["Post-install verification failed: only 11 of 12 files matched expected MD5 on flash. Do not restart the head unit; install again.", /nur 11 von 12 Dateien .* Starte die Headunit nicht neu/],
     ]) {
       assert.match(backendText(english), german);

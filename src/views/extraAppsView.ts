@@ -104,19 +104,21 @@ export function renderExtraAppsView(
   container.appendChild(root);
 }
 
-/** Takes back that the installer is open once it has ended. */
+/** Takes back that the installer is open once it has ended, and the request to wait once that is over. */
 async function watchInstaller(state: ExtraAppsViewState, rerender: () => void): Promise<void> {
   if (state.watching) return;
   state.watching = true;
-  let now: string;
+  let now = "open";
   do {
     await new Promise((resolve) => setTimeout(resolve, 2000));
-    now = await getIdriveDeckState().catch(() => "open");
-  } while (now === "open");
+    const before = now;
+    now = await getIdriveDeckState().catch(() => before);
+    if (now === before) continue;
+    if (now !== "open") state.result = null;
+    state.lost = now === "lost";
+    rerender();
+  } while (now === "open" || now === "lost");
   state.watching = false;
-  state.result = null;
-  state.lost = now === "lost";
-  rerender();
 }
 
 function appendOpener(
@@ -149,7 +151,6 @@ function appendOpener(
     state.running = true;
     state.result = null;
     state.error = null;
-    state.lost = false;
     rerender();
     try {
       state.result = await openIdriveDeck();

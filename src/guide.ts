@@ -380,9 +380,9 @@ export const GUIDES: Record<UnitFamily, UnitGuide> = {
       {
         problem: ["Müzik sesi gelmiyor", "No music", "Keine Musik"],
         answer: [
-          "BACK düğmesini basılı tutun, OPTION > Settings > Sound > Playback method ayarını F3'ten Legacy (F6) seçeneğine alıp üniteyi yeniden başlatın. Bu bazı araç sahiplerinde işe yaradı. Bazı eski yazılımlarda yaramıyor, 2012 yazılımlı NBT'lerde müzik henüz çalışmıyor.",
-          "Hold BACK, change OPTION > Settings > Sound > Playback method from F3 to Legacy (F6) and restart the head unit. This helped some owners. It does not help on some older software, and on an NBT with 2012 software music does not work yet.",
-          "Halte BACK gedrückt, bis sich der CarPlay-Bildschirm öffnet, stell dann OPTION > Settings > Sound > Playback method von F3 auf Legacy (F6) und starte die Headunit neu. Das hat manchen Besitzern geholfen. Bei mancher älteren Software hilft es nicht, und auf einem NBT mit Software von 2012 läuft Musik noch nicht.",
+          "CarPlay / Android Auto ekranı açılana kadar BACK düğmesini basılı tutun, sonra OPTION > Settings > Sound > Playback method ayarını F3'ten Legacy (F6) seçeneğine alıp üniteyi yeniden başlatın. Bu bazı araç sahiplerinde işe yaradı. Bazı eski yazılımlarda yaramıyor, 2012 yazılımlı NBT'lerde müzik henüz çalışmıyor.",
+          "Hold BACK until the CarPlay / Android Auto screen opens, then change OPTION > Settings > Sound > Playback method from F3 to Legacy (F6) and restart the head unit. This helped some owners. It does not help on some older software, and on an NBT with 2012 software music does not work yet.",
+          "Halte BACK gedrückt, bis sich der CarPlay- / Android-Auto-Bildschirm öffnet, stell dann OPTION > Settings > Sound > Playback method von F3 auf Legacy (F6) und starte die Headunit neu. Das hat manchen Besitzern geholfen. Bei mancher älteren Software hilft es nicht, und auf einem NBT mit Software von 2012 läuft Musik noch nicht.",
         ],
       },
       {
@@ -404,9 +404,9 @@ export const GUIDES: Record<UnitFamily, UnitGuide> = {
       {
         problem: ["Güncellemeden sonra telefon bağlanmıyor", "The phone does not connect after an update", "Das Telefon verbindet sich nach einem Update nicht"],
         answer: [
-          "Yeni valinet sürümleri yalnızca seçtiğiniz telefonları kullanır. Telefonu takın, BACK düğmesini basılı tutun, OPTION > Settings > Connections altında Wired veya Wireless bölümünde telefonu bir kez işaretleyin.",
-          "Newer valinet releases only use phones you have ticked. Plug the phone in, hold BACK, and tick it once under OPTION > Settings > Connections, in Wired or Wireless.",
-          "Neuere valinet-Versionen nutzen nur Telefone, die du angehakt hast. Steck das Telefon an, halte BACK gedrückt, bis sich der CarPlay-Bildschirm öffnet, und hak es dann einmal unter OPTION > Settings > Connections an, bei Wired oder Wireless.",
+          "Yeni valinet sürümleri yalnızca seçtiğiniz telefonları kullanır. Telefonu takın, CarPlay / Android Auto ekranı açılana kadar BACK düğmesini basılı tutun, sonra OPTION > Settings > Connections altında Wired veya Wireless bölümünde telefonu bir kez işaretleyin.",
+          "Newer valinet releases only use phones you have ticked. Plug the phone in, hold BACK until the CarPlay / Android Auto screen opens, then tick it once under OPTION > Settings > Connections, in Wired or Wireless.",
+          "Neuere valinet-Versionen nutzen nur Telefone, die du angehakt hast. Steck das Telefon an, halte BACK gedrückt, bis sich der CarPlay- / Android-Auto-Bildschirm öffnet, und hak es dann einmal unter OPTION > Settings > Connections an, bei Wired oder Wireless.",
         ],
       },
       {

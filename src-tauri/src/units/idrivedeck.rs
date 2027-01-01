@@ -15,8 +15,8 @@ use crate::units::ssh_unlock::open_tool;
 use crate::units::OperationResult;
 use std::env::consts::OS;
 use std::fs;
-use std::io::{Read, Write};
-use std::net::TcpStream;
+use std::io::{self, Read, Write};
+use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -151,7 +151,9 @@ fn unpack(zip: &Path, folder: &Path, program: &str) -> Result<PathBuf, String> {
 fn page_address(output: &str) -> Option<&str> {
     let address = output.lines().next()?;
     let (port, secret) = address.strip_prefix("http://127.0.0.1:")?.strip_suffix('/')?.split_once('/')?;
-    let valid = port.parse::<u16>().is_ok() && !secret.is_empty() && secret.bytes().all(|b| b.is_ascii_hexdigit());
+    // `parse` takes a sign too.
+    let port = port.bytes().all(|b| b.is_ascii_digit()) && port.parse::<u16>().is_ok();
+    let valid = port && !secret.is_empty() && secret.bytes().all(|b| b.is_ascii_hexdigit());
     valid.then_some(address)
 }
 
@@ -159,61 +161,80 @@ fn read_address(page: &Path) -> Option<String> {
     page_address(&fs::read_to_string(page).ok()?).map(String::from)
 }
 
-/// Whether the installer answers at its address. Another program can have the port by now, but it does not know the
-/// secret. Asks this computer directly, without the proxy of the user, and waits at most 2 seconds for each part.
-fn answers(address: &str) -> bool {
-    let ask = || -> Option<bool> {
-        let (host, path) = address.strip_prefix("http://")?.split_once('/')?;
-        let (limit, started) = (Duration::from_secs(2), Instant::now());
-        let mut stream = TcpStream::connect_timeout(&host.parse().ok()?, limit).ok()?;
-        stream.set_read_timeout(Some(limit)).ok()?;
-        stream.set_write_timeout(Some(limit)).ok()?;
-        write!(stream, "GET /{path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n").ok()?;
-        let (mut answer, mut part) = (Vec::new(), [0; 4096]);
-        while answer.len() < 64 * 1024 && started.elapsed() < limit {
-            let read = stream.read(&mut part).ok()?;
-            if read == 0 {
-                break;
-            }
-            answer.extend_from_slice(&part[..read]);
-            if answer.len() >= 13 && !answer.starts_with(b"HTTP/1.1 200 ") {
-                break;
-            }
-            let text = String::from_utf8_lossy(&answer);
-            if text.contains("ID6Apps") || text.contains("iDriveDeck") {
-                return Some(true);
-            }
-        }
-        None
+/// Whether the installer answers at its address. Another program can have the port by now and gets the secret with this
+/// request, so only an answer that names the installer counts. Asks this computer directly, without the proxy of the
+/// user.
+fn answers(address: &str) -> io::Result<bool> {
+    let Some((host, path)) = address.strip_prefix("http://").and_then(|a| a.split_once('/')) else {
+        return Ok(false);
     };
-    ask().unwrap_or(false)
+    let host: SocketAddr = host.parse().map_err(io::Error::other)?;
+    // Windows needs about 2 seconds to say that nobody listens.
+    let mut stream = TcpStream::connect_timeout(&host, Duration::from_secs(3))?;
+    let (limit, started) = (Duration::from_secs(2), Instant::now());
+    stream.set_read_timeout(Some(limit))?;
+    stream.set_write_timeout(Some(limit))?;
+    let request = format!("GET /{path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n");
+    stream.write_all(request.as_bytes())?;
+    let (mut answer, mut part) = (Vec::new(), [0; 4096]);
+    while answer.len() < 64 * 1024 && started.elapsed() < limit {
+        let read = stream.read(&mut part)?;
+        if read == 0 {
+            break;
+        }
+        answer.extend_from_slice(&part[..read]);
+        if answer.len() >= 13 && !answer.starts_with(b"HTTP/1.1 200 ") {
+            break;
+        }
+        let text = String::from_utf8_lossy(&answer);
+        if text.contains("ID6Apps") || text.contains("iDriveDeck") {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
-/// One that is busy may miss a question. Taking it for closed would replace its files and start a second one.
-fn still_answers(address: &str) -> bool {
-    (0..3).any(|_| answers(address))
+/// Asks up to three times. One that is busy may miss a question, and taking it for closed would replace its files and
+/// start a second one. If nobody listens at all, it is closed.
+fn still_answers(mut ask: impl FnMut() -> io::Result<bool>) -> bool {
+    for _ in 0..3 {
+        match ask() {
+            Ok(true) => return true,
+            Err(e) if e.kind() == io::ErrorKind::ConnectionRefused => return false,
+            _ => {}
+        }
+    }
+    false
 }
 
 /// Keeps an installer that this app did not start itself counted as open until it has stopped answering. Nobody
 /// sees then whether it ended with Quit.
 fn follow(open: DeckInstaller, address: &str) {
-    while still_answers(address) {
+    while still_answers(|| answers(address)) {
         std::thread::sleep(ASK_EVERY);
     }
     open.end(true);
 }
 
-/// When this app starts: an installer that it opened before may still be open, for example after an update of this
-/// app. It counts as open from here on, so that nothing starts before it is known whether it still answers.
+/// When this app starts. The file with the address is deleted after an end with Quit, so if it is there, nobody saw
+/// such an end: the installer is still open, for example after an update of this app, or what it started may go on.
+/// Everything waits from here on, and for longer if the installer answers.
 pub fn find_open_installer(tools_dir: &Path, logger: &Logger) {
-    let Some(address) = read_address(&tools_dir.join(FOLDER).join(PAGE)) else {
+    let page = tools_dir.join(FOLDER).join(PAGE);
+    if !page.exists() {
         return;
-    };
-    let (open, logger) = (DeckInstaller::found(), logger.clone());
-    std::thread::spawn(move || {
-        if still_answers(&address) {
+    }
+    DeckInstaller::found().end(true);
+    let logger = logger.clone();
+    std::thread::spawn(move || match read_address(&page) {
+        Some(address) if still_answers(|| answers(&address)) => {
             logger.warn(LOG_SRC, "The iDriveDeck installer is still open from before.");
-            follow(open, &address);
+            follow(DeckInstaller::found(), &address);
+        }
+        // Waiting once is enough. If the file stays, the next start of this app waits again, but not this one.
+        _ => {
+            logger.warn(LOG_SRC, "Nobody saw the iDriveDeck installer end with Quit. Waiting 5 minutes.");
+            let _ = fs::remove_file(&page);
         }
     });
 }
@@ -227,7 +248,7 @@ async fn is_open(page: &Path) -> Result<bool, String> {
         };
         let answers = tokio::task::spawn_blocking({
             let address = address.clone();
-            move || still_answers(&address)
+            move || still_answers(|| answers(&address))
         })
         .await
         .map_err(|e| format!("Asking the iDriveDeck installer failed: {e}"))?;
@@ -239,7 +260,7 @@ async fn is_open(page: &Path) -> Result<bool, String> {
                 std::thread::spawn(move || follow(open, &address));
                 return Ok(true);
             }
-            // It has just ended, or `find_open_installer` is about to find that out.
+            // It has just ended.
             (true, false) if asked.elapsed() < Duration::from_secs(10) => {
                 tokio::time::sleep(Duration::from_millis(200)).await;
             }
@@ -264,8 +285,16 @@ async fn start(
         move |end| {
             let quit = end.is_ok_and(|status| status.success());
             // Without its page nobody could start anything in it. After a long time it may have had one.
-            open.end(!quit && (read_address(&page).is_some() || started.elapsed() >= timeout));
+            let may_go_on = !quit && (read_address(&page).is_some() || started.elapsed() >= timeout);
+            // Otherwise the file stays for `find_open_installer`, if this app is closed before the wait is over.
+            if !may_go_on {
+                let _ = fs::remove_file(&page);
+            }
+            open.end(may_go_on);
         }
+    })
+    .inspect_err(|_| {
+        let _ = fs::remove_file(page);
     })?;
     while started.elapsed() < timeout {
         if read_address(page).is_some() {
@@ -466,7 +495,7 @@ mod tests {
     fn only_a_page_of_this_computer_is_opened() {
         assert_eq!(page_address("http://127.0.0.1:50123/0aF9/\nmore"), Some("http://127.0.0.1:50123/0aF9/"));
         for other in [
-            "", "http://127.0.0.1:50123/0aF9", "http://127.0.0.1:50123//", "http://127.0.0.1:99999/0a/",
+            "", "http://127.0.0.1:50123/0aF9", "http://127.0.0.1:50123//", "http://127.0.0.1:99999/0a/", "http://127.0.0.1:+80/0a/", "http://127.0.0.1:/0a/",
             "http://127.0.0.1:1@example.com/0a/", "http://127.0.0.1.example.com/0a/", "https://example.com/0a/",
             "http://127.0.0.1:50123/0a/../x/", "\nhttp://127.0.0.1:50123/0a/",
         ] {
@@ -523,15 +552,20 @@ mod tests {
         program
     }
 
-    fn wait_for_the_end() -> DeckState {
+    fn wait_until(done: impl Fn() -> bool) {
         let asked = Instant::now();
-        while DeckInstaller::is_open() {
+        while !done() {
             assert!(asked.elapsed().as_secs() < 9);
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    fn wait_for_the_end() -> DeckState {
+        wait_until(|| !DeckInstaller::is_open());
         DeckInstaller::state()
     }
 
+    #[cfg(unix)]
     const LONG: Duration = Duration::from_secs(9);
 
     #[cfg(unix)]
@@ -562,15 +596,17 @@ mod tests {
             fs::write(dir.join("quit"), "0").unwrap();
             assert_eq!(wait_for_the_end(), DeckState::Closed);
             assert!(Operation::start(UnitFamily::Nbtevo).is_ok() && Restarting::start().is_ok());
+            // So the next start of this app has nothing to wait for.
+            assert!(!page.exists());
 
             // One that ends at once is not called open, and nobody has to wait after it.
             fs::write(dir.join("quit"), "1").unwrap();
             let error = run(stand_in(&dir, ""), LONG).unwrap_err();
             assert!(error.contains("closed right after its start"), "{error}");
-            assert_eq!(DeckInstaller::state(), DeckState::Closed);
+            assert!(DeckInstaller::state() == DeckState::Closed && !page.exists());
             let error = run(Command::new("/no/such/program"), LONG).unwrap_err();
             assert!(error.starts_with("Failed to launch the iDriveDeck installer"), "{error}");
-            assert_eq!(DeckInstaller::state(), DeckState::Closed);
+            assert!(DeckInstaller::state() == DeckState::Closed && !page.exists());
         });
         let _ = fs::remove_dir_all(&dir);
     }
@@ -578,7 +614,10 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn after_an_end_without_quit_everything_waits() {
-        let dir = folder("killed");
+        let tools = folder("killed");
+        let logger = Logger::new(tools.join("logs"));
+        let dir = tools.join(FOLDER);
+        fs::create_dir_all(&dir).unwrap();
         let page = dir.join(PAGE);
         // Ended from outside, or after so long that it may have been used without this app seeing its page.
         for (says, timeout) in [("http://127.0.0.1:50123/0a/", LONG), ("", Duration::from_millis(50))] {
@@ -589,8 +628,16 @@ mod tests {
                 fs::write(dir.join("quit"), "137").unwrap();
                 assert_eq!(wait_for_the_end(), DeckState::Lost, "{says:?}");
             });
+            // This app is started again before the wait is over, and once more later.
+            for state in [DeckState::Lost, DeckState::Closed] {
+                with_own_work(OwnWork::NONE, || {
+                    find_open_installer(&tools, &logger);
+                    assert_eq!(DeckInstaller::state(), state, "{says:?}");
+                    wait_until(|| !page.exists());
+                });
+            }
         }
-        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&tools);
     }
 
     /// A server on this computer that answers every request with `answer` until `stop` is set.
@@ -629,13 +676,35 @@ mod tests {
             (vec![], false),
         ] {
             let (host, _) = serve(answer.clone());
-            assert_eq!(still_answers(&format!("http://{host}/0a/")), installer, "{}", String::from_utf8_lossy(&answer));
+            let address = format!("http://{host}/0a/");
+            assert_eq!(still_answers(|| answers(&address)), installer, "{}", String::from_utf8_lossy(&answer));
         }
         // One that takes the connection and says nothing.
         let silent = TcpListener::bind("127.0.0.1:0").unwrap();
         let asked = Instant::now();
-        assert!(!answers(&format!("http://{}/0a/", silent.local_addr().unwrap())));
+        assert!(answers(&format!("http://{}/0a/", silent.local_addr().unwrap())).is_err());
         assert!(asked.elapsed() < Duration::from_secs(6));
+    }
+
+    #[test]
+    fn nobody_is_asked_again_where_nobody_listens() {
+        let asked = |answers: &[io::Result<bool>]| {
+            let mut answers = answers.iter();
+            let open = still_answers(|| match answers.next().unwrap() {
+                Ok(answer) => Ok(*answer),
+                Err(e) => Err(e.kind().into()),
+            });
+            (open, answers.len())
+        };
+        let failed = |kind: io::ErrorKind| Err(io::Error::from(kind));
+        // Whether it is open, and how many answers were left.
+        assert_eq!(asked(&[failed(io::ErrorKind::ConnectionRefused), Ok(true), Ok(true)]), (false, 2));
+        assert_eq!(asked(&[failed(io::ErrorKind::TimedOut), Ok(false), Ok(true)]), (true, 0));
+        assert_eq!(asked(&[failed(io::ErrorKind::WouldBlock), Ok(false), Ok(false)]), (false, 0));
+
+        let closed = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+        let error = answers(&format!("http://{closed}/0a/")).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::ConnectionRefused);
     }
 
     #[test]
@@ -655,11 +724,11 @@ mod tests {
 
             fs::write(&page, format!("{address}\n")).unwrap();
             find_open_installer(&tools, &logger);
-            // At once, before it has answered, and after.
-            for _ in 0..2 {
-                assert!(Operation::start(UnitFamily::Entrynav2).err().unwrap().contains("iDriveDeck installer"));
-                std::thread::sleep(Duration::from_millis(400));
-            }
+            // At once, before it has answered, only what is known is said.
+            let refused = || Operation::start(UnitFamily::Entrynav2).err().unwrap();
+            assert!(refused().contains("iDriveDeck installer"));
+            wait_until(DeckInstaller::is_open);
+            assert!(refused().contains("is still open"));
             assert_eq!(block_on(is_open(&page)), Ok(true));
             assert!(page.exists());
             stop.store(true, Ordering::SeqCst);
@@ -677,10 +746,27 @@ mod tests {
             assert_eq!(wait_for_the_end(), DeckState::Lost);
         });
 
-        // It was closed long ago: nobody has to wait.
+        // It ended while this app was closed: everything waits once.
+        with_own_work(OwnWork::NONE, || {
+            assert!(page.exists());
+            find_open_installer(&tools, &logger);
+            let refused = Operation::start(UnitFamily::Entrynav2).err().unwrap();
+            assert!(refused.contains("did not see the iDriveDeck installer end with Quit"), "{refused}");
+            wait_until(|| !page.exists());
+            assert_eq!(DeckInstaller::state(), DeckState::Lost);
+        });
         with_own_work(OwnWork::NONE, || {
             find_open_installer(&tools, &logger);
-            assert_eq!(wait_for_the_end(), DeckState::Closed);
+            assert_eq!(DeckInstaller::state(), DeckState::Closed);
+        });
+
+        // Something that cannot be deleted: a wait that ends, and nothing that counts as open.
+        fs::create_dir(&page).unwrap();
+        with_own_work(OwnWork::NONE, || {
+            find_open_installer(&tools, &logger);
+            assert_eq!(DeckInstaller::state(), DeckState::Lost);
+            std::thread::sleep(Duration::from_millis(300));
+            assert!(page.exists() && !DeckInstaller::is_open());
             assert_eq!(block_on(is_open(&page)), Ok(false));
         });
         let _ = fs::remove_dir_all(&tools);
