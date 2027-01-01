@@ -91,7 +91,7 @@ If SSH is closed, see the **Open SSH** page. For NBT and NBT EVO with iDrive 5 o
 - **Works offline:** downloaded packages are kept on your computer for use in the car.
 - **Verified downloads:** checks SHA-256 whenever the project publishes it, also later without internet. A file that cannot be checked is marked **Not verified**.
 - **SSH helpers:** writes your own `NBT_SSH.BIN` to USB for NBT, and starts `bavarian-ssh-client` or `Xayanix/nbt-evo-ssh-unlocker` for NBT EVO. The second one opens only on `007.xxx` software, which is no guarantee: owners had black screens there too. Press **Test** in it first.
-- **Extra apps by others (NBT EVO iDrive 6, EntryNav2):** downloads the official installer of [iDriveDeck](https://github.com/inotbarnacle/iDriveDeck) on macOS and Windows, opens it only if its SHA-256 is the one on GitHub, and installs nothing of it by itself. Not open source, for personal use only.
+- **Extra apps by others (NBT EVO iDrive 6, EntryNav2):** downloads the official installer of [iDriveDeck](https://github.com/inotbarnacle/iDriveDeck) on macOS and Windows, opens it only if its SHA-256 is the one on GitHub, and installs nothing of it by itself. Its parts have different licenses, see [NOTICE.md](NOTICE.md).
 - **Permanent SSH (NBT):** stores the setting with which SSH answers on port 22 after the USB unlock. It stores nothing unless the unit confirms the value.
 - **BMW online services (NBT):** when the check finds that the SSH unlock file blocks them, the app can switch the start entry of that file off, and on again.
 - **Emergency USB stick (NBT):** keeps CarPlay / Android Auto off when iDrive restarts again and again.

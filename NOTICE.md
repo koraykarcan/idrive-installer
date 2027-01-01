@@ -108,11 +108,19 @@ December 2026.
 
 ## Extra Apps by Others (Downloaded on Demand, Not Bundled)
 
-- **iDriveDeck**: <https://github.com/inotbarnacle/iDriveDeck> (© 2026 the iDriveDeck copyright holders). Its
-  license allows downloading, installing and running the official builds for personal use; all other rights are
-  reserved. Older parts are under the MIT License, third-party parts under their own terms. This app downloads the
-  official installer from that project's GitHub releases when the user asks for it, and opens it. No code, image,
-  package or payload of iDriveDeck is in this repository.
+- **iDriveDeck**: <https://github.com/inotbarnacle/iDriveDeck> (© 2026 the iDriveDeck copyright holders). Its parts
+  have different licenses:
+  - The project's own material up to revision `06931b4`, which is release 0.8.1, is under the MIT License.
+  - New material after that revision is under the project's `LICENSE.md`: official builds may be downloaded, installed
+    and run for personal use, and all other rights are reserved.
+  - CarPlayDeck comes from
+    [`st1ng/nbtevo-carplay-advanced`](https://github.com/st1ng/nbtevo-carplay-advanced) and, for EntryNav2, from
+    [`cerary/mini-entrynav2-carplay-hud`](https://github.com/cerary/mini-entrynav2-carplay-hud). Both are under the
+    PolyForm Noncommercial License 1.0.0.
+  - Other third-party parts keep their own terms.
+
+  This app downloads the official installer from that project's GitHub releases when the user asks for it, and opens
+  it. No code, image, package or payload of iDriveDeck is in this repository.
 
 ## Trademarks
 
