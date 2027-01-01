@@ -115,7 +115,7 @@ const CREDITS: CreditItem[] = [
   {
     name: "iDriveDeck (inotbarnacle)",
     project: "inotbarnacle/iDriveDeck — extra menus for NBT EVO iDrive 6 and EntryNav2, opened as its own installer",
-    license: "All rights reserved, official builds for personal use only; older parts MIT",
+    license: "Own parts up to 0.8.1 MIT, later ones all rights reserved (official builds for personal use); CarPlayDeck PolyForm Noncommercial 1.0.0",
     url: "https://github.com/inotbarnacle/iDriveDeck",
   },
 ];

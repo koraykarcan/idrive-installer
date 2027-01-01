@@ -109,3 +109,9 @@ test("the German FSC warning names the backup link as it is on screen", () => {
   assert.ok(links.some(({ label }) => label.includes("FSC backup")));
   assert.match(warning[2], /Link "FSC backup"/);
 });
+
+test("the German guide says how long to hold BACK", () => {
+  const texts = pairs(GUIDES.nbt).map(([, , de]) => de).filter((de) => /BACK gedrückt/.test(de));
+  assert.ok(texts.length >= 2);
+  for (const text of texts) assert.match(text, /BACK (?:\S+ )*gedrückt, bis /);
+});

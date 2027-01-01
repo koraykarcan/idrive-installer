@@ -382,7 +382,7 @@ export const GUIDES: Record<UnitFamily, UnitGuide> = {
         answer: [
           "BACK düğmesini basılı tutun, OPTION > Settings > Sound > Playback method ayarını F3'ten Legacy (F6) seçeneğine alıp üniteyi yeniden başlatın. Bu bazı araç sahiplerinde işe yaradı. Bazı eski yazılımlarda yaramıyor, 2012 yazılımlı NBT'lerde müzik henüz çalışmıyor.",
           "Hold BACK, change OPTION > Settings > Sound > Playback method from F3 to Legacy (F6) and restart the head unit. This helped some owners. It does not help on some older software, and on an NBT with 2012 software music does not work yet.",
-          "Halte BACK gedrückt, stell OPTION > Settings > Sound > Playback method von F3 auf Legacy (F6) und starte die Headunit neu. Das hat manchen Besitzern geholfen. Bei mancher älteren Software hilft es nicht, und auf einem NBT mit Software von 2012 läuft Musik noch nicht.",
+          "Halte BACK gedrückt, bis sich der CarPlay-Bildschirm öffnet, stell dann OPTION > Settings > Sound > Playback method von F3 auf Legacy (F6) und starte die Headunit neu. Das hat manchen Besitzern geholfen. Bei mancher älteren Software hilft es nicht, und auf einem NBT mit Software von 2012 läuft Musik noch nicht.",
         ],
       },
       {
@@ -406,7 +406,7 @@ export const GUIDES: Record<UnitFamily, UnitGuide> = {
         answer: [
           "Yeni valinet sürümleri yalnızca seçtiğiniz telefonları kullanır. Telefonu takın, BACK düğmesini basılı tutun, OPTION > Settings > Connections altında Wired veya Wireless bölümünde telefonu bir kez işaretleyin.",
           "Newer valinet releases only use phones you have ticked. Plug the phone in, hold BACK, and tick it once under OPTION > Settings > Connections, in Wired or Wireless.",
-          "Neuere valinet-Versionen nutzen nur Telefone, die du angehakt hast. Steck das Telefon an, halte BACK gedrückt und hak es einmal unter OPTION > Settings > Connections an, bei Wired oder Wireless.",
+          "Neuere valinet-Versionen nutzen nur Telefone, die du angehakt hast. Steck das Telefon an, halte BACK gedrückt, bis sich der CarPlay-Bildschirm öffnet, und hak es dann einmal unter OPTION > Settings > Connections an, bei Wired oder Wireless.",
         ],
       },
       {

@@ -1,4 +1,13 @@
-import { clearEl, el, formatError, openExternalUrl, openIdriveDeck, type AppInfo, type OperationResult } from "../api";
+import {
+  clearEl,
+  el,
+  formatError,
+  getIdriveDeckState,
+  openExternalUrl,
+  openIdriveDeck,
+  type AppInfo,
+  type OperationResult,
+} from "../api";
 import { renderOperationBanner } from "../components/banners";
 import { t, type TranslationKey } from "../i18n";
 
@@ -9,10 +18,14 @@ export interface ExtraAppsViewState {
   running: boolean;
   result: OperationResult | null;
   error: string | null;
+  /** This page waits for the end of the open installer. */
+  watching: boolean;
+  /** The installer did not end with Quit. */
+  lost: boolean;
 }
 
 export function createExtraAppsViewState(): ExtraAppsViewState {
-  return { confirmed: false, running: false, result: null, error: null };
+  return { confirmed: false, running: false, result: null, error: null, watching: false, lost: false };
 }
 
 function linkButton(key: TranslationKey, url: string): HTMLButtonElement {
@@ -63,6 +76,7 @@ export function renderExtraAppsView(
         "deckWarnDriving",
         "deckWarnCarPlay",
         "deckWarnTogether",
+        "deckWarnLost",
         "deckWarnRemove",
       ]),
     ]),
@@ -88,6 +102,21 @@ export function renderExtraAppsView(
   );
   root.appendChild(card);
   container.appendChild(root);
+}
+
+/** Takes back that the installer is open once it has ended. */
+async function watchInstaller(state: ExtraAppsViewState, rerender: () => void): Promise<void> {
+  if (state.watching) return;
+  state.watching = true;
+  let now: string;
+  do {
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    now = await getIdriveDeckState().catch(() => "open");
+  } while (now === "open");
+  state.watching = false;
+  state.result = null;
+  state.lost = now === "lost";
+  rerender();
 }
 
 function appendOpener(
@@ -120,9 +149,11 @@ function appendOpener(
     state.running = true;
     state.result = null;
     state.error = null;
+    state.lost = false;
     rerender();
     try {
       state.result = await openIdriveDeck();
+      void watchInstaller(state, rerender);
     } catch (err) {
       state.error = formatError(err);
     } finally {
@@ -134,6 +165,7 @@ function appendOpener(
   card.appendChild(el("div", { className: "field-hint", text: t("deckChecked") }));
   const banner = renderOperationBanner(state.result, state.error);
   if (banner) card.appendChild(banner);
+  if (state.lost) card.appendChild(el("div", { className: "banner banner-danger", text: t("deckLost") }));
 }
 
 /** The way to the page from the page of a unit that iDriveDeck is made for. */

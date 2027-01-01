@@ -146,11 +146,11 @@ const cases = [
   ["Refused saving logs through symlink: /x/a.log", "Kaydedilmedi: seçilen dosya başka bir yere giden bir kısayol (/x/a.log)."],
   ["Failed to save logs to C:\\x\\a.log: Access is denied. (os error 5)", "Kayıtlar kaydedilemedi (C:\\x\\a.log): Access is denied."],
   [
-    "Not restarted: the iDriveDeck installer that this app opened is still open and may be writing to the head unit. Let it finish and press Quit on its page, then try again. If you closed its page, show it again on the Extra Apps page.",
+    "Not restarted: the iDriveDeck installer that this app opened is still open and may be writing to the head unit. Let it finish and press Quit on its page, then try again. If you closed its page, show it again on the Extra Apps page. If Quit does not work, end ID6AppsInstaller in Activity Monitor or Task Manager, but only when it is not working on the head unit.",
     "Yeniden başlatılmadı: bu uygulamanın açtığı iDriveDeck kurulum programı hâlâ açık",
   ],
   [
-    "Not started: the iDriveDeck installer that this app opened is still open and may be writing to the head unit. Let it finish and press Quit on its page, then try again. If you closed its page, show it again on the Extra Apps page.",
+    "Not started: the iDriveDeck installer that this app opened is still open and may be writing to the head unit. Let it finish and press Quit on its page, then try again. If you closed its page, show it again on the Extra Apps page. If Quit does not work, end ID6AppsInstaller in Activity Monitor or Task Manager, but only when it is not working on the head unit.",
     "Başlatılmadı: bu uygulamanın açtığı iDriveDeck kurulum programı hâlâ açık",
   ],
   [
@@ -194,7 +194,7 @@ const cases = [
     "iDriveDeck kurulum programı hâlâ açık. Sayfası tarayıcınızda yeniden gösterildi.",
   ],
   [
-    "The iDriveDeck installer 0.8.1 is open. Its page is in your browser. Press Quit there when you are done: until then this app does not install, remove, check or restart.",
+    "The iDriveDeck installer 0.8.1 is open. Its page is in your browser. Press Quit there when you are done: until then this app does not install, remove or restart.",
     "iDriveDeck kurulum programı 0.8.1 açık.",
   ],
   [
@@ -208,6 +208,30 @@ const cases = [
   [
     "HTTP 404 Not Found while downloading https://github.com/a/b.zip",
     "Dosya indirilemedi: https://github.com/a/b.zip (HTTP 404 Not Found).",
+  ],
+  [
+    "Not restarted: this app did not see the iDriveDeck installer end with Quit. What it started may still be running on the head unit. Keep the ignition on for 5 minutes, then try again.",
+    "Yeniden başlatılmadı: uygulama, iDriveDeck kurulum programının Quit ile kapandığını görmedi.",
+  ],
+  [
+    "Not started: this app did not see the iDriveDeck installer end with Quit. What it started may still be running on the head unit. Keep the ignition on and try again in 4 min.",
+    "Başlatılmadı: uygulama, iDriveDeck kurulum programının Quit ile kapandığını görmedi. Başlattığı işlem ünitede hâlâ sürüyor olabilir. Kontağı açık tutun, 4 dakika sonra tekrar deneyin.",
+  ],
+  [
+    "The iDriveDeck installer 0.8.1 was started, but this app does not see its page yet. If no page opens in your browser, end ID6AppsInstaller in Activity Monitor or Task Manager. While it is open, this app does not install, remove or restart.",
+    "iDriveDeck kurulum programı 0.8.1 başlatıldı, ama uygulama sayfasını henüz görmüyor.",
+  ],
+  [
+    "Failed reading response body from https://github.com/a/b.zip: error decoding response body",
+    "İndirme yarıda kesildi (https://github.com/a/b.zip): error decoding response body",
+  ],
+  [
+    "Post-install verification failed: only 11 of 12 files matched expected MD5 on flash. Do not restart the head unit; install again.",
+    "Kurulum doğrulanamadı: ünitedeki 12 dosyadan yalnızca 11 tanesi doğru. Üniteyi yeniden başlatmayın, paketi yeniden kurun.",
+  ],
+  [
+    "Post-install verification failed: 11 of 12 files matched MD5SUMS on flash. Restart the head unit and retry.",
+    "Kurulum doğrulanamadı: ünitedeki 12 dosyadan 11 tanesi doğru. Üniteyi yeniden başlatıp tekrar deneyin.",
   ],
 ];
 
@@ -224,6 +248,22 @@ test("restart and SSH messages are shown in German", () => {
     for (const [english] of cases) {
       const shown = backendText(english);
       assert.notEqual(shown, english, `not translated: ${english}`);
+    }
+  } finally {
+    setLang("tr");
+  }
+});
+
+test("German texts say what to do with the cable and the BACK button", () => {
+  setLang("de");
+  try {
+    for (const [english, german] of [
+      ["Use another data cable, straight in the USB port of the car and without a hub.", /^Steck ein anderes Datenkabel direkt in den USB-Anschluss des Autos, ohne Hub\.$/],
+      ["Use a short, good data cable straight in the USB port of the car, and clean the port of the iPhone. More.", /^Steck ein kurzes, gutes Datenkabel direkt in den/],
+      ["NBT package 1 uploaded and verified. Reboot the head unit: more.", /halte BACK gedrückt, bis sich der CarPlay-Bildschirm öffnet, und hak das Telefon dann/],
+      ["Post-install verification failed: only 11 of 12 files matched expected MD5 on flash. Do not restart the head unit; install again.", /nur 11 von 12 Dateien .* Starte die Headunit nicht neu/],
+    ]) {
+      assert.match(backendText(english), german);
     }
   } finally {
     setLang("tr");

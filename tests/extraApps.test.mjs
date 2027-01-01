@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { after, before, beforeEach, test } from "node:test";
+import { after, before, beforeEach, mock, test } from "node:test";
 import { createServer } from "vite";
 
 /** Just enough of a page to build the views and press their buttons. */
@@ -89,7 +89,7 @@ async function press(elements, key) {
   await settled();
 }
 
-const WARNINGS = ["Others", "Unit", "Driving", "CarPlay", "Together", "Remove"].map((name) => `deckWarn${name}`);
+const WARNINGS = ["Others", "Unit", "Driving", "CarPlay", "Together", "Lost", "Remove"].map((name) => `deckWarn${name}`);
 
 test("iDriveDeck is opened only after the warning is confirmed", async () => {
   const state = extraAppsView.createExtraAppsViewState();
@@ -114,6 +114,52 @@ test("iDriveDeck is opened only after the warning is confirmed", async () => {
   assert.ok(elements.some((e) => e.textContent === "opened") && elements.some((e) => e.textContent === "SHA-256: abc"));
   // Its page can be shown again.
   assert.equal(byText(elements, "deckOpenBtn").disabled, false);
+});
+
+test("the page takes back that the installer is open once it has ended", async () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const turns = async () => {
+      for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
+    };
+    for (const end of ["closed", "lost"]) {
+      const state = extraAppsView.createExtraAppsViewState();
+      confirm(state);
+      let now = "open";
+      answer = (command) => (command === "idrivedeck_state_cmd" ? now : { success: true, message: "opened", details: [] });
+      const open = async () => {
+        byText(render(state), "deckOpenBtn").dispatchEvent(new Event("click"));
+        await turns();
+      };
+      const says = (text) => render(state).some((e) => e.textContent === text);
+      await open();
+      // Its page is shown again: still one question at a time.
+      await open();
+      asked = [];
+      mock.timers.tick(2000);
+      await turns();
+      assert.deepEqual(asked.map(([command]) => command), ["idrivedeck_state_cmd"]);
+      assert.ok(says("opened"));
+
+      now = end;
+      mock.timers.tick(2000);
+      await turns();
+      assert.ok(!says("opened"));
+      assert.equal(says(t("deckLost")), end === "lost");
+      // Nobody asks any more.
+      asked = [];
+      mock.timers.tick(10_000);
+      await turns();
+      assert.deepEqual(asked, []);
+      now = "closed";
+      await open();
+      assert.ok(says("opened") && !says(t("deckLost")));
+      mock.timers.tick(2000);
+      await turns();
+    }
+  } finally {
+    mock.timers.reset();
+  }
 });
 
 test("a failed download and a missing SHA-256 are shown as errors", async () => {
