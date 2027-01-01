@@ -786,7 +786,7 @@ const translations = {
     guideWarningTitle: "Lies das, bevor du anfängst",
     guideNeed: "Was du brauchst",
     guideProblems: "Wenn etwas schiefgeht",
-    guideLinksHint: "Die eigenen Seiten der Projekte (Internet nötig):",
+    guideLinksHint: "Die eigenen Seiten der Projekte (Englisch, Internet nötig):",
     guideGlossary: "Was bedeuten diese Wörter?",
 
     // Unit finder
@@ -832,7 +832,7 @@ const translations = {
     identifyPickOne: "Mehr als ein Gerät wurde gefunden. Wähle deine Headunit:",
     identifyUseMapName: "Du kannst die Headunit auch oben über den Kartennamen finden.",
     connNoAdapter:
-      "Auf diesem Computer wurde keine Kabelverbindung zum Auto gefunden. Steck beide Enden des ENET-Kabels, schalte die Zündung ein, warte eine Minute und such erneut. Ändert sich nichts, probier ein anderes Kabel oder einen USB-Netzwerkadapter.",
+      "Auf diesem Computer wurde keine Kabelverbindung zum Auto gefunden. Steck beide Enden des ENET-Kabels ein, schalte die Zündung ein, warte eine Minute und such erneut. Ändert sich nichts, probier ein anderes Kabel oder einen USB-Netzwerkadapter.",
     connNoAnswer:
       "Dieser Computer hat eine Verbindung, die zum Kabel passt, aber das Auto hat nicht geantwortet. Schalte die Zündung ein, prüf beide Enden des ENET-Kabels und schalte ein VPN aus. Warte eine Minute und such erneut.",
     connGatewayOnly:
@@ -871,7 +871,7 @@ const translations = {
       "Bevor du weitermachst: Auto in P, Zündung an, Batterie ausreichend geladen und ENET-/USB-Kabel fest gesteckt. Schalte die Zündung während der Installation nicht aus.",
 
     // Unit View headers
-    unitEntrynav2Title: "EntryNav2 (iDrive 6 Einstieg)",
+    unitEntrynav2Title: "EntryNav2 (iDrive 6 Entry)",
     unitEntrynav2Desc: "Apple CarPlay oder Android Auto per SSH installieren.",
     unitNbtTitle: "NBT (iDrive 4)",
     unitNbtDesc: "CarPlay & Android Auto per SSH oder USB-Stick installieren.",
@@ -884,7 +884,7 @@ const translations = {
     step1Title: "1. Headunit finden & verbinden",
     discoverBtn: "Headunit automatisch finden",
     discovering: "Netzwerk wird durchsucht...",
-    discoveredEmpty: "Noch keine Headunit gefunden. Steck das ENET-Kabel und such erneut, oder gib die IP von Hand ein.",
+    discoveredEmpty: "Noch keine Headunit gefunden. Steck das ENET-Kabel an und such erneut, oder gib die IP von Hand ein.",
     discoveredCount: "Gerät(e) haben mit SSH geantwortet",
     useCandidate: "Auswählen",
     hostLabel: "IP-Adresse der Headunit",
@@ -983,8 +983,8 @@ const translations = {
     onlineFixBtn: "Onlinedienste wiederherstellen",
     onlineUndoTitle: "Die Korrektur der Onlinedienste rückgängig machen",
     onlineUndoHint:
-      "Der Starteintrag der SSH-Freischaltdatei liegt als srm.cfg.off beiseite. Machst du das rückgängig, antwortet SSH wieder auch auf Port 31, aber die BMW-Onlinedienste hören wieder auf.",
-    onlineUndoConfirm: "Ich weiß, dass die BMW-Onlinedienste dann wieder aufhören.",
+      "Der Starteintrag der SSH-Freischaltdatei liegt als srm.cfg.off beiseite. Machst du das rückgängig, antwortet SSH wieder auch auf Port 31, aber die BMW-Onlinedienste funktionieren dann wieder nicht mehr.",
+    onlineUndoConfirm: "Ich weiß, dass die BMW-Onlinedienste dann wieder nicht mehr funktionieren.",
     onlineUndoBtn: "Rückgängig",
     onlineRunning: "Wird geändert...",
 
@@ -1016,7 +1016,7 @@ const translations = {
     usbTitle: "USB-Laufwerk wählen",
     usbRefreshBtn: "USB-Laufwerke aktualisieren",
     usbScanning: "USB-Laufwerke werden gesucht...",
-    usbEmpty: "Kein wechselbares USB-Laufwerk gefunden. Steck einen FAT32-formatierten USB-Stick und aktualisiere.",
+    usbEmpty: "Kein wechselbares USB-Laufwerk gefunden. Steck einen FAT32-formatierten USB-Stick ein und aktualisiere.",
     usbEjectBtn: "Sicher auswerfen",
     usbEjecting: "Wird ausgeworfen...",
     usbFat32Warn: "Das gewählte Laufwerk ist kein FAT32. Die Headunit kann nur FAT32-formatierte USB-Sticks lesen.",
@@ -1080,7 +1080,7 @@ const translations = {
       "Schreibt auf die Headunit, um SSH dauerhaft zu öffnen oder wieder zu schließen. Bei manchen Besitzern blieb nach einem fehlgeschlagenen Versuch der Bildschirm schwarz und der Ton weg, auch bei Software 007.xxx. Die App öffnet dieses Werkzeug nur bei Software 007.xxx (iDrive 5/6), das ist aber keine Garantie. Auf iDrive 4 geht es nicht. Drück zuerst Test und mach nur weiter, wenn Test die Headunit im Normalzustand findet. Schließ das Fenster, wenn es fertig ist: solange es offen ist, startet keine Installation und keine Entfernung.",
     sshEvoOptBBlackTitle: "Wenn der Bildschirm schwarz ist oder kein Ton kommt, nachdem du dieses Werkzeug genutzt hast",
     sshEvoOptBBlackBody:
-      "Drück nicht noch einmal Unlock SSH oder Restore factory: beide schreiben auf die Headunit. Lass die Batterie am Ladegerät und das ENET-Kabel stecken. Drück im Werkzeug Detect, dann Test. Zeigt Test einen aktiven Fehler 026300 oder energy=03, drück Exit transport mode und tippe EXIT. Die Headunit kann neu starten. Der Entwickler des Werkzeugs hat diesen Knopf noch nicht an einer echten Headunit bestätigt. Hilft er nicht, hör auf und lass \"Delete transport mode\" mit BMW ISTA machen.",
+      "Drück nicht noch einmal Unlock SSH oder Restore factory: beide schreiben auf die Headunit. Lass die Batterie am Ladegerät und das ENET-Kabel stecken. Drück im Werkzeug Detect, dann Test. Zeigt Test einen aktiven Fehler 026300 oder energy=03, drück Exit transport mode und tippe EXIT. Die Headunit startet dabei möglicherweise neu. Der Entwickler des Werkzeugs hat diesen Knopf noch nicht an einer echten Headunit bestätigt. Hilft er nicht, hör auf und lass \"Delete transport mode\" mit BMW ISTA machen.",
     gatewayIpLabel: "Gateway-IP-Adresse (optional)",
     gatewayIpPlaceholder: "Leer lassen für automatische Suche (z. B. 169.254.199.99)",
     launchXayanixBtn: "Xayanix EVO SSH Unlocker starten",
@@ -1125,7 +1125,7 @@ const translations = {
     creditsIntro:
       "Dieses Werkzeug baut auf der Arbeit der Projekte und Community-Beitragenden unten auf. Jedes Paket bleibt unter seiner eigenen Lizenz und wird direkt aus seinem Repository geladen.",
     disclaimerText:
-      "Dies ist ein unabhängiges Open-Source-Werkzeug und steht in keiner Verbindung zu BMW AG, MINI oder Apple Inc. und wird von ihnen weder unterstützt noch gesponsert.",
+      "Dies ist ein unabhängiges Open-Source-Werkzeug und steht in keiner Verbindung zur BMW AG, MINI oder Apple Inc. und wird von ihnen weder unterstützt noch gesponsert.",
   },
 } as const;
 

@@ -69,7 +69,7 @@ test("the NBT guide says not to force TERMINAL_UI wherever it names it", () => {
   const terminal = texts.filter((t) => t.includes("TERMINAL_UI"));
   assert.equal(terminal.length, 6);
   for (const text of terminal) {
-    assert.match(text, /never force|asla zorlama|not have TERMINAL_UI forced|zorla açtırmayın|niemals|nicht erzwingen/);
+    assert.match(text, /never force|asla zorlama|not have TERMINAL_UI forced|zorla açtırmayın|erzwinge es niemals|TERMINAL_UI nicht erzwingen/);
   }
 });
 
@@ -77,4 +77,35 @@ test("Turkish, English and German UI labels use the same keys", () => {
   const [tr, en, de] = LABELS;
   assert.deepEqual([...tr].sort(), [...en].sort());
   assert.deepEqual([...de].sort(), [...en].sort());
+});
+
+test("the German guide keeps its warnings", () => {
+  const all = pairs(GUIDES);
+  // [a part of the English text, what the German text has to say]
+  const warnings = [
+    ["may not work on it", /funktioniert das Paket darauf möglicherweise nicht\./],
+    [
+      "The car's own Wi-Fi settings are put back first",
+      /Zuerst werden die eigenen Wi-Fi-Einstellungen des Autos wiederhergestellt, und die Einstellungen des Pakets werden gelöscht\./,
+    ],
+    ["so do not restart the head unit", /starte die Headunit deshalb nicht neu\./],
+    ["while the files of a valinet package were being sent", /starte die Headunit nicht neu:/],
+    ["The head unit goes on with the installation by itself", /starte die Headunit nicht neu und/],
+    ["Do not restart the head unit again and again", /Starte die Headunit nicht immer wieder neu\./],
+    ["Stop restarting it", /^Hör auf, sie neu zu starten/],
+    ["Do not keep restarting the head unit", /Starte die Headunit nicht immer wieder neu\./],
+    ["never force it", /erzwinge es niemals/],
+    ["Do not have TERMINAL_UI forced on", /Lass TERMINAL_UI nicht erzwingen\./],
+  ];
+  for (const [english, german] of warnings) {
+    const texts = all.filter((text) => text[1].includes(english));
+    assert.ok(texts.length > 0, english);
+    for (const text of texts) assert.match(text[2], german);
+  }
+});
+
+test("the German FSC warning names the backup link as it is on screen", () => {
+  const { warning, links } = GUIDES.nbtevo;
+  assert.ok(links.some(({ label }) => label.includes("FSC backup")));
+  assert.match(warning[2], /Link "FSC backup"/);
 });

@@ -75,7 +75,7 @@ const PROBLEM_CONNECTION_LOST_NBT = {
   answer: [
     "Kontağı kapatmayın ve kabloyu yeniden takın. valinet paketinin dosyaları gönderilirken koptuysa program üniteyi 3 dakikaya kadar bekler ve kaldığı yerden kendisi sürdürür. Program hata gösterirse üniteyi yeniden başlatmayın: 5 dakika bekleyin, \"{probeBtn}\" düğmesine basın ve paketi yeniden kurun. Hata sürerse üniteyi yeniden başlatmadan projenin sayfasında sorun.",
     "Leave the ignition on and plug the cable back in. If it dropped while the files of a valinet package were being sent, the app waits up to 3 minutes for the head unit and goes on by itself. If the app shows an error, do not restart the head unit: wait 5 minutes, press \"{probeBtn}\" and install again. If it still fails, ask on the project's page before you restart.",
-    "Lass die Zündung an und steck das Kabel wieder. Ist sie abgebrochen, während die Dateien eines valinet-Pakets gesendet wurden, wartet die App bis zu 3 Minuten auf die Headunit und macht von selbst weiter. Zeigt die App einen Fehler, starte die Headunit nicht neu: warte 5 Minuten, drück \"{probeBtn}\" und installiere erneut. Klappt es weiter nicht, frag auf der Seite des Projekts, bevor du neu startest.",
+    "Lass die Zündung an und steck das Kabel wieder ein. Ist die Verbindung abgebrochen, während die Dateien eines valinet-Pakets gesendet wurden, wartet die App bis zu 3 Minuten auf die Headunit und macht von selbst weiter. Zeigt die App einen Fehler, starte die Headunit nicht neu: warte 5 Minuten, drück \"{probeBtn}\" und installiere erneut. Klappt es weiter nicht, frag auf der Seite des Projekts, bevor du neu startest.",
   ],
 } as const;
 /** On EntryNav2 the job runs on the head unit by itself, for CarPlay and for Android Auto. */
@@ -84,7 +84,7 @@ const PROBLEM_CONNECTION_LOST_ENTRYNAV2 = {
   answer: [
     "Ünite kurulumu kendi başına sürdürür. Kontağı kapatmayın, üniteyi yeniden başlatmayın, kabloyu yeniden takın: program kendisi yeniden bağlanır. Program vazgeçerse kontağı 5 dakika daha açık tutun, sonra yeniden bağlanıp \"{probeBtn}\" düğmesine basın ve paketi yeniden kurun. Bağlantı dosyalar daha gönderilirken koptuysa da yeniden kurmak doğrudur.",
     "The head unit goes on with the installation by itself. Leave the ignition on, do not restart the head unit, and plug the cable back in: the app reconnects by itself. If the app gives up, keep the ignition on for 5 more minutes, then connect again, press \"{probeBtn}\" and install again. Installing again is also right if the connection dropped while files were still being sent.",
-    "Die Headunit macht die Installation von selbst weiter. Lass die Zündung an, starte die Headunit nicht neu und steck das Kabel wieder: die App verbindet sich von selbst neu. Gibt die App auf, lass die Zündung noch 5 Minuten an, verbinde dich dann erneut, drück \"{probeBtn}\" und installiere erneut. Neu installieren ist auch richtig, wenn die Verbindung abgebrochen ist, während noch Dateien gesendet wurden.",
+    "Die Headunit macht die Installation von selbst weiter. Lass die Zündung an, starte die Headunit nicht neu und steck das Kabel wieder ein: die App verbindet sich von selbst neu. Gibt die App auf, lass die Zündung noch 5 Minuten an, verbinde dich dann erneut, drück \"{probeBtn}\" und installiere erneut. Neu installieren ist auch richtig, wenn die Verbindung abgebrochen ist, während noch Dateien gesendet wurden.",
   ],
 } as const;
 
@@ -336,7 +336,7 @@ export const GUIDES: Record<UnitFamily, UnitGuide> = {
           [
             "Telefonu arabanın USB girişine takın ve BACK düğmesini basılı tutun. CarPlay / Android Auto ekranı açılır.",
             "Plug the phone into the car's USB port and hold the BACK button. The CarPlay / Android Auto screen opens.",
-            "Steck das Telefon in den USB-Anschluss des Autos und halte die BACK-Taste. Der CarPlay- / Android-Auto-Bildschirm öffnet sich.",
+            "Steck das Telefon in den USB-Anschluss des Autos und halte die BACK-Taste gedrückt. Der CarPlay- / Android-Auto-Bildschirm öffnet sich.",
           ],
           [
             "valinet paketinde telefonu bir kez seçin: OPTION > Settings > Connections.",
@@ -346,7 +346,7 @@ export const GUIDES: Record<UnitFamily, UnitGuide> = {
           [
             "İlk bağlantı 3 dakika sürebilir. iPhone sorarsa \"Güven\"e dokunup şifrenizi girin.",
             "The first connection can take 3 minutes. If the iPhone asks, tap \"Trust\" and enter your code.",
-            "Die erste Verbindung kann 3 Minuten dauern. Fragt das iPhone, tippe auf \"Trust\" und gib deinen Code ein.",
+            "Die erste Verbindung kann 3 Minuten dauern. Fragt das iPhone, tippe auf \"Vertrauen\" und gib deinen Code ein.",
           ],
         ],
       },
@@ -372,7 +372,7 @@ export const GUIDES: Record<UnitFamily, UnitGuide> = {
         answer: [
           "BACK düğmesini basılı tutun, OPTION > Settings > Sound > Playback method ayarını F3'ten Legacy (F6) seçeneğine alıp üniteyi yeniden başlatın. Bu bazı araç sahiplerinde işe yaradı. Bazı eski yazılımlarda yaramıyor, 2012 yazılımlı NBT'lerde müzik henüz çalışmıyor.",
           "Hold BACK, change OPTION > Settings > Sound > Playback method from F3 to Legacy (F6) and restart the head unit. This helped some owners. It does not help on some older software, and on an NBT with 2012 software music does not work yet.",
-          "Halte BACK, stell OPTION > Settings > Sound > Playback method von F3 auf Legacy (F6) und starte die Headunit neu. Das hat manchen Besitzern geholfen. Bei mancher älteren Software hilft es nicht, und auf einem NBT mit Software von 2012 läuft Musik noch nicht.",
+          "Halte BACK gedrückt, stell OPTION > Settings > Sound > Playback method von F3 auf Legacy (F6) und starte die Headunit neu. Das hat manchen Besitzern geholfen. Bei mancher älteren Software hilft es nicht, und auf einem NBT mit Software von 2012 läuft Musik noch nicht.",
         ],
       },
       {
@@ -396,7 +396,7 @@ export const GUIDES: Record<UnitFamily, UnitGuide> = {
         answer: [
           "Yeni valinet sürümleri yalnızca seçtiğiniz telefonları kullanır. Telefonu takın, BACK düğmesini basılı tutun, OPTION > Settings > Connections altında Wired veya Wireless bölümünde telefonu bir kez işaretleyin.",
           "Newer valinet releases only use phones you have ticked. Plug the phone in, hold BACK, and tick it once under OPTION > Settings > Connections, in Wired or Wireless.",
-          "Neuere valinet-Versionen nutzen nur Telefone, die du angehakt hast. Steck das Telefon an, halte BACK und hak es einmal unter OPTION > Settings > Connections an, bei Wired oder Wireless.",
+          "Neuere valinet-Versionen nutzen nur Telefone, die du angehakt hast. Steck das Telefon an, halte BACK gedrückt und hak es einmal unter OPTION > Settings > Connections an, bei Wired oder Wireless.",
         ],
       },
       {
@@ -404,7 +404,7 @@ export const GUIDES: Record<UnitFamily, UnitGuide> = {
         answer: [
           "Çoğu zaman kablodandır. iPhone'u güncelleyin. Orijinal veya başka bir veri kablosu deneyin: olabildiğince kısa, araya hub veya uzatma koymadan. Sürerse OPTION > Settings > Connections > Wired altında \"Limit supplied power for connected device\" seçeneğini işaretleyip telefonu yeniden takın. Bunlar araç sahiplerinin işine yarayanlardır.",
           "It is mostly the cable. Update the iPhone. Try the original or another data cable: as short as possible, with no hub or extension. If it goes on, tick \"Limit supplied power for connected device\" under OPTION > Settings > Connections > Wired and plug the phone in again. These are the things that helped owners.",
-          "Meist liegt es am Kabel. Aktualisiere das iPhone. Probier das Original- oder ein anderes Datenkabel: so kurz wie möglich, ohne Hub oder Verlängerung. Geht es weiter, hak \"Limit supplied power for connected device\" unter OPTION > Settings > Connections > Wired an und steck das Telefon erneut. Das sind die Dinge, die Besitzern geholfen haben.",
+          "Meist liegt es am Kabel. Aktualisiere das iPhone. Probier das Original- oder ein anderes Datenkabel: so kurz wie möglich, ohne Hub oder Verlängerung. Geht es weiter, hak \"Limit supplied power for connected device\" unter OPTION > Settings > Connections > Wired an und steck das Telefon erneut an. Das sind die Dinge, die Besitzern geholfen haben.",
         ],
       },
       {
@@ -463,7 +463,7 @@ export const GUIDES: Record<UnitFamily, UnitGuide> = {
     warning: [
       "Önce FSC kodlarınızı yedekleyin. Bazı NBT EVO ünitelerinde kurulumdan sonra CarPlay ve navigasyon etkinleştirme kodları kayboldu. Bu uygulama yedek almaz. Yedeği E-Sys ile Expert Mode > FSC-Extended bölümünden alın ve güvenli bir yerde saklayın. Bu kodlar arabanıza aittir, kimseyle paylaşmayın. E-Sys'te StoreFSC ve StoreFSCCert'i kullanmayın, bunlar üniteye yazar. Adımlar rehberdeki \"FSC yedeği\" bağlantısındadır.",
       "Back up your FSC codes first. Some NBT EVO units lost their CarPlay and navigation activation codes after an installation. This app does not back them up. Use E-Sys, Expert Mode > FSC-Extended, and keep the backup somewhere safe. These codes belong to your car: never share them. Do not use StoreFSC or StoreFSCCert in E-Sys: they write to the head unit. The steps are behind the \"FSC backup\" link in the guide.",
-      "Sichere zuerst deine FSC-Codes. Bei manchen NBT-EVO-Headunits sind nach einer Installation die Freischaltcodes für CarPlay und Navigation verschwunden. Diese App sichert sie nicht. Nimm E-Sys, Expert Mode > FSC-Extended, und bewahre die Sicherung sicher auf. Diese Codes gehören zu deinem Auto: teile sie nie. Nutze in E-Sys nicht StoreFSC oder StoreFSCCert: die schreiben auf die Headunit. Die Schritte stehen hinter dem Link \"FSC-Sicherung\" in der Anleitung.",
+      "Sichere zuerst deine FSC-Codes. Bei manchen NBT-EVO-Headunits sind nach einer Installation die Freischaltcodes für CarPlay und Navigation verschwunden. Diese App sichert sie nicht. Nimm E-Sys, Expert Mode > FSC-Extended, und bewahre die Sicherung sicher auf. Diese Codes gehören zu deinem Auto: teile sie nie. Nutze in E-Sys nicht StoreFSC oder StoreFSCCert: die schreiben auf die Headunit. Die Schritte stehen hinter dem Link \"FSC backup\" in der Anleitung.",
     ],
     need: [
       NEED_ENET,
@@ -623,7 +623,7 @@ export const GUIDES: Record<UnitFamily, UnitGuide> = {
     warning: [
       "Bu paket yeni ve az sayıda arabada denendi. Arabanız geri vitesteyken CarPlay veya Android Auto başlarsa telefonun görüntüsü geri görüş kamerasını örtebilir. Kameraya güvenmeyin, önce park hâlinde deneyin.",
       "This package is new and was tried in few cars. If CarPlay or Android Auto starts while the car is in reverse, the phone's picture can cover the reversing camera. Do not rely on the camera, and try it while parked first.",
-      "Dieses Paket ist neu und wurde in wenigen Autos erprobt. Startet CarPlay oder Android Auto, während das Auto rückwärts fährt, kann das Bild des Telefons die Rückfahrkamera verdecken. Verlass dich nicht auf die Kamera und probier es zuerst im Stand.",
+      "Dieses Paket ist neu und wurde in wenigen Autos erprobt. Startet CarPlay oder Android Auto, während der Rückwärtsgang eingelegt ist, kann das Bild des Telefons die Rückfahrkamera verdecken. Verlass dich nicht auf die Kamera und probier es zuerst im Stand.",
     ],
     need: [
       NEED_ENET,
@@ -669,7 +669,7 @@ export const GUIDES: Record<UnitFamily, UnitGuide> = {
           [
             "Program yazılımınızın projenin listesinde olmadığını söylerse paket orada çalışmayabilir. Yalnızca bunu kabul ediyorsanız kurun.",
             "If the app says that the project has not listed your software yet, the package may not work on it. Install only if you accept that.",
-            "Sagt die App, dass das Projekt deine Software noch nicht gelistet hat, kann das Paket darauf nicht laufen. Installiere nur, wenn du das akzeptierst.",
+            "Sagt die App, dass das Projekt deine Software noch nicht gelistet hat, funktioniert das Paket darauf möglicherweise nicht. Installiere nur, wenn du das akzeptierst.",
           ],
           INSTALL,
           [
@@ -710,7 +710,7 @@ export const GUIDES: Record<UnitFamily, UnitGuide> = {
           [
             "Kaldırmak için bağlanın, \"{probeBtn}\", sonra \"{uninstallBtn}\" düğmesine basın. Arabanın kendi Wi-Fi ayarları önce geri konur, paketin ayarları silinir. Menüler yeniden başlatınca kaybolur.",
             "To remove it, connect, press \"{probeBtn}\", then \"{uninstallBtn}\". The car's own Wi-Fi settings are put back first, and the settings of the package are deleted. The menu entries go with the next restart.",
-            "Zum Entfernen verbinde dich, drück \"{probeBtn}\", dann \"{uninstallBtn}\". Zuerst werden die eigenen Wi-Fi-Einstellungen des Autos zurückgesetzt, die Einstellungen des Pakets werden gelöscht. Die Menüeinträge verschwinden mit dem nächsten Neustart.",
+            "Zum Entfernen verbinde dich, drück \"{probeBtn}\", dann \"{uninstallBtn}\". Zuerst werden die eigenen Wi-Fi-Einstellungen des Autos wiederhergestellt, und die Einstellungen des Pakets werden gelöscht. Die Menüeinträge verschwinden mit dem nächsten Neustart.",
           ],
         ],
       },
@@ -867,7 +867,7 @@ export const GUIDES: Record<UnitFamily, UnitGuide> = {
         answer: [
           "Başka bir veri kablosu deneyin, telefonun kilidini açık tutun ve \"Güven\" sorusunu 1-2 dakika bekleyin.",
           "Try another data cable, keep the phone unlocked and give the \"Trust\" question a minute or two.",
-          "Probier ein anderes Datenkabel, lass das Telefon entsperrt und gib der \"Trust\"-Frage ein, zwei Minuten.",
+          "Probier ein anderes Datenkabel, lass das Telefon entsperrt und gib der \"Vertrauen\"-Frage ein, zwei Minuten.",
         ],
       },
     ],

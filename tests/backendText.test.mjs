@@ -218,3 +218,63 @@ test("a changed host key is recognised in the message of the Rust side", () => {
     assert.ok(!isHostKeyMismatchError(other), other);
   }
 });
+
+test("German keeps the placeholders and numbers of Turkish", () => {
+  const found = (text, pattern) => (text.match(pattern) ?? []).sort();
+  for (const [i, [pattern, turkish]] of TURKISH.entries()) {
+    const german = GERMAN[i][1];
+    // A placeholder may stand twice in one language only, so the sets are compared.
+    assert.deepEqual([...new Set(found(german, /\$\d/g))], [...new Set(found(turkish, /\$\d/g))], String(pattern));
+    const numbers = (text) => found(text.replace(/\$\d/g, ""), /\d+(?:\.\d+)*/g);
+    assert.deepEqual(numbers(german), numbers(turkish), String(pattern));
+  }
+});
+
+// [English text of src-tauri/src, what the German text has to say]
+const GERMAN_WARNINGS = [
+  [
+    "NBT-Evo SSH Unlocker started. In its window press Detect, then Test. Go on only if Test finds the head unit in its normal state. The 007.xxx software is no guarantee: some owners had a black screen. If that happens, do not unlock or revert again: press Test, then Exit transport mode.",
+    /drück auf keinen Fall noch einmal Unlock SSH oder Restore factory: drück zuerst Test, dann Exit transport mode\./,
+  ],
+  [
+    "The project has not listed this head unit software yet: x. The package may not work on it. Install it only if you accept that.",
+    /Das Paket funktioniert darauf möglicherweise nicht\./,
+  ],
+  [
+    "Not removed: the car's own hotspot settings could not be put back. Hold the power button of the head unit for about 30 seconds to restart it, wait 2 minutes and remove the package again.",
+    /ließen sich nicht wiederherstellen\. Halt die Power-Taste der Headunit etwa 30 Sekunden gedrückt, um sie neu zu starten, warte 2 Minuten/,
+  ],
+  [
+    "Not removed: the car's own hotspot settings are not back, and the part of the package that does this is missing. Install the package again, then remove it.",
+    /sind nicht wiederhergestellt, und der Teil des Pakets, der das erledigt, fehlt/,
+  ],
+  [
+    "The operation failed and the previous state could not be restored completely. Do not restart the head unit; try again. (exit 1)",
+    /Starte die Headunit nicht neu, versuch es erneut\./,
+  ],
+  [
+    "This app lost contact with the head unit while changing it (The installation is not complete (exit 1). Do not restart the head unit. Install again.). The last step may still be running there: keep the ignition on for 5 minutes, then check the unit and try again.",
+    /Starte die Headunit nicht neu\..*lass die Zündung 5 Minuten an/,
+  ],
+  [
+    "The installation is not complete (exit 1). Do not restart the head unit. Install again.",
+    /Starte die Headunit nicht neu, installiere das Paket erneut\./,
+  ],
+  [
+    "The head unit did not rename /a as expected (exit 1). Do not restart it. Check the head unit and try again.",
+    /Starte die Headunit nicht neu\./,
+  ],
+  [
+    "Not restarted: a software update of the car is running. Let it finish, and do not switch the head unit off meanwhile.",
+    /schalte die Headunit in der Zeit nicht aus\./,
+  ],
+];
+
+test("German warnings say what the head unit messages say", () => {
+  setLang("de");
+  try {
+    for (const [english, german] of GERMAN_WARNINGS) assert.match(backendText(english), german);
+  } finally {
+    setLang("tr");
+  }
+});

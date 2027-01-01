@@ -62,7 +62,7 @@ Zum ersten Mal? Öffne in der App die Seite **So installierst du**. Dort steht, 
 **Du brauchst:** ein ENET-Kabel und SSH-Zugang zur Headunit, oder einen FAT32-USB-Stick für Pakete mit USB.
 
 1. Öffne zu Hause, solange du Internet hast, die Seite deiner Headunit und wähle **Vorab herunterladen**. Im Auto gibt es kein Internet.
-2. Steck im Auto das Kabel und wähle **Headunit automatisch finden**.
+2. Steck im Auto das Kabel ein und wähle **Headunit automatisch finden**.
 3. Wähle **Headunit prüfen**. Das liest nur. Passt die Headunit nicht, sperrt die App die Installation.
 4. Wähle **Paket installieren** und starte die Headunit neu, wenn du bereit bist. **Paket entfernen** liegt auf derselben Seite.
 
@@ -132,7 +132,7 @@ Jeder Text auf dem Bildschirm steht in [`src/i18n.ts`](src/i18n.ts). Meldungen d
 
 ## Unterstützung
 
-Die App ist kostenlos und Open Source, und keine Funktion liegt hinter einer Bezahlung. Wenn du die Entwicklung unterstützen möchtest:
+Die App ist kostenlos und Open Source, und keine Funktion ist kostenpflichtig. Wenn du die Entwicklung unterstützen möchtest:
 
 - **GitHub Sponsors:** https://github.com/sponsors/koraykarcan
 - **Ko-fi:** https://ko-fi.com/koraykarcan
@@ -141,4 +141,4 @@ Die App ist kostenlos und Open Source, und keine Funktion liegt hinter einer Bez
 
 **GNU General Public License v3.0**, siehe [LICENSE](LICENSE) und [NOTICE.md](NOTICE.md). Headunit-Pakete gehören nicht zu diesem Repository. Sie werden von ihren eigenen GitHub-Releases geladen und behalten ihre eigenen Lizenzen.
 
-Dieses Projekt steht in keiner Verbindung zu BMW AG, MINI oder Apple Inc.
+Dieses Projekt steht in keiner Verbindung zur BMW AG, MINI oder Apple Inc.
