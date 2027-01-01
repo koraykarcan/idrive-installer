@@ -1162,7 +1162,7 @@ pub(super) mod tests {
         pub fn run_with(&self, command: &str, input: &[u8]) -> Vec<Step> {
             let root = self.0.to_str().unwrap();
             static PATHS: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-            let paths = PATHS.get_or_init(|| regex::Regex::new(r#"(^|['" ])/(var|fs|dev/shmem|net|opt|tmp)/"#).unwrap());
+            let paths = PATHS.get_or_init(|| regex::Regex::new(r#"(^|['" ])/(var|fs|dev/shmem|net|opt|proc|tmp)/"#).unwrap());
             let command = paths.replace_all(command, format!("${{1}}{root}/${{2}}/"));
             let command = format!("pidin() {{ cat {root}/pidin; }}; sloginfo() {{ cat {root}/sloginfo; }}; {command}");
             let mut steps = crate::core::ssh::fake::run_here_with(&command, input);
@@ -1235,6 +1235,13 @@ pub(super) mod tests {
             ],
             "{report:#?}"
         );
+
+        // The lock is looked up in the folder of the unit, never among the processes of this computer.
+        std::fs::create_dir_all(unit.0.join("proc/4711")).unwrap();
+        let report = read(&unit).unwrap();
+        assert!(!problems(&report.items).contains(&"The CarPlay / Android Auto service is not running."), "{report:#?}");
+        let unclear = "Could not check whether the CarPlay / Android Auto service is running.";
+        assert!(report.items.iter().any(|i| i.text == unclear), "{report:#?}");
 
         std::fs::remove_dir_all(unit.0.join("var/opt/hmi")).unwrap();
         assert_eq!(read(&unit).unwrap_err(), NO_HMI_DATA);
