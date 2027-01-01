@@ -145,6 +145,70 @@ const cases = [
   ["The head unit did not rename /var/opt/sys/srm.cfg (exit 1: Read-only file system). Nothing was changed.", "Ünite /var/opt/sys/srm.cfg dosyasının adını değiştirmedi (exit 1: Read-only file system)."],
   ["Refused saving logs through symlink: /x/a.log", "Kaydedilmedi: seçilen dosya başka bir yere giden bir kısayol (/x/a.log)."],
   ["Failed to save logs to C:\\x\\a.log: Access is denied. (os error 5)", "Kayıtlar kaydedilemedi (C:\\x\\a.log): Access is denied."],
+  [
+    "Not restarted: the iDriveDeck installer that this app opened is still open and may be writing to the head unit. Let it finish and press Quit on its page, then try again. If you closed its page, show it again on the Extra Apps page.",
+    "Yeniden başlatılmadı: bu uygulamanın açtığı iDriveDeck kurulum programı hâlâ açık",
+  ],
+  [
+    "Not started: the iDriveDeck installer that this app opened is still open and may be writing to the head unit. Let it finish and press Quit on its page, then try again. If you closed its page, show it again on the Extra Apps page.",
+    "Başlatılmadı: bu uygulamanın açtığı iDriveDeck kurulum programı hâlâ açık",
+  ],
+  [
+    "GitHub answered HTTP 403 Forbidden to the search for iDriveDeck.",
+    "GitHub, iDriveDeck aramasına yanıt vermedi (HTTP 403 Forbidden).",
+  ],
+  [
+    "GitHub has no iDriveDeck installer for this computer. Nothing was downloaded.",
+    "GitHub'da bu bilgisayar için bir iDriveDeck kurulum programı yok.",
+  ],
+  [
+    "GitHub gave an unexpected address for a.zip: https://example.com/a.zip. Nothing was downloaded.",
+    "GitHub, a.zip için beklenmeyen bir adres verdi: https://example.com/a.zip.",
+  ],
+  [
+    "GitHub gives no SHA-256 for a.zip, so the file cannot be checked. Nothing was downloaded.",
+    "GitHub, a.zip için SHA-256 değeri vermiyor, bu yüzden dosya denetlenemez.",
+  ],
+  [
+    "The iDriveDeck file does not contain x64/ID6AppsInstaller.exe. Nothing was opened.",
+    "iDriveDeck dosyasının içinde x64/ID6AppsInstaller.exe yok.",
+  ],
+  [
+    "Cannot replace the iDriveDeck installer (Access is denied. (os error 5)). It may still be open: press Quit on its page, then try again.",
+    "iDriveDeck kurulum programı yenilenemedi (Access is denied. (os error 5)).",
+  ],
+  [
+    "Failed to launch the iDriveDeck installer: Permission denied (os error 13)",
+    "iDriveDeck kurulum programı açılamadı: Permission denied (os error 13)",
+  ],
+  [
+    "The iDriveDeck installer closed right after its start. Nothing was changed on the head unit. Your system or a virus scanner may have stopped it.",
+    "iDriveDeck kurulum programı açılır açılmaz kapandı.",
+  ],
+  [
+    "The iDriveDeck installer is still open, but its page cannot be shown again (no address). If it is not working on the head unit, end ID6AppsInstaller in Activity Monitor or Task Manager.",
+    "iDriveDeck kurulum programı hâlâ açık, ama sayfası yeniden gösterilemiyor (no address).",
+  ],
+  [
+    "The iDriveDeck installer is still open. Its page was shown again in your browser.",
+    "iDriveDeck kurulum programı hâlâ açık. Sayfası tarayıcınızda yeniden gösterildi.",
+  ],
+  [
+    "The iDriveDeck installer 0.8.1 is open. Its page is in your browser. Press Quit there when you are done: until then this app does not install, remove, check or restart.",
+    "iDriveDeck kurulum programı 0.8.1 açık.",
+  ],
+  [
+    "SHA-256 mismatch for https://github.com/a/b.zip: expected aa11, got bb22. Download refused.",
+    "İndirilen dosya kullanılmadı: SHA-256 değeri yayımlananla aynı değil (https://github.com/a/b.zip, beklenen aa11, gelen bb22).",
+  ],
+  [
+    "Download failed for https://github.com/a/b.zip: connection closed",
+    "Dosya indirilemedi (https://github.com/a/b.zip): connection closed",
+  ],
+  [
+    "HTTP 404 Not Found while downloading https://github.com/a/b.zip",
+    "Dosya indirilemedi: https://github.com/a/b.zip (HTTP 404 Not Found).",
+  ],
 ];
 
 test("restart and SSH messages are shown in Turkish", () => {

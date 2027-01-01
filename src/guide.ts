@@ -78,6 +78,15 @@ const PROBLEM_CONNECTION_LOST_NBT = {
     "Lass die Zündung an und steck das Kabel wieder ein. Ist die Verbindung abgebrochen, während die Dateien eines valinet-Pakets gesendet wurden, wartet die App bis zu 3 Minuten auf die Headunit und macht von selbst weiter. Zeigt die App einen Fehler, starte die Headunit nicht neu: warte 5 Minuten, drück \"{probeBtn}\" und installiere erneut. Klappt es weiter nicht, frag auf der Seite des Projekts, bevor du neu startest.",
   ],
 } as const;
+/** iDriveDeck comes from others. This app opens its installer and can remove nothing of it. */
+const PROBLEM_IDRIVEDECK = {
+  problem: ["iDriveDeck menüleri kaldırdıktan sonra da duruyor", "The iDriveDeck menus stay after a removal", "Die Menüs von iDriveDeck bleiben nach dem Entfernen"],
+  answer: [
+    "Bu uygulama yalnızca kendi kurduğu paketleri kaldırır. iDriveDeck'i kendi kurulum programıyla kaldırın. Onu \"{navExtraApps}\" sayfasından açabilirsiniz.",
+    "This app removes only the packages that it installs. Remove iDriveDeck with its own installer. You can open that on the \"{navExtraApps}\" page.",
+    "Diese App entfernt nur die Pakete, die sie installiert. Entferne iDriveDeck mit seinem eigenen Installationsprogramm. Du kannst es auf der Seite \"{navExtraApps}\" öffnen.",
+  ],
+} as const;
 /** On EntryNav2 the job runs on the head unit by itself, for CarPlay and for Android Auto. */
 const PROBLEM_CONNECTION_LOST_ENTRYNAV2 = {
   problem: PROBLEM_CONNECTION_LOST.problem,
@@ -222,6 +231,7 @@ export const GUIDES: Record<UnitFamily, UnitGuide> = {
         ],
       },
       PROBLEM_CONNECTION_LOST_ENTRYNAV2,
+      PROBLEM_IDRIVEDECK,
       {
         problem: ["Medya menüsünde görünmüyor", "It does not appear in the Media menu", "Es erscheint nicht im Medien-Menü"],
         answer: [
@@ -608,6 +618,7 @@ export const GUIDES: Record<UnitFamily, UnitGuide> = {
         ],
       },
       PROBLEM_CONNECTION_LOST,
+      PROBLEM_IDRIVEDECK,
     ],
     links: [
       { label: "FSC yedeği / FSC backup", url: "https://github.com/st1ng/nbtevo-carplay-advanced/issues/122" },

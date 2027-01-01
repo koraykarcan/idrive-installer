@@ -24,6 +24,7 @@ const translations = {
     navNbtevoId4: "NBT EVO iDrive 4",
     navCic: "CIC HIGH",
     navSshOpen: "SSH Aç",
+    navExtraApps: "Ek Uygulamalar",
     navLogs: "Kayıtlar",
     navAbout: "Hakkında",
 
@@ -306,6 +307,53 @@ const translations = {
       "Kayıtlarda şasi numarası (VIN), MAC adresleri ve telefon adları bulunabilir. Paylaşmadan önce kontrol edin.",
 
     // SSH Open View
+    extraTitle: "Ek Uygulamalar (Başkalarının Yaptığı)",
+    extraDesc:
+      "Bu programlar bu uygulamaya ait değildir, onları başkaları yapar. Uygulama yalnızca resmi kurulum programını indirir, denetler ve açar.",
+    deckWhat:
+      "My Vehicle menüsüne başka menüler ekler: göstergeler, hızlanma ölçümü, motor arıza kodları, motor yazılımı ayarları ve renkler. CarPlay veya Android Auto kurmaz.",
+    deckUnits:
+      "Yalnızca iDrive 6'lı NBT EVO ve EntryNav2 için. iDrive 4, NBT ve CIC için değil. Proje iDrive 5'ten söz etmiyor.",
+    deckWarnTitle: "Önce bunları okuyun",
+    deckWarnOthers:
+      "Programı başkaları yapar ve kaynağı açık lisanslı değildir: resmi sürümü yalnızca kişisel olarak kullanabilirsiniz. Sorularınızı ve hataları o projeye iletin.",
+    deckWarnUnit:
+      "Ünitenizin yazılımını değiştirir. 0.8.0 sürümü bazı NBT EVO'ları sürekli yeniden başlattı ve geri çekildi. Yapan kişi, 0.8.1 sürümü çıktığında değişikliklerinin araçta henüz denenmediğini yazdı.",
+    deckWarnDriving:
+      "Motor ayarları, çekiş ayarı ve ışık işlevleri aracın davranışını değiştirir. Bunları yalnızca araç park halindeyken ve kendi sorumluluğunuzda kullanın.",
+    deckWarnCarPlay:
+      "Bu uygulamayla CarPlay veya Android Auto kurduysanız CarPlayDeck'i işaretlemeyin. NBT EVO'da CarPlay Advanced ile aynı dosyaları kullanır: biri diğerinin yerine geçer, birini kaldırmak diğerini de kaldırır. Orada \"Select all\" düğmesi onu da işaretler.",
+    deckWarnTogether:
+      "İki programı aynı anda kullanmayın. Kurulum programı açıkken bu uygulama kurmaz, kaldırmaz, kontrol etmez ve yeniden başlatmaz. Yalnızca kendi açtığını bilir: elle açtığınız veya bu uygulama kapanmadan önce açılmış olan bir programı göremez.",
+    deckWarnRemove:
+      "Bu uygulamadaki kaldırma iDriveDeck'i kaldırmaz. Bunun için iDriveDeck'in kendi kurulum programını kullanın.",
+    deckStepsTitle: "Nasıl yapılır",
+    deckStep1:
+      "Arabayı P konumuna alın, kontağı açın ve ENET kablosunu takın. NBT EVO'da önce SSH açık olmalı (SSH Aç sayfası). EntryNav2'de ünitenin SSH parolası gerekir.",
+    deckStep2:
+      "Aşağıdaki düğmeye basın. Program her açılışta internete bakar. Arabada internet yoksa onu evde açın ve açık bırakın.",
+    deckStep3:
+      "Kurulum programının sayfası tarayıcınızda açılır ve İngilizcedir. Windows'ta boş bir siyah pencere de açılabilir, onu kapatmayın.",
+    deckStep4:
+      "O sayfada önce \"Check compatibility\" ile denetleyin, sonra istediğiniz menüleri seçin.",
+    deckStep5:
+      "Bitince o sayfada \"Quit\" düğmesine basın. Sekmeyi kapatmak programı kapatmaz. Sekmeyi yanlışlıkla kapattıysanız aşağıdaki düğmeye yeniden basın.",
+    deckConfirm:
+      "Okudum. Bu programın başkalarına ait olduğunu, üniteyi değiştirdiğini ve riskin bana ait olduğunu biliyorum.",
+    deckOpenBtn: "İndir, denetle ve aç",
+    deckOpening: "İndiriliyor ve denetleniyor...",
+    deckChecked:
+      "Dosya yalnızca projenin GitHub sayfasından gelir. SHA-256 değeri GitHub'dakiyle aynı değilse veya GitHub bir değer vermezse açılmaz.",
+    deckLinux:
+      "iDriveDeck'in Linux için kurulum programı yok. Bu sayfa yalnızca projenin sayfasını açabilir. Kurulum için macOS veya Windows bilgisayar gerekir.",
+    deckProjectBtn: "Projenin sayfası",
+    deckReleasesBtn: "Sürümler sayfasını aç",
+    deckRecoveryBtn: "0.8.0 için kurtarma aracı",
+    deckRecoveryHint:
+      "Üniteniz 0.8.0 sürümünden sonra sürekli yeniden başlıyorsa önce projenin kurtarma aracını kullanın. 0.7.22 sürümünün sayfasındadır: iDriveDeck-Recovery.",
+    deckCardDesc:
+      "Göstergeler, arıza kodları ve başka menüler ekleyen ayrı bir program. Bu uygulamaya ait değildir.",
+    deckCardBtn: "Ek Uygulamalar sayfasını aç",
     sshOpenTitle: "SSH Erişimi Aç",
     sshOpenDesc: "NBT ve NBT EVO araç ünitelerinde SSH erişimini etkinleştirme araçları.",
     sshNbtCardTitle: "NBT (iDrive 4) — USB ile SSH Açma",
@@ -399,6 +447,7 @@ const translations = {
     navNbtevoId4: "NBT EVO iDrive 4",
     navCic: "CIC HIGH",
     navSshOpen: "Open SSH",
+    navExtraApps: "Extra Apps",
     navLogs: "Logs",
     navAbout: "About",
 
@@ -678,6 +727,52 @@ const translations = {
       "The logs can contain the VIN, MAC addresses and phone names. Check them before sharing.",
 
     // SSH Open View
+    extraTitle: "Extra Apps (Made by Others)",
+    extraDesc:
+      "These programs do not belong to this app. Other people make them. This app only downloads the official installer, checks it and opens it.",
+    deckWhat:
+      "Adds more menus under My Vehicle: gauges, acceleration timing, engine fault codes, engine tune settings and colors. It does not install CarPlay or Android Auto.",
+    deckUnits:
+      "Only for NBT EVO with iDrive 6 and for EntryNav2. Not for iDrive 4, NBT or CIC. The project does not mention iDrive 5.",
+    deckWarnTitle: "Read this first",
+    deckWarnOthers:
+      "Other people make it, and it is not open source: you may only use the official version for yourself. Take questions and bugs to that project.",
+    deckWarnUnit:
+      "It changes the software of your head unit. Version 0.8.0 made some NBT EVO units restart again and again and was withdrawn. When version 0.8.1 came out, the author wrote that its changes had not been tested in a car yet.",
+    deckWarnDriving:
+      "Engine tune, drive mode and light functions change how the car behaves. Use them only when the car is parked, and at your own risk.",
+    deckWarnCarPlay:
+      "If you installed CarPlay or Android Auto with this app, leave CarPlayDeck unticked. On NBT EVO it uses the same files as CarPlay Advanced: one replaces the other, and removing one also removes the other. \"Select all\" there ticks it too.",
+    deckWarnTogether:
+      "Do not use both programs at the same time. While the installer is open, this app does not install, remove, check or restart. It only knows the one it opened itself: it cannot see one that you started by hand, or one that was open before this app was closed.",
+    deckWarnRemove:
+      "Removing a package in this app does not remove iDriveDeck. Use iDriveDeck's own installer for that.",
+    deckStepsTitle: "How to do it",
+    deckStep1:
+      "Put the car in P, switch the ignition on and plug in the ENET cable. On NBT EVO, SSH must be open first (Open SSH page). On EntryNav2 you need the SSH password of the head unit.",
+    deckStep2:
+      "Press the button below. It needs internet every time. If you have none in the car, open the installer at home and leave it open.",
+    deckStep3:
+      "The page of the installer opens in your browser. It is in English. On Windows an empty black window can open too: do not close it.",
+    deckStep4: "On that page, use \"Check compatibility\" first. Then choose the menus you want.",
+    deckStep5:
+      "When you are done, press \"Quit\" on that page. Closing the tab does not close the program. If you closed the tab by mistake, press the button below again.",
+    deckConfirm:
+      "I have read this. I know that other people make this program, that it changes the head unit, and that the risk is mine.",
+    deckOpenBtn: "Download, check and open",
+    deckOpening: "Downloading and checking...",
+    deckChecked:
+      "The file comes only from the project's GitHub page. It is not opened if its SHA-256 differs from the one on GitHub, or if GitHub gives none.",
+    deckLinux:
+      "iDriveDeck has no installer for Linux. Here you can only open the project's page. You need a macOS or Windows computer to install it.",
+    deckProjectBtn: "Project page",
+    deckReleasesBtn: "Open the release page",
+    deckRecoveryBtn: "Recovery tool for 0.8.0",
+    deckRecoveryHint:
+      "If your head unit restarts again and again since version 0.8.0, use the project's recovery tool first. It is on the page of version 0.7.22: iDriveDeck-Recovery.",
+    deckCardDesc:
+      "A separate program that adds gauges, fault codes and other menus. It does not belong to this app.",
+    deckCardBtn: "Open the Extra Apps page",
     sshOpenTitle: "Open SSH Access",
     sshOpenDesc: "Tools to enable SSH access on NBT and NBT EVO head units.",
     sshNbtCardTitle: "NBT (iDrive 4) — Enable SSH via USB",
@@ -771,6 +866,7 @@ const translations = {
     navNbtevoId4: "NBT EVO iDrive 4",
     navCic: "CIC HIGH",
     navSshOpen: "SSH öffnen",
+    navExtraApps: "Zusatz-Apps",
     navLogs: "Protokolle",
     navAbout: "Über",
 
@@ -1052,6 +1148,53 @@ const translations = {
       "Die Protokolle können die VIN, MAC-Adressen und Telefonnamen enthalten. Prüf sie, bevor du sie teilst.",
 
     // SSH Open View
+    extraTitle: "Zusatz-Apps (von anderen)",
+    extraDesc:
+      "Diese Programme gehören nicht zu dieser App. Andere machen sie. Diese App lädt nur das offizielle Installationsprogramm herunter, prüft es und öffnet es.",
+    deckWhat:
+      "Fügt unter My Vehicle weitere Menüs hinzu: Anzeigen, Beschleunigungsmessung, Motor-Fehlercodes, Tuning-Einstellungen und Farben. Es installiert weder CarPlay noch Android Auto.",
+    deckUnits:
+      "Nur für NBT EVO mit iDrive 6 und für EntryNav2. Nicht für iDrive 4, NBT oder CIC. iDrive 5 nennt das Projekt nicht.",
+    deckWarnTitle: "Lies das zuerst",
+    deckWarnOthers:
+      "Andere machen das Programm, und es ist nicht Open Source: du darfst die offizielle Version nur privat nutzen. Fragen und Fehler gehören zu jenem Projekt.",
+    deckWarnUnit:
+      "Es ändert die Software deiner Headunit. Version 0.8.0 ließ manche NBT EVO immer wieder neu starten und wurde zurückgezogen. Als Version 0.8.1 erschien, schrieb der Autor, dass ihre Änderungen noch nicht im Auto getestet waren.",
+    deckWarnDriving:
+      "Tuning, Antriebsmodus und Lichtfunktionen ändern, wie sich das Auto verhält. Nutze sie nur, wenn das Auto geparkt ist, und auf eigenes Risiko.",
+    deckWarnCarPlay:
+      "Hast du CarPlay oder Android Auto mit dieser App installiert, hake CarPlayDeck nicht an. Auf NBT EVO nutzt es dieselben Dateien wie CarPlay Advanced: eines ersetzt das andere, und wer eines entfernt, entfernt auch das andere. \"Select all\" hakt es dort mit an.",
+    deckWarnTogether:
+      "Nutze nicht beide Programme gleichzeitig. Solange das Installationsprogramm offen ist, installiert, entfernt und prüft diese App nichts und startet die Headunit nicht neu. Sie kennt nur das, was sie selbst geöffnet hat: eines, das du von Hand gestartet hast oder das schon vor dem Schließen dieser App offen war, sieht sie nicht.",
+    deckWarnRemove:
+      "Das Entfernen in dieser App entfernt iDriveDeck nicht. Nimm dafür das Installationsprogramm von iDriveDeck.",
+    deckStepsTitle: "So geht es",
+    deckStep1:
+      "Stell das Auto auf P, schalte die Zündung ein und steck das ENET-Kabel an. Auf NBT EVO muss zuerst SSH offen sein (Seite SSH öffnen). Auf EntryNav2 brauchst du das SSH-Passwort der Headunit.",
+    deckStep2:
+      "Drück den Knopf unten. Er braucht jedes Mal Internet. Hast du im Auto keins, öffne das Installationsprogramm zu Hause und lass es offen.",
+    deckStep3:
+      "Die Seite des Installationsprogramms öffnet sich in deinem Browser. Sie ist auf Englisch. Unter Windows kann sich auch ein leeres schwarzes Fenster öffnen: schließ es nicht.",
+    deckStep4:
+      "Nutze auf jener Seite zuerst \"Check compatibility\". Wähle dann die Menüs, die du willst.",
+    deckStep5:
+      "Wenn du fertig bist, drück auf jener Seite \"Quit\". Den Tab zu schließen beendet das Programm nicht. Hast du den Tab aus Versehen geschlossen, drück den Knopf unten noch einmal.",
+    deckConfirm:
+      "Ich habe das gelesen. Ich weiß, dass andere dieses Programm machen, dass es die Headunit ändert und dass ich das Risiko trage.",
+    deckOpenBtn: "Herunterladen, prüfen und öffnen",
+    deckOpening: "Wird heruntergeladen und geprüft...",
+    deckChecked:
+      "Die Datei kommt nur von der GitHub-Seite des Projekts. Sie wird nicht geöffnet, wenn ihr SHA-256 nicht der von GitHub ist oder GitHub keinen angibt.",
+    deckLinux:
+      "iDriveDeck hat kein Installationsprogramm für Linux. Hier lässt sich nur die Seite des Projekts öffnen. Zum Installieren brauchst du einen Computer mit macOS oder Windows.",
+    deckProjectBtn: "Seite des Projekts",
+    deckReleasesBtn: "Seite der Versionen öffnen",
+    deckRecoveryBtn: "Rettungswerkzeug für 0.8.0",
+    deckRecoveryHint:
+      "Startet deine Headunit seit Version 0.8.0 immer wieder neu, nimm zuerst das Rettungswerkzeug des Projekts. Es liegt auf der Seite von Version 0.7.22: iDriveDeck-Recovery.",
+    deckCardDesc:
+      "Ein eigenes Programm, das Anzeigen, Fehlercodes und weitere Menüs hinzufügt. Es gehört nicht zu dieser App.",
+    deckCardBtn: "Seite Zusatz-Apps öffnen",
     sshOpenTitle: "SSH-Zugang öffnen",
     sshOpenDesc: "Werkzeuge, um SSH auf NBT- und NBT-EVO-Headunits zu öffnen.",
     sshNbtCardTitle: "NBT (iDrive 4) — SSH per USB öffnen",

@@ -23,6 +23,11 @@ import {
   renderCicView,
   type CicViewState,
 } from "./views/cicView";
+import {
+  createExtraAppsViewState,
+  renderExtraAppsView,
+  type ExtraAppsViewState,
+} from "./views/extraAppsView";
 import { renderGuideView, type GuideViewState } from "./views/guideView";
 import {
   createIdentifyViewState,
@@ -117,6 +122,7 @@ interface AppControllerState {
   unitStates: Record<SshUnitFamily, UnitViewState>;
   cicState: CicViewState;
   sshOpenState: SshOpenViewState;
+  extraAppsState: ExtraAppsViewState;
   logsState: LogsViewState;
   aboutState: AboutViewState;
 }
@@ -146,6 +152,7 @@ async function bootstrap(): Promise<void> {
     },
     cicState: createCicViewState(),
     sshOpenState: createSshOpenViewState(),
+    extraAppsState: createExtraAppsViewState(),
     logsState: createLogsViewState(),
     aboutState: createAboutViewState(),
   };
@@ -258,6 +265,7 @@ async function bootstrap(): Promise<void> {
             onOpenUnit: openUnit,
             onIdentify: () => selectTab("identify"),
             onOpenGuide: () => openGuide(unit),
+            onOpenExtraApps: () => selectTab("extra_apps"),
             busyElsewhere: isBusyElsewhere(unit, Object.values(state.unitStates)),
           },
           renderMainOnly
@@ -269,6 +277,9 @@ async function bootstrap(): Promise<void> {
         break;
       case "ssh_open":
         renderSshOpenView(mainEl, state.sshOpenState, state.unitStates.nbt, () => openGuide(), renderMainOnly);
+        break;
+      case "extra_apps":
+        renderExtraAppsView(mainEl, state.appInfo, state.extraAppsState, renderMainOnly);
         break;
       case "logs":
         renderLogsView(

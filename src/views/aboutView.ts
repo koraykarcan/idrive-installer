@@ -112,6 +112,12 @@ const CREDITS: CreditItem[] = [
     license: "No license stated",
     url: "https://github.com/Xayanix",
   },
+  {
+    name: "iDriveDeck (inotbarnacle)",
+    project: "inotbarnacle/iDriveDeck — extra menus for NBT EVO iDrive 6 and EntryNav2, opened as its own installer",
+    license: "All rights reserved, official builds for personal use only; older parts MIT",
+    url: "https://github.com/inotbarnacle/iDriveDeck",
+  },
 ];
 
 export function renderAboutView(

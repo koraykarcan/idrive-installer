@@ -406,6 +406,10 @@ export function launchXayanixEvoSsh(
   });
 }
 
+export function openIdriveDeck(): Promise<OperationResult> {
+  return invoke<OperationResult>("open_idrivedeck_cmd");
+}
+
 // --- Events & Plugins ---
 
 export function subscribeLogEntries(

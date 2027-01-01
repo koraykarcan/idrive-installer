@@ -355,6 +355,23 @@ export const TURKISH: ReadonlyArray<[RegExp, string]> = [
   [/^Freeware, non-commercial$/, "Ücretsiz, ticari olmayan kullanım için"],
   [/^No license stated$/, "Lisans belirtilmemiş"],
   [/^Note: AADUMP folder detected.*$/s, "Not: Bellekte AADUMP klasörü var (desteklenmeyen CIC yazılımının dökümü)."],
+  // The installer of iDriveDeck (units/idrivedeck.rs, units/own_work.rs) and failed downloads (core/http.rs).
+  [/^Not restarted: the iDriveDeck installer that this app opened is still open.*$/s, "Yeniden başlatılmadı: bu uygulamanın açtığı iDriveDeck kurulum programı hâlâ açık ve üniteye yazıyor olabilir. İşini bitirmesini bekleyin, sayfasında Quit düğmesine basın, sonra tekrar deneyin. Sayfayı kapattıysanız Ek Uygulamalar sayfasından yeniden gösterin."],
+  [/^Not started: the iDriveDeck installer that this app opened is still open.*$/s, "Başlatılmadı: bu uygulamanın açtığı iDriveDeck kurulum programı hâlâ açık ve üniteye yazıyor olabilir. İşini bitirmesini bekleyin, sayfasında Quit düğmesine basın, sonra tekrar deneyin. Sayfayı kapattıysanız Ek Uygulamalar sayfasından yeniden gösterin."],
+  [/^GitHub answered HTTP (.+) to the search for iDriveDeck\.$/, "GitHub, iDriveDeck aramasına yanıt vermedi (HTTP $1). Biraz sonra tekrar deneyin."],
+  [/^GitHub has no iDriveDeck installer for this computer\. Nothing was downloaded\.$/, "GitHub'da bu bilgisayar için bir iDriveDeck kurulum programı yok. Hiçbir şey indirilmedi."],
+  [/^GitHub gave an unexpected address for (\S+): (.*)\. Nothing was downloaded\.$/s, "GitHub, $1 için beklenmeyen bir adres verdi: $2. Hiçbir şey indirilmedi."],
+  [/^GitHub gives no SHA-256 for (\S+), so the file cannot be checked\. Nothing was downloaded\.$/, "GitHub, $1 için SHA-256 değeri vermiyor, bu yüzden dosya denetlenemez. Hiçbir şey indirilmedi."],
+  [/^The iDriveDeck file does not contain (\S+)\. Nothing was opened\.$/, "iDriveDeck dosyasının içinde $1 yok. Hiçbir şey açılmadı."],
+  [/^Cannot replace the iDriveDeck installer \((.*)\)\. It may still be open: .*$/s, "iDriveDeck kurulum programı yenilenemedi ($1). Hâlâ açık olabilir: sayfasında Quit düğmesine basın, sonra tekrar deneyin."],
+  [/^Failed to launch the iDriveDeck installer: (.*)$/s, "iDriveDeck kurulum programı açılamadı: $1"],
+  [/^The iDriveDeck installer closed right after its start\..*$/s, "iDriveDeck kurulum programı açılır açılmaz kapandı. Ünitede hiçbir şey değiştirilmedi. İşletim sisteminiz veya bir virüs tarayıcısı onu durdurmuş olabilir."],
+  [/^The iDriveDeck installer is still open, but its page cannot be shown again \((.*)\)\..*$/s, "iDriveDeck kurulum programı hâlâ açık, ama sayfası yeniden gösterilemiyor ($1). Ünitede işlem yapmıyorsa ID6AppsInstaller'ı Etkinlik Monitörü'nden veya Görev Yöneticisi'nden sonlandırın."],
+  [/^The iDriveDeck installer is still open\. Its page was shown again in your browser\.$/, "iDriveDeck kurulum programı hâlâ açık. Sayfası tarayıcınızda yeniden gösterildi."],
+  [/^The iDriveDeck installer (\S+) is open\. Its page is in your browser\..*$/s, "iDriveDeck kurulum programı $1 açık. Sayfası tarayıcınızda. Bitince orada Quit düğmesine basın: o zamana kadar bu uygulama kurmaz, kaldırmaz, kontrol etmez ve yeniden başlatmaz."],
+  [/^SHA-256 mismatch for (\S+): expected (\S+), got (\S+)\. Download refused\.$/, "İndirilen dosya kullanılmadı: SHA-256 değeri yayımlananla aynı değil ($1, beklenen $2, gelen $3). Biraz sonra yeniden indirin."],
+  [/^Download failed for (\S+): (.*)$/s, "Dosya indirilemedi ($1): $2"],
+  [/^HTTP (.+) while downloading (\S+)$/, "Dosya indirilemedi: $2 (HTTP $1)."],
 ];
 
 /**
@@ -711,6 +728,23 @@ export const GERMAN: ReadonlyArray<[RegExp, string]> = [
   [/^Freeware, non-commercial$/, "Freeware, nicht kommerziell"],
   [/^No license stated$/, "Keine Lizenz angegeben"],
   [/^Note: AADUMP folder detected.*$/s, "Hinweis: Auf dem Stick ist ein AADUMP-Ordner (Dump einer nicht unterstützten CIC-Software)."],
+  // The installer of iDriveDeck (units/idrivedeck.rs, units/own_work.rs) and failed downloads (core/http.rs).
+  [/^Not restarted: the iDriveDeck installer that this app opened is still open.*$/s, "Nicht neu gestartet: das Installationsprogramm von iDriveDeck, das diese App geöffnet hat, ist noch offen und schreibt vielleicht auf die Headunit. Lass es fertig werden, drück auf seiner Seite Quit und versuch es dann erneut. Hast du die Seite geschlossen, zeig sie auf der Seite Zusatz-Apps wieder an."],
+  [/^Not started: the iDriveDeck installer that this app opened is still open.*$/s, "Nicht gestartet: das Installationsprogramm von iDriveDeck, das diese App geöffnet hat, ist noch offen und schreibt vielleicht auf die Headunit. Lass es fertig werden, drück auf seiner Seite Quit und versuch es dann erneut. Hast du die Seite geschlossen, zeig sie auf der Seite Zusatz-Apps wieder an."],
+  [/^GitHub answered HTTP (.+) to the search for iDriveDeck\.$/, "GitHub hat auf die Suche nach iDriveDeck nicht geantwortet (HTTP $1). Versuch es gleich noch einmal."],
+  [/^GitHub has no iDriveDeck installer for this computer\. Nothing was downloaded\.$/, "Auf GitHub gibt es kein Installationsprogramm von iDriveDeck für diesen Computer. Es wurde nichts heruntergeladen."],
+  [/^GitHub gave an unexpected address for (\S+): (.*)\. Nothing was downloaded\.$/s, "GitHub hat für $1 eine unerwartete Adresse angegeben: $2. Es wurde nichts heruntergeladen."],
+  [/^GitHub gives no SHA-256 for (\S+), so the file cannot be checked\. Nothing was downloaded\.$/, "GitHub gibt für $1 keinen SHA-256 an, die Datei lässt sich also nicht prüfen. Es wurde nichts heruntergeladen."],
+  [/^The iDriveDeck file does not contain (\S+)\. Nothing was opened\.$/, "In der Datei von iDriveDeck fehlt $1. Es wurde nichts geöffnet."],
+  [/^Cannot replace the iDriveDeck installer \((.*)\)\. It may still be open: .*$/s, "Das Installationsprogramm von iDriveDeck ließ sich nicht ersetzen ($1). Vielleicht ist es noch offen: drück auf seiner Seite Quit und versuch es dann erneut."],
+  [/^Failed to launch the iDriveDeck installer: (.*)$/s, "Das Installationsprogramm von iDriveDeck ließ sich nicht öffnen: $1"],
+  [/^The iDriveDeck installer closed right after its start\..*$/s, "Das Installationsprogramm von iDriveDeck hat sich gleich nach dem Start geschlossen. Auf der Headunit wurde nichts geändert. Vielleicht hat dein System oder ein Virenscanner es gestoppt."],
+  [/^The iDriveDeck installer is still open, but its page cannot be shown again \((.*)\)\..*$/s, "Das Installationsprogramm von iDriveDeck ist noch offen, aber seine Seite lässt sich nicht wieder anzeigen ($1). Arbeitet es gerade nicht an der Headunit, beende ID6AppsInstaller in der Aktivitätsanzeige oder im Task-Manager."],
+  [/^The iDriveDeck installer is still open\. Its page was shown again in your browser\.$/, "Das Installationsprogramm von iDriveDeck ist noch offen. Seine Seite wurde in deinem Browser wieder angezeigt."],
+  [/^The iDriveDeck installer (\S+) is open\. Its page is in your browser\..*$/s, "Das Installationsprogramm von iDriveDeck $1 ist offen. Seine Seite ist in deinem Browser. Drück dort Quit, wenn du fertig bist: bis dahin installiert, entfernt und prüft diese App nichts und startet die Headunit nicht neu."],
+  [/^SHA-256 mismatch for (\S+): expected (\S+), got (\S+)\. Download refused\.$/, "Die heruntergeladene Datei wurde nicht verwendet: ihr SHA-256 ist nicht der veröffentlichte ($1, erwartet $2, erhalten $3). Lade sie später erneut herunter."],
+  [/^Download failed for (\S+): (.*)$/s, "Die Datei ließ sich nicht herunterladen ($1): $2"],
+  [/^HTTP (.+) while downloading (\S+)$/, "Die Datei ließ sich nicht herunterladen: $2 (HTTP $1)."],
 ];
 
 export function backendText(message: string): string {
