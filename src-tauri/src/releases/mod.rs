@@ -57,23 +57,23 @@ pub struct ReleaseInfo {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-struct GhRelease {
-    tag_name: String,
+pub(crate) struct GhRelease {
+    pub tag_name: String,
     name: Option<String>,
     published_at: Option<String>,
-    prerelease: bool,
-    draft: bool,
+    pub prerelease: bool,
+    pub draft: bool,
     html_url: String,
     body: Option<String>,
-    assets: Vec<GhAsset>,
+    pub assets: Vec<GhAsset>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
-struct GhAsset {
-    name: String,
-    browser_download_url: String,
+pub(crate) struct GhAsset {
+    pub name: String,
+    pub browser_download_url: String,
     size: u64,
-    digest: Option<String>,
+    pub digest: Option<String>,
 }
 
 #[derive(Clone)]
@@ -520,7 +520,16 @@ pub async fn list_releases(
 /// GitHub's `/releases/latest/` address skips pre-releases, so it answers 404 for as long as the
 /// app only ships betas. The release list includes them, newest first.
 pub async fn latest_updater_manifest_url(client: &reqwest::Client) -> Result<Option<String>, String> {
-    let url = format!("https://api.github.com/repos/{APP_REPO}/releases?per_page=20");
+    Ok(newest_manifest(&github_releases(client, APP_REPO, "the update check").await?))
+}
+
+/// The newest releases of a repository, drafts and pre-releases included. `purpose` is for the error message.
+pub(crate) async fn github_releases(
+    client: &reqwest::Client,
+    repo: &str,
+    purpose: &str,
+) -> Result<Vec<GhRelease>, String> {
+    let url = format!("https://api.github.com/repos/{repo}/releases?per_page=20");
     let resp = client
         .get(&url)
         .header("Accept", "application/vnd.github+json")
@@ -528,13 +537,11 @@ pub async fn latest_updater_manifest_url(client: &reqwest::Client) -> Result<Opt
         .await
         .map_err(|e| format!("Cannot reach GitHub: {e}"))?;
     if !resp.status().is_success() {
-        return Err(format!("GitHub answered HTTP {} to the update check.", resp.status()));
+        return Err(format!("GitHub answered HTTP {} to {purpose}.", resp.status()));
     }
-    let releases: Vec<GhRelease> = resp
-        .json()
+    resp.json()
         .await
-        .map_err(|e| format!("Invalid GitHub API response for {APP_REPO}: {e}"))?;
-    Ok(newest_manifest(&releases))
+        .map_err(|e| format!("Invalid GitHub API response for {repo}: {e}"))
 }
 
 fn newest_manifest(releases: &[GhRelease]) -> Option<String> {

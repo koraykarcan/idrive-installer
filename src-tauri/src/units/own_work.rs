@@ -19,6 +19,9 @@ pub(crate) const UNIT_RESTARTS: &str = "Not started: this app is restarting the 
 pub const OWN_JOB_MAY_RUN: &str = "Not restarted: what this app started on the head unit may still be running. Keep the ignition on for 5 minutes, then connect again and check.";
 const UNLOCKER_IS_OPEN: &str = "Not restarted: the SSH unlocker that this app opened is still open and may be writing to the head unit. Let it finish and close its window, then try again.";
 const OPERATION_RUNS: &str = "Not started: another installation, removal or check of this app is still running. Wait until it has ended, then try again.";
+const DECK_IS_OPEN: &str = "Not restarted: the iDriveDeck installer that this app opened is still open and may be writing to the head unit. Let it finish and press Quit on its page, then try again. If you closed its page, show it again on the Extra Apps page. If Quit does not work, end ID6AppsInstaller in Activity Monitor or Task Manager, but only when it is not working on the head unit.";
+const DECK_CAN_WRITE: &str = "Not started: the iDriveDeck installer that this app opened is still open and may be writing to the head unit. Let it finish and press Quit on its page, then try again. If you closed its page, show it again on the Extra Apps page. If Quit does not work, end ID6AppsInstaller in Activity Monitor or Task Manager, but only when it is not working on the head unit.";
+const DECK_MAY_GO_ON: &str = "Not restarted: this app did not see the iDriveDeck installer end with Quit. What it started may still be running on the head unit. Keep the ignition on for 5 minutes, then try again.";
 const UNLOCKER_CAN_RESTART: &str = "Not started: the SSH unlocker that this app opened is still open and can restart the head unit at any time. Let it finish and close its window, then try again.";
 
 /// Two calls from the window can overlap, so everything is counted.
@@ -34,6 +37,11 @@ pub(crate) struct OwnWork {
     pub lost_command_until: Option<Instant>,
     /// Open windows of the unlocker that writes to the head unit.
     pub unlockers: usize,
+    /// Open iDriveDeck installers, which write to the head unit too.
+    pub decks: usize,
+    /// What an iDriveDeck installer started may run on any head unit until then. None can be asked: an EntryNav2
+    /// knows only the jobs of this app.
+    pub lost_deck_until: Option<Instant>,
     /// Restarts that are being tried.
     pub restarts: usize,
     /// The head unit took a restart and may still be up until then.
@@ -47,6 +55,8 @@ impl OwnWork {
         lost_until: None,
         lost_command_until: None,
         unlockers: 0,
+        decks: 0,
+        lost_deck_until: None,
         restarts: 0,
         going_down_until: None,
     };
@@ -63,9 +73,11 @@ impl OwnWork {
         self.allows_after_a_loss(self.lost_command_until.filter(|_| unit != UnitFamily::Entrynav2))
     }
 
-    fn allows_the_unlocker(&self) -> Result<(), String> {
+    /// The SSH unlocker or the iDriveDeck installer.
+    fn allows_a_tool(&self) -> Result<(), String> {
         self.allows_a_job()?;
-        // The gateway restarts whatever head unit is connected and asks none of them.
+        // The gateway restarts whatever head unit is connected and asks none of them. The iDriveDeck installer
+        // does not ask for a job of this app either.
         self.allows_after_a_loss(self.lost_command_until.max(self.lost_until))
     }
 
@@ -77,11 +89,17 @@ impl OwnWork {
         if self.unlockers > 0 {
             return Err(UNLOCKER_CAN_RESTART.into());
         }
-        let left = lost_until.map_or(Duration::ZERO, |until| until.saturating_duration_since(Instant::now()));
-        if !left.is_zero() {
+        if self.decks > 0 {
+            return Err(DECK_CAN_WRITE.into());
+        }
+        if let Some(minutes) = minutes_until(self.lost_deck_until) {
             return Err(format!(
-                "Not started: this app lost contact with the head unit during an earlier installation or removal, which may still be running there. Keep the ignition on and try again in {} min.",
-                left.as_nanos().div_ceil(Duration::from_secs(60).as_nanos())
+                "Not started: this app did not see the iDriveDeck installer end with Quit. What it started may still be running on the head unit. Keep the ignition on and try again in {minutes} min."
+            ));
+        }
+        if let Some(minutes) = minutes_until(lost_until) {
+            return Err(format!(
+                "Not started: this app lost contact with the head unit during an earlier installation or removal, which may still be running there. Keep the ignition on and try again in {minutes} min."
             ));
         }
         Ok(())
@@ -102,6 +120,12 @@ fn own_work() -> MutexGuard<'static, OwnWork> {
 
 fn is_ahead(time: Option<Instant>) -> bool {
     time.is_some_and(|t| Instant::now() < t)
+}
+
+/// Full minutes from now on, rounded up. None if that time has passed.
+fn minutes_until(time: Option<Instant>) -> Option<u128> {
+    let left = time?.saturating_duration_since(Instant::now());
+    (!left.is_zero()).then(|| left.as_nanos().div_ceil(Duration::from_secs(60).as_nanos()))
 }
 
 /// Said again in `Following::start`, which counts. Before that it saves the user from waiting for nothing.
@@ -233,12 +257,12 @@ pub(crate) struct Unlocker(());
 
 impl Unlocker {
     pub fn may_start() -> Result<(), String> {
-        own_work().allows_the_unlocker()
+        own_work().allows_a_tool()
     }
 
     pub fn start() -> Result<Self, String> {
         let mut own = own_work();
-        own.allows_the_unlocker()?;
+        own.allows_a_tool()?;
         own.unlockers += 1;
         Ok(Self(()))
     }
@@ -247,6 +271,71 @@ impl Unlocker {
 impl Drop for Unlocker {
     fn drop(&mut self) {
         own_work().unlockers -= 1;
+    }
+}
+
+/// The iDriveDeck installer, from the moment before it is unpacked until its process ends. It writes to an NBT EVO
+/// or EntryNav2 by itself. This app does not see one that the user started by hand.
+pub(crate) struct DeckInstaller {
+    may_go_on: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeckState {
+    Open,
+    /// It did not end with Quit, see `DeckInstaller::end`.
+    Lost,
+    Closed,
+}
+
+impl DeckInstaller {
+    pub fn may_start() -> Result<(), String> {
+        own_work().allows_a_tool()
+    }
+
+    pub fn start() -> Result<Self, String> {
+        let mut own = own_work();
+        own.allows_a_tool()?;
+        own.decks += 1;
+        Ok(Self { may_go_on: false })
+    }
+
+    /// One that may be open already. It asks nobody, so this is counted whatever else runs.
+    pub fn found() -> Self {
+        own_work().decks += 1;
+        Self { may_go_on: false }
+    }
+
+    /// It has ended. `may_go_on`: not with Quit, which it refuses while it works, so what it started on the head
+    /// unit may go on or be rolled back there.
+    pub fn end(mut self, may_go_on: bool) {
+        self.may_go_on = may_go_on;
+    }
+
+    pub fn is_open() -> bool {
+        own_work().decks > 0
+    }
+
+    pub fn state() -> DeckState {
+        let own = own_work();
+        if own.decks > 0 {
+            DeckState::Open
+        } else if is_ahead(own.lost_deck_until) {
+            DeckState::Lost
+        } else {
+            DeckState::Closed
+        }
+    }
+}
+
+impl Drop for DeckInstaller {
+    fn drop(&mut self) {
+        let mut own = own_work();
+        own.decks -= 1;
+        if self.may_go_on {
+            own.lost_deck_until = Some(Instant::now() + LOST_JOB);
+        }
     }
 }
 
@@ -266,6 +355,12 @@ impl Restarting {
         }
         if own.unlockers > 0 {
             return Err(UNLOCKER_IS_OPEN);
+        }
+        if own.decks > 0 {
+            return Err(DECK_IS_OPEN);
+        }
+        if is_ahead(own.lost_deck_until) {
+            return Err(DECK_MAY_GO_ON);
         }
         own.restarts += 1;
         Ok(Self { taken: false })
@@ -351,6 +446,61 @@ mod tests {
             assert_eq!(refusal(Unlocker::start()), UNLOCKER_CAN_RESTART);
             drop(unlocker);
             assert!(Operation::start(UnitFamily::Nbtevo).is_ok());
+        });
+    }
+
+    #[test]
+    fn the_open_deck_installer_keeps_everything_else_away() {
+        with_own_work(OwnWork::NONE, || {
+            let deck = DeckInstaller::start().unwrap();
+            for unit in SSH_FAMILIES {
+                assert_eq!(refusal(Operation::start(unit)), DECK_CAN_WRITE, "{unit:?}");
+            }
+            assert_eq!(refusal(Unlocker::start()), DECK_CAN_WRITE);
+            assert_eq!(refusal(DeckInstaller::start()), DECK_CAN_WRITE);
+            assert_eq!(Restarting::start().err(), Some(DECK_IS_OPEN));
+            drop(deck);
+            assert!(!DeckInstaller::is_open() && Restarting::start().is_ok());
+
+            // The other way round.
+            let operation = operation();
+            assert_eq!(refusal(DeckInstaller::start()), OPERATION_RUNS);
+            drop(operation);
+            let unlocker = Unlocker::start().unwrap();
+            assert_eq!(refusal(DeckInstaller::start()), UNLOCKER_CAN_RESTART);
+            drop(unlocker);
+            let restart = Restarting::start().unwrap();
+            assert_eq!(refusal(DeckInstaller::may_start()), UNIT_RESTARTS);
+            drop(restart);
+            own_work().lost_until = Some(Instant::now() + LOST_JOB);
+            assert!(refusal(DeckInstaller::start()).contains("lost contact"));
+        });
+    }
+
+    #[test]
+    fn a_deck_installer_that_ended_without_quit_keeps_every_unit_waiting() {
+        with_own_work(OwnWork::NONE, || {
+            let deck = DeckInstaller::start().unwrap();
+            assert_eq!(DeckInstaller::state(), DeckState::Open);
+            deck.end(true);
+            assert_eq!(DeckInstaller::state(), DeckState::Lost);
+            let waits = |refused: String| {
+                assert!(refused.contains("did not see the iDriveDeck installer end with Quit"), "{refused}");
+                assert!(refused.ends_with("try again in 5 min."), "{refused}");
+            };
+            // The EntryNav2 too: it knows only the jobs of this app.
+            for unit in SSH_FAMILIES {
+                waits(refusal(Operation::start(unit)));
+            }
+            waits(refusal(Unlocker::start()));
+            waits(refusal(DeckInstaller::start()));
+            assert_eq!(Restarting::start().err(), Some(DECK_MAY_GO_ON));
+
+            own_work().lost_deck_until = Some(Instant::now());
+            assert_eq!(DeckInstaller::state(), DeckState::Closed);
+            assert!(Restarting::start().is_ok());
+            drop(operation());
+            assert!(DeckInstaller::start().is_ok());
         });
     }
 

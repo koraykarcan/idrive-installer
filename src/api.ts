@@ -406,6 +406,15 @@ export function launchXayanixEvoSsh(
   });
 }
 
+export function openIdriveDeck(): Promise<OperationResult> {
+  return invoke<OperationResult>("open_idrivedeck_cmd");
+}
+
+/** "lost": it did not end with Quit, so what it started may still be running on the head unit. */
+export function getIdriveDeckState(): Promise<"open" | "lost" | "closed"> {
+  return invoke<"open" | "lost" | "closed">("idrivedeck_state_cmd");
+}
+
 // --- Events & Plugins ---
 
 export function subscribeLogEntries(

@@ -109,3 +109,13 @@ test("the German FSC warning names the backup link as it is on screen", () => {
   assert.ok(links.some(({ label }) => label.includes("FSC backup")));
   assert.match(warning[2], /Link "FSC backup"/);
 });
+
+test("every language of the NBT guide says how long to hold BACK before OPTION", () => {
+  const texts = pairs(GUIDES.nbt).filter(([, en]) => /hold BACK/i.test(en) && en.includes("OPTION >"));
+  assert.equal(texts.length, 2);
+  for (const [tr, en, de] of texts) {
+    assert.match(tr, /CarPlay \/ Android Auto ekranı açılana kadar BACK düğmesini basılı tutun, sonra OPTION >/);
+    assert.match(en, /hold BACK until the CarPlay \/ Android Auto screen opens, then /i);
+    assert.match(de, /halte BACK gedrückt, bis sich der CarPlay- \/ Android-Auto-Bildschirm öffnet, /i);
+  }
+});

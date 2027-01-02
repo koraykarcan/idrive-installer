@@ -36,6 +36,7 @@ import {
   type UsbPickerState,
 } from "../components/usbPicker";
 import { t } from "../i18n";
+import { renderExtraAppsCard } from "./extraAppsView";
 import { guideLink, unitWarning } from "./guideView";
 import { CONNECTION_HELP, canBeHeadUnit } from "../unitFinder";
 import { openPageLabel, portsText, unitDisplayName, type UnitConnection } from "./identifyView";
@@ -120,6 +121,7 @@ export interface UnitViewNav {
   onOpenUnit: (unit: UnitFamily, connection: UnitConnection) => void;
   onIdentify: () => void;
   onOpenGuide: () => void;
+  onOpenExtraApps: () => void;
   /**
    * An installation or removal runs on another unit page. This is only a hint: the Rust side refuses a
    * second one and says why. If a command crashes there, its page stays busy although nothing runs any more.
@@ -1037,5 +1039,8 @@ export function renderUnitView(
     })
   );
   if (state.unit === "nbt") root.appendChild(renderOffStickCard(state, rerender));
+  if (state.unit === "nbtevo" || state.unit === "entrynav2") {
+    root.appendChild(renderExtraAppsCard(nav.onOpenExtraApps));
+  }
   container.appendChild(root);
 }

@@ -106,6 +106,22 @@ December 2026.
 - **NBT-Evo SSH Unlocker**: Xayanix — <https://github.com/Xayanix/nbt-evo-ssh-unlocker> (NBT EVO `007.xxx` software family only). Its repository states no license.
 - **HU Tool NBT-SSH (`NBT_SSH.BIN`)**: Not bundled. Users who have obtained `NBT_SSH.BIN` from HU Tool may select their local file to write it to a FAT32 USB stick.
 
+## Extra Apps by Others (Downloaded on Demand, Not Bundled)
+
+- **iDriveDeck**: <https://github.com/inotbarnacle/iDriveDeck> (© 2026 the iDriveDeck copyright holders). Its parts
+  have different licenses:
+  - The project's own material up to revision `06931b4`, which is release 0.8.1, is under the MIT License.
+  - New material after that revision is under the project's `LICENSE.md`: official builds may be downloaded, installed
+    and run for personal use, and all other rights are reserved.
+  - CarPlayDeck comes from
+    [`st1ng/nbtevo-carplay-advanced`](https://github.com/st1ng/nbtevo-carplay-advanced) and, for EntryNav2, from
+    [`cerary/mini-entrynav2-carplay-hud`](https://github.com/cerary/mini-entrynav2-carplay-hud). Both are under the
+    PolyForm Noncommercial License 1.0.0.
+  - Other third-party parts keep their own terms.
+
+  This app downloads the official installer from that project's GitHub releases when the user asks for it, and opens
+  it. No code, image, package or payload of iDriveDeck is in this repository.
+
 ## Trademarks
 
 BMW, MINI, iDrive, Apple, CarPlay, and Android Auto are trademarks of their respective owners.

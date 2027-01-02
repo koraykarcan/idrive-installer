@@ -399,7 +399,7 @@ fn set_macos_bundle_exec_bits(app_bundle: &Path) {
 }
 
 #[cfg(unix)]
-fn set_unix_executable(path: &Path) {
+pub(super) fn set_unix_executable(path: &Path) {
     use std::os::unix::fs::PermissionsExt;
     if let Ok(meta) = fs::metadata(path) {
         let mut perms = meta.permissions();
@@ -423,12 +423,20 @@ fn find_named_executable(written: &[PathBuf], name: &str) -> Option<PathBuf> {
 /// Opens an unlocker that writes to the head unit when its user says so, and restarts it before and after
 /// that. A reset in the middle can leave a unit that does not start. Its process does all the work, so nothing
 /// goes on after it has ended.
-fn open_unlocker(mut command: Command, name: &str) -> Result<(), String> {
+fn open_unlocker(command: Command, name: &str) -> Result<(), String> {
     let open = Unlocker::start()?;
+    open_tool(command, name, move |_| drop(open))
+}
+
+/// Runs another program and calls `ended` when its process has ended.
+pub(super) fn open_tool(
+    mut command: Command,
+    name: &str,
+    ended: impl FnOnce(std::io::Result<std::process::ExitStatus>) + Send + 'static,
+) -> Result<(), String> {
     let mut child = command.spawn().map_err(|e| format!("Failed to launch {name}: {e}"))?;
     std::thread::spawn(move || {
-        let _ = child.wait();
-        drop(open);
+        ended(child.wait());
     });
     Ok(())
 }

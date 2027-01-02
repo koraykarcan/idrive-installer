@@ -36,7 +36,7 @@ const cases = [
   ],
   [
     "NBT package 2026.12.20 uploaded and verified. Reboot the head unit: it installs the package at its next start. After an update, plug the phone in, hold BACK and tick the phone once under OPTION > Settings > Connections.",
-    "NBT paketi 2026.12.20 yüklendi ve doğrulandı. Üniteyi yeniden başlatın: paket bir sonraki açılışta kurulur. Güncellemeden sonra telefonu takın, BACK düğmesini basılı tutun ve OPTION > Settings > Connections altında telefonu bir kez işaretleyin.",
+    "NBT paketi 2026.12.20 yüklendi ve doğrulandı. Üniteyi yeniden başlatın: paket bir sonraki açılışta kurulur. Güncellemeden sonra telefonu takın, CarPlay / Android Auto ekranı açılana kadar BACK düğmesini basılı tutun, sonra OPTION > Settings > Connections altında telefonu bir kez işaretleyin.",
   ],
   [
     "Wrote and verified NBT_SSH.BIN on /Volumes/MY.STICK. Eject safely, insert in the NBT USB port, and run iDrive > Settings > Software Update (an error at the end is normal). Leave the stick in for 10 minutes with the ignition on, then restart the head unit with the stick still in: SSH opens on port 31. One owner needed 30 minutes, and some NBT software does not take the stick.",
@@ -145,6 +145,94 @@ const cases = [
   ["The head unit did not rename /var/opt/sys/srm.cfg (exit 1: Read-only file system). Nothing was changed.", "Ünite /var/opt/sys/srm.cfg dosyasının adını değiştirmedi (exit 1: Read-only file system)."],
   ["Refused saving logs through symlink: /x/a.log", "Kaydedilmedi: seçilen dosya başka bir yere giden bir kısayol (/x/a.log)."],
   ["Failed to save logs to C:\\x\\a.log: Access is denied. (os error 5)", "Kayıtlar kaydedilemedi (C:\\x\\a.log): Access is denied."],
+  [
+    "Not restarted: the iDriveDeck installer that this app opened is still open and may be writing to the head unit. Let it finish and press Quit on its page, then try again. If you closed its page, show it again on the Extra Apps page. If Quit does not work, end ID6AppsInstaller in Activity Monitor or Task Manager, but only when it is not working on the head unit.",
+    "Yeniden başlatılmadı: bu uygulamanın açtığı iDriveDeck kurulum programı hâlâ açık",
+  ],
+  [
+    "Not started: the iDriveDeck installer that this app opened is still open and may be writing to the head unit. Let it finish and press Quit on its page, then try again. If you closed its page, show it again on the Extra Apps page. If Quit does not work, end ID6AppsInstaller in Activity Monitor or Task Manager, but only when it is not working on the head unit.",
+    "Başlatılmadı: bu uygulamanın açtığı iDriveDeck kurulum programı hâlâ açık",
+  ],
+  [
+    "GitHub answered HTTP 403 Forbidden to the search for iDriveDeck.",
+    "GitHub, iDriveDeck aramasına yanıt vermedi (HTTP 403 Forbidden).",
+  ],
+  [
+    "GitHub has no iDriveDeck installer for this computer. Nothing was downloaded.",
+    "GitHub'da bu bilgisayar için bir iDriveDeck kurulum programı yok.",
+  ],
+  [
+    "GitHub gave an unexpected address for a.zip: https://example.com/a.zip. Nothing was downloaded.",
+    "GitHub, a.zip için beklenmeyen bir adres verdi: https://example.com/a.zip.",
+  ],
+  [
+    "GitHub gives no SHA-256 for a.zip, so the file cannot be checked. Nothing was downloaded.",
+    "GitHub, a.zip için SHA-256 değeri vermiyor, bu yüzden dosya denetlenemez.",
+  ],
+  [
+    "The iDriveDeck file does not contain x64/ID6AppsInstaller.exe. Nothing was opened.",
+    "iDriveDeck dosyasının içinde x64/ID6AppsInstaller.exe yok.",
+  ],
+  [
+    "Cannot replace the iDriveDeck installer (Access is denied. (os error 5)). It may still be open: press Quit on its page, then try again.",
+    "iDriveDeck kurulum programı yenilenemedi (Access is denied. (os error 5)).",
+  ],
+  [
+    "Failed to launch the iDriveDeck installer: Permission denied (os error 13)",
+    "iDriveDeck kurulum programı açılamadı: Permission denied (os error 13)",
+  ],
+  [
+    "The iDriveDeck installer closed right after its start. Nothing was changed on the head unit. Your system or a virus scanner may have stopped it.",
+    "iDriveDeck kurulum programı açılır açılmaz kapandı.",
+  ],
+  [
+    "The iDriveDeck installer is still open, but its page cannot be shown again (no address). If it is not working on the head unit, end ID6AppsInstaller in Activity Monitor or Task Manager.",
+    "iDriveDeck kurulum programı hâlâ açık, ama sayfası yeniden gösterilemiyor (no address).",
+  ],
+  [
+    "The iDriveDeck installer is still open. Its page was shown again in your browser.",
+    "iDriveDeck kurulum programı hâlâ açık. Sayfası tarayıcınızda yeniden gösterildi.",
+  ],
+  [
+    "The iDriveDeck installer 0.8.1 is open. Its page is in your browser. Press Quit there when you are done: until then this app does not install, remove or restart.",
+    "iDriveDeck kurulum programı 0.8.1 açık.",
+  ],
+  [
+    "SHA-256 mismatch for https://github.com/a/b.zip: expected aa11, got bb22. Download refused.",
+    "İndirilen dosya kullanılmadı: SHA-256 değeri yayımlananla aynı değil (https://github.com/a/b.zip, beklenen aa11, gelen bb22).",
+  ],
+  [
+    "Download failed for https://github.com/a/b.zip: connection closed",
+    "Dosya indirilemedi (https://github.com/a/b.zip): connection closed",
+  ],
+  [
+    "HTTP 404 Not Found while downloading https://github.com/a/b.zip",
+    "Dosya indirilemedi: https://github.com/a/b.zip (HTTP 404 Not Found).",
+  ],
+  [
+    "Not restarted: this app did not see the iDriveDeck installer end with Quit. What it started may still be running on the head unit. Keep the ignition on for 5 minutes, then try again.",
+    "Yeniden başlatılmadı: uygulama, iDriveDeck kurulum programının Quit ile kapandığını görmedi.",
+  ],
+  [
+    "Not started: this app did not see the iDriveDeck installer end with Quit. What it started may still be running on the head unit. Keep the ignition on and try again in 4 min.",
+    "Başlatılmadı: uygulama, iDriveDeck kurulum programının Quit ile kapandığını görmedi. Başlattığı işlem ünitede hâlâ sürüyor olabilir. Kontağı açık tutun, 4 dakika sonra tekrar deneyin.",
+  ],
+  [
+    "The iDriveDeck installer 0.8.1 was started, but this app does not see its page yet. If no page opens in your browser, end ID6AppsInstaller in Activity Monitor or Task Manager. While it is open, this app does not install, remove or restart.",
+    "iDriveDeck kurulum programı 0.8.1 başlatıldı, ama uygulama sayfasını henüz görmüyor.",
+  ],
+  [
+    "Failed reading response body from https://github.com/a/b.zip: error decoding response body",
+    "İndirme yarıda kesildi (https://github.com/a/b.zip): error decoding response body",
+  ],
+  [
+    "Post-install verification failed: only 11 of 12 files matched expected MD5 on flash. Do not restart the head unit; install again.",
+    "Kurulum doğrulanamadı: ünitedeki 12 dosyadan yalnızca 11 tanesi doğru. Üniteyi yeniden başlatmayın, paketi yeniden kurun.",
+  ],
+  [
+    "Post-install verification failed: 11 of 12 files matched MD5SUMS on flash. Restart the head unit and retry.",
+    "Kurulum doğrulanamadı: ünitedeki 12 dosyadan 11 tanesi doğru. Üniteyi yeniden başlatıp tekrar deneyin.",
+  ],
 ];
 
 test("restart and SSH messages are shown in Turkish", () => {
@@ -160,6 +248,22 @@ test("restart and SSH messages are shown in German", () => {
     for (const [english] of cases) {
       const shown = backendText(english);
       assert.notEqual(shown, english, `not translated: ${english}`);
+    }
+  } finally {
+    setLang("tr");
+  }
+});
+
+test("German texts say what to do with the cable and the BACK button", () => {
+  setLang("de");
+  try {
+    for (const [english, german] of [
+      ["Use another data cable, straight in the USB port of the car and without a hub.", /^Steck ein anderes Datenkabel direkt in den USB-Anschluss des Autos, ohne Hub\.$/],
+      ["Use a short, good data cable straight in the USB port of the car, and clean the port of the iPhone. More.", /^Steck ein kurzes, gutes Datenkabel direkt in den/],
+      ["NBT package 1 uploaded and verified. Reboot the head unit: more.", /halte BACK gedrückt, bis sich der CarPlay- \/ Android-Auto-Bildschirm öffnet, und hak das Telefon dann/],
+      ["Post-install verification failed: only 11 of 12 files matched expected MD5 on flash. Do not restart the head unit; install again.", /nur 11 von 12 Dateien .* Starte die Headunit nicht neu/],
+    ]) {
+      assert.match(backendText(english), german);
     }
   } finally {
     setLang("tr");

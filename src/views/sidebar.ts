@@ -11,6 +11,7 @@ export type NavTab =
   | "nbtevo_id4"
   | "cic"
   | "ssh_open"
+  | "extra_apps"
   | "logs"
   | "about";
 
@@ -36,6 +37,7 @@ interface NavItemDef {
     | "navNbtevoId4"
     | "navCic"
     | "navSshOpen"
+    | "navExtraApps"
     | "navLogs"
     | "navAbout";
   badgeText?: () => string;
@@ -101,6 +103,7 @@ export function renderSidebar(container: HTMLElement, props: SidebarProps): void
 
   const toolItems: NavItemDef[] = [
     { id: "ssh_open", labelKey: "navSshOpen" },
+    { id: "extra_apps", labelKey: "navExtraApps" },
     {
       id: "logs",
       labelKey: "navLogs",
